@@ -54,6 +54,85 @@ size_t lt_countries_near(int32_t lat_e7, int32_t lon_e7, uint32_t radius_m, uint
 	return n;
 }
 
+static bool net_is(const char *a, const char *b)
+{
+	for (int i = 0; i < 2; i++) {
+		char x = a[i], y = b[i];
+
+		if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+		if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+		if (x != y) return false;
+		if (!x) return true;
+	}
+	return true;
+}
+
+static const lt_subgrid_t *subgrid_of(const char *home_net)
+{
+	if (!home_net) return NULL;
+	for (size_t i = 0; i < lt_subgrid_count; i++) {
+		if (net_is(lt_subgrids[i].net, home_net)) return &lt_subgrids[i];
+	}
+	return NULL;
+}
+
+static uint8_t subgrid_at(const lt_subgrid_t *s, int32_t lat_e7, int32_t lon_e7)
+{
+	const lt_grid_t *g = &s->grid;
+
+	if (lat_e7 < g->lat0_e7 || lon_e7 < g->lon0_e7) return 0;
+	int64_t r = ((int64_t)lat_e7 - g->lat0_e7) / g->res_e7;
+	int64_t c = ((int64_t)lon_e7 - g->lon0_e7) / g->res_e7;
+	if (r >= g->rows || c >= g->cols) return 0;
+	uint32_t pos = 0;
+	for (uint32_t i = s->rows[r]; i < s->rows[r + 1]; i++) {
+		pos += s->runs[i] & 0xFFF;
+		if ((uint32_t)c < pos) {
+			uint8_t idx = (uint8_t)(s->runs[i] >> 12);
+			return idx <= s->n ? idx : 0;
+		}
+	}
+	return 0;
+}
+
+uint8_t lt_subregion_at(const char *home_net, int32_t lat_e7, int32_t lon_e7)
+{
+	const lt_subgrid_t *s = subgrid_of(home_net);
+
+	return s ? subgrid_at(s, lat_e7, lon_e7) : 0;
+}
+
+const char *lt_subregion_scope(const char *home_net, uint8_t idx)
+{
+	const lt_subgrid_t *s = subgrid_of(home_net);
+
+	return s && idx >= 1 && idx <= s->n ? s->scopes[idx] : NULL;
+}
+
+static const float dirs8[8][2] = {{1, 0}, {0.7071f, 0.7071f}, {0, 1}, {-0.7071f, 0.7071f},
+                                  {-1, 0}, {-0.7071f, -0.7071f}, {0, -1}, {0.7071f, -0.7071f}};
+
+uint8_t lt_subregion_next(const char *home_net, uint8_t cur, int32_t lat_e7, int32_t lon_e7, uint32_t margin_m)
+{
+	const lt_subgrid_t *s = subgrid_of(home_net);
+
+	if (!s) return 0;
+	uint8_t at = subgrid_at(s, lat_e7, lon_e7);
+	if (!cur || cur > s->n || at == cur) return at;
+	float cl = cosf((float)lat_e7 * 1e-7f * 3.14159265f / 180.0f);
+	if (cl < 0.1f) cl = 0.1f;
+	for (int ring = 1; ring <= 2; ring++) {
+		float rm = (float)margin_m / (float)ring;
+		float dlat = rm / 111320.0f * 1e7f, dlon = rm / (111320.0f * cl) * 1e7f;
+		for (int d = 0; d < 8; d++) {
+			if (subgrid_at(s, lat_e7 + (int32_t)(dirs8[d][0] * dlat), lon_e7 + (int32_t)(dirs8[d][1] * dlon)) == cur) {
+				return cur;
+			}
+		}
+	}
+	return at;
+}
+
 bool lt_preset_same_radio(const lt_preset_t *a, const lt_preset_t *b)
 {
 	return fabsf(a->freq - b->freq) < 0.0005f && fabsf(a->bw - b->bw) < 0.01f && a->sf == b->sf &&

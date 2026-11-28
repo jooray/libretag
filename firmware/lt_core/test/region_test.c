@@ -118,6 +118,78 @@ int main(void)
 	pkt[1] = 0;
 	CHECK(lt_packet_set_route(pkt, 39, 40, 1, key) == 0);
 
+	/* regions inside the country (kraje): each seat's centre, a few towns, near borders, outside */
+	struct {
+		double lat, lon;
+		const char *net, *scope;
+	} kraje[] = {
+		{48.1486, 17.1077, "sk", "sk-ba"}, /* Bratislava */
+		{48.3774, 17.5872, "sk", "sk-tt"}, /* Trnava */
+		{48.8945, 18.0444, "sk", "sk-tn"}, /* Trencin */
+		{48.3069, 18.0864, "sk", "sk-nr"}, /* Nitra */
+		{49.2231, 18.7394, "sk", "sk-za"}, /* Zilina */
+		{48.7395, 19.1532, "sk", "sk-bb"}, /* Banska Bystrica */
+		{48.9975, 21.2393, "sk", "sk-po"}, /* Presov */
+		{48.7164, 21.2611, "SK", "sk-ke"}, /* Kosice, network code in capitals */
+		{48.4360, 17.0190, "sk", "sk-ba"}, /* Malacky */
+		{48.2196, 17.4000, "sk", "sk-ba"}, /* Senec */
+		{48.8450, 17.2260, "sk", "sk-tt"}, /* Skalica */
+		{48.5918, 17.8274, "sk", "sk-tt"}, /* Piestany */
+		{47.7631, 18.1286, "sk", "sk-nr"}, /* Komarno, on the Danube */
+		{49.1200, 18.3260, "sk", "sk-tn"}, /* Puchov */
+		{49.0650, 18.9210, "sk", "sk-za"}, /* Martin */
+		{48.3320, 19.6670, "sk", "sk-bb"}, /* Lucenec */
+		{49.0614, 20.2980, "sk", "sk-po"}, /* Poprad */
+		{48.6600, 20.5320, "sk", "sk-ke"}, /* Roznava */
+		{48.2082, 16.3738, "sk", NULL},    /* Wien */
+		{47.4979, 19.0402, "sk", NULL},    /* Budapest */
+		{50.0647, 19.9450, "sk", NULL},    /* Krakow */
+		{49.1951, 16.6068, "sk", NULL},    /* Brno */
+		{48.1031, 20.7784, "sk", NULL},    /* Miskolc */
+		{10.0, 10.0, "sk", NULL},          /* outside the grid */
+		{48.1486, 17.1077, "hu", NULL},    /* another home network: no regions */
+		{48.1486, 17.1077, NULL, NULL},    /* no home network */
+	};
+	for (size_t i = 0; i < sizeof(kraje) / sizeof(kraje[0]); i++) {
+		const char *got = lt_subregion_scope(kraje[i].net, lt_subregion_at(kraje[i].net, E7(kraje[i].lat), E7(kraje[i].lon)));
+		if ((got == NULL) != (kraje[i].scope == NULL) || (got && strcmp(got, kraje[i].scope))) {
+			printf("FAIL kraj %.4f,%.4f: %s, expected %s\n", kraje[i].lat, kraje[i].lon, got ? got : "none",
+			       kraje[i].scope ? kraje[i].scope : "none");
+			fails++;
+		}
+	}
+	/* every Slovak point the country raster names SK has a kraj */
+	{
+		unsigned sk = 0, none = 0;
+		for (double la = 47.70; la < 49.65; la += 0.01) {
+			for (double lo = 16.80; lo < 22.60; lo += 0.01) {
+				if (strcmp(iso_at(la, lo), "SK")) continue;
+				sk++;
+				if (!lt_subregion_at("sk", E7(la), E7(lo))) none++;
+			}
+		}
+		CHECK(sk > 40000 && none == 0);
+	}
+	/* hysteresis at the Trnava/Nitra border: walk east along 48.35 N to the first sk-nr cell */
+	{
+		uint8_t tt = lt_subregion_at("sk", E7(48.3774), E7(17.5872));
+		uint8_t nr = lt_subregion_at("sk", E7(48.3069), E7(18.0864));
+		int32_t lat = E7(48.35), lon = E7(17.60);
+		while (lt_subregion_at("sk", lat, lon) == tt) lon += 1000; /* 0.0001 deg, 7 m */
+		CHECK(lt_subregion_at("sk", lat, lon) == nr);
+		double m_per_e7 = 111320.0 * 0.6646 / 1e7; /* cos 48.35 */
+		int32_t in200 = lon + (int32_t)(200 / m_per_e7), in1k = lon + (int32_t)(1000 / m_per_e7);
+		CHECK(lt_subregion_at("sk", lat, in200) == nr && lt_subregion_at("sk", lat, in1k) == nr);
+		CHECK(lt_subregion_next("sk", tt, lat, in200, LT_SUBREGION_MARGIN_M) == tt);  /* noise: stays */
+		CHECK(lt_subregion_next("sk", tt, lat, in1k, LT_SUBREGION_MARGIN_M) == nr);   /* well inside: switches */
+		CHECK(lt_subregion_next("sk", 0, lat, in200, LT_SUBREGION_MARGIN_M) == nr);   /* no region yet: at once */
+		CHECK(lt_subregion_next("sk", nr, lat, lon - (int32_t)(200 / m_per_e7), LT_SUBREGION_MARGIN_M) == nr);
+		CHECK(lt_subregion_next("sk", tt, E7(48.3069), E7(18.0864), LT_SUBREGION_MARGIN_M) == nr);
+		CHECK(lt_subregion_next("sk", tt, E7(48.2082), E7(16.3738), LT_SUBREGION_MARGIN_M) == 0); /* left */
+		CHECK(lt_subregion_next("hu", tt, lat, in200, LT_SUBREGION_MARGIN_M) == 0);
+		CHECK(lt_subregion_scope("sk", 0) == NULL && lt_subregion_scope("sk", 9) == NULL);
+	}
+
 	printf("grid: %u x %u, %u countries, %u presets\n", lt_country_grid.rows, lt_country_grid.cols,
 	       (unsigned)lt_country_count, (unsigned)lt_preset_count);
 	printf(fails ? "FAILED (%d)\n" : "OK\n", fails);

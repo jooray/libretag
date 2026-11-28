@@ -1,0 +1,322 @@
+# Copy for the "Run your own bridge" subpage (bridge/index.html, sk/bridge/index.html).
+# EN is the source; SK is translated by a Sonnet subagent. Both went through the humanizer pass.
+# Facts come from docs/nostr-mesh-bridge.md 8.9 to 8.11, README.md (bridges), host/bridge.example.toml,
+# host/deploy/, the bridge release notes and SPEC.md 3.2. No report cadences or flood counts here.
+from content import NPUB
+
+REPO = "https://github.com/jooray/libretag"
+CERT = "79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d"
+
+# Code blocks: raw text, HTML-escaped by build.py, the same in every language.
+CODE = {
+    "code_clone": """git clone https://github.com/jooray/libretag ~/libre-tag
+cd ~/libre-tag/host
+uv sync --frozen""",
+    "code_port": """# macOS
+ls /dev/cu.usbmodem*
+# Linux
+ls /dev/ttyACM* /dev/ttyUSB*
+
+# what the node hears (Ctrl-C to stop); adds #libretag if it is missing
+uv run nostrmesh listen -p /dev/ttyACM0 --add-channels""",
+    "code_key": """mkdir -p ~/.config/nostrmesh
+cp bridge.example.toml ~/.config/nostrmesh/bridge.toml
+uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key""",
+    "code_toml": """[radio]
+adapter = "companion_serial"    # or "kiss", or "local_api"
+port = "/dev/ttyACM0"           # macOS: /dev/cu.usbmodem1101
+add_channels = true
+regions = ["sk-ke", "sk"]       # your area first, then the country
+
+[bridge]
+key = "bridge.key"              # next to bridge.toml
+name = "my bridge"
+
+[relays]
+publish = ["wss://nostr.cypherpunk.today", "wss://relay.primal.net"]
+
+[airtime]                       # must match the node's radio preset
+sf = 7
+bw_hz = 62500
+cr = 5""",
+    "code_run": """uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml""",
+    "code_systemd": """mkdir -p ~/.config/systemd/user
+cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
+# check the uv path in ExecStart against: command -v uv
+systemctl --user daemon-reload
+systemctl --user enable --now nostrmesh
+loginctl enable-linger "$USER"      # keep it running after you log out
+journalctl --user -u nostrmesh -f   # the log""",
+    "code_launchd": """cp ~/libre-tag/host/deploy/local.nostrmesh.plist ~/Library/LaunchAgents/
+# replace /Users/YOU with your home directory, check the uv path (command -v uv)
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist
+launchctl print gui/$(id -u)/local.nostrmesh   # state, last exit code
+tail -f ~/Library/Logs/nostrmesh.log            # the log""",
+    "code_adb": """adb forward tcp:8787 tcp:8787
+uv run nostrmesh pairing                      # the fingerprint MeshCore Hub will show
+uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in bridge.toml""",
+    "code_log": """companion ready, channels {...'#libretag': ...}
+connected wss://nostr.cypherpunk.today
+connected wss://relay.primal.net
+bridge up: uplink on, downlink off, LT2 mailbox on, ...
+bridge key npub1..., networks ..., receipts on, ...
+announcement ... accepted by 2 relay(s)""",
+    "code_status": """uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml""",
+}
+
+PROMPT = """Set up a LibreTag bridge (the "nostrmesh" Python bridge) on this computer. A MeshCore companion node with USB companion firmware is plugged in. Work step by step, show me each command before you run it, and stop and ask when something is unclear.
+
+Rules:
+- Use sudo only where a step really needs it, and ask me first with the reason. Never run "curl | bash" or any install script from the internet.
+- Never print, cat or paste the contents of key files (bridge.key, *.nsec, ~/.config/nostrmesh/meshcore-open.json). Showing an npub is fine.
+- Do not flash firmware or change the node's radio settings.
+- Ask me only for what you cannot detect: the region scopes, the preset confirmation and a bridge name.
+
+1. Prerequisites. Check "git --version" and "uv --version". If uv is missing, point me to https://docs.astral.sh/uv/getting-started/installation/ and wait until I have installed it.
+
+2. Code. If ~/libre-tag does not exist: git clone https://github.com/jooray/libretag ~/libre-tag. If it exists: git -C ~/libre-tag pull. Then: cd ~/libre-tag/host && uv sync --frozen
+
+3. Serial port. macOS: ls /dev/cu.usbmodem* /dev/cu.usbserial* 2>/dev/null. Linux: ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null, and ls -l /dev/serial/by-id/ if it exists. One candidate: use it. Several: ask me which one. On Linux, check that my user can open the port: compare the group in "ls -l <port>" with "id". If I am not in that group (usually dialout or uucp), tell me the command "sudo usermod -aG <group> $USER", explain that I have to log out and back in, and wait.
+
+4. Node check. Run "uv run nostrmesh listen -p <port> --add-channels" for about a minute (use a timeout). The log should say "companion ready, channels" with #libretag in the list. If the port cannot be opened, stop and tell me: another program (a MeshCore app, a serial console) may hold it. The bridge needs a node of its own, not one a phone is connected to.
+
+5. Config. mkdir -p ~/.config/nostrmesh. If ~/.config/nostrmesh/bridge.toml already exists, do not overwrite it: show me the changes you would make and ask. Otherwise copy ~/libre-tag/host/bridge.example.toml to ~/.config/nostrmesh/bridge.toml and set:
+   - [radio] adapter = "companion_serial", port = the port from step 3, add_channels = true
+   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk.
+   - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary). Ask me to confirm that my node uses it, or to give you the right values.
+   - [bridge] key = "bridge.key" and name = a short name I choose (suggest one without my name or address).
+   - Leave [relays] and every other section at the defaults.
+
+6. Bridge key. If ~/.config/nostrmesh/bridge.key does not exist, run: uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key. It prints only the npub; keep it for the summary. Check that the file mode is 600.
+
+7. First run, in the foreground: uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml. Let it run for about two minutes (with a timeout, or in the background and stop it after), then check the log for:
+   - "companion ready, channels" with #libretag
+   - "connected wss://" for each relay
+   - "bridge key npub1"
+   - "announcement ... accepted by N relay(s)" with N of 1 or more
+   Report every WARNING and ERROR line. "the node runs SF... but [airtime] says ..." means [airtime] must be changed to match the node. If no relay accepted the announcement, stop and show me the relay lines. Make sure this process has exited before step 8, so only one process holds the port.
+
+8. Service.
+   Linux (systemd): mkdir -p ~/.config/systemd/user, copy ~/libre-tag/host/deploy/nostrmesh.service there, and set the uv path in ExecStart to the output of "command -v uv" (the checkout path %h/libre-tag/host already fits). Then: systemctl --user daemon-reload && systemctl --user enable --now nostrmesh. Ask me before running loginctl enable-linger "$USER" (it keeps the bridge running when I am logged out). Check: journalctl --user -u nostrmesh -n 50
+   macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
+   In the service log, look for the same lines as in step 7.
+
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues."""
+
+A = 'rel="noopener" target="_blank"'
+
+B = {}
+
+B["en"] = {
+    "b_title": "Run your own LibreTag bridge",
+    "b_desc": "A LibreTag bridge passes encrypted tag reports from the MeshCore mesh to Nostr relays and sends the owner's answers back to the tag. Set one up on an Android phone or a small computer.",
+    "b_og_alt": "Run your own LibreTag bridge: a MeshCore node and a small program.",
+    "b_canonical": "https://cypherpunk.today/libretag/bridge/",
+    "b_lang_switch": '<span aria-current="true" lang="en">EN</span><a href="../sk/bridge/" hreflang="sk" lang="sk">SK</a>',
+    "b_other_url": "../sk/bridge/", "b_home": "../",
+    "b_nav_what": "What it does", "b_nav_why": "Why", "b_nav_phone": "Phone", "b_nav_pc": "Computer",
+    "b_nav_check": "Check it", "b_nav_tell": "Tell us", "b_nav_agents": "AI agents",
+    "b_back": "Back to LibreTag",
+
+    "b_h1": "Run your own bridge",
+    "b_lede": "A bridge is a MeshCore radio node and a small program. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, on an Android phone or a computer that stays on, and each new bridge means fewer floods on the community mesh.",
+    "b_cta_phone": "Set up on a phone",
+    "b_cta_pc": "Set up on a computer",
+    "b_status": "Current versions: Android bridge 0.6.0, Python bridge 0.7.0. Both are previews.",
+
+    "b_what_h": "What a bridge does",
+    "b_what_p": "It sits between the MeshCore LoRa mesh and the Nostr relays on the internet, and it passes traffic both ways.",
+    "b_what1_h": "Listens on the mesh",
+    "b_what1_p": "It listens on the <code>#libretag</code> channel. Reports are encrypted for the tag's owner, so the bridge can't read them. It publishes each one to Nostr relays, signed with a new random key.",
+    "b_what2_h": "Passes answers back",
+    "b_what2_p": "When the owner's app confirms a report, the bridge that heard it sends the confirmation back zero-hop, so no repeater forwards it. For a tag one or two repeaters away it answers along that short path. Commands wait in a Nostr mailbox and go out when the tag listens.",
+    "b_what3_h": "Checks what it sends",
+    "b_what3_p": "It sends only commands signed with the key the tag's own report points to, so a stranger can't use your bridge to talk to someone's tag. It keeps its own airtime limits. When several bridges hear the same report, one of them answers: before sending, each listens briefly for the same answer on air.",
+
+    "b_why_h": "Why run one",
+    "b_why_p": "Most of the time a tag sends nothing that repeaters carry. Its report is a quiet zero-hop hello that only radios in range hear. When a bridge or the owner's own node is in range, the confirmation comes back the same way and the tag goes back to sleep. The tag floods a report through the repeaters only when nobody confirmed it, and that is meant to stay the rare fallback.",
+    "b_why": [
+        ("Fewer floods", "Every bridge is one more place where a tag gets its answer without a flood. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares."),
+        ("Tags can be found", "Over Nostr the app hears a tag only where some bridge hears it. A bridge in your town means the tags in your town reach their owners, wherever the owners are."),
+        ("Nothing to sign up for", "There is no account to create. The bridge holds no tag's keys and decrypts nothing. Its only identity is a bridge key it makes for itself, used to announce itself on Nostr and to agree with other bridges on who sends."),
+        ("Anyone can run one", "No company runs the bridges. They announce themselves on Nostr, and the app addresses commands to the ones that heard a tag. If you have a MeshCore node and a phone or computer that stays on, you can add one."),
+    ],
+
+    "b_need_h": "Pick a setup",
+    "b_need_p": "Both follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service, watches the radio and restarts after a failure.",
+    "b_need_phone_role": "Option A",
+    "b_need_phone_h": "Android phone",
+    "b_need_phone_p": "A MeshCore companion node over Bluetooth, an Android phone that stays on near it, MeshCore Hub and the Nostr bridge app. The radio stays in MeshCore Hub, so you can keep chatting.",
+    "b_need_pc_role": "Option B",
+    "b_need_pc_h": "Computer",
+    "b_need_pc_p": "A MeshCore companion node on USB and a computer that stays on: a Raspberry Pi, a home server or a Mac. The Python bridge runs as a service that restarts itself.",
+    "b_need_btn": "Steps",
+
+    "b_fw_h": "First: the companion node",
+    "b_fw_p": "A bridge needs a MeshCore node with <b>companion</b> firmware, not repeater firmware. For a phone, flash the Bluetooth (BLE) companion build for your board. For a computer, flash the USB companion build. You can also use the companion role of <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore on Zephyr), which LibreTag itself is built on.",
+    "b_fw_list": "<li>The easiest way to flash MeshCore is the <a href=\"https://meshcore.io/flasher\" " + A + ">MeshCore web flasher</a>, in a browser that supports Web Serial, such as Chrome. Pick your board and the companion firmware (USB or BLE).</li>"
+                 "<li>Set the node's radio to the preset your local network uses. In Slovakia that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia and Hungary use the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li>"
+                 "<li>Give the bridge a node of its own. The Python bridge reads the node's whole message queue, so it can't share a node with the phone you chat on.</li>",
+
+    "b_phone_h": "Option A: a bridge on an Android phone",
+    "b_phone_p": "The Nostr bridge app talks to your node through the <a href=\"https://github.com/jooray/meshcore-local-api\" " + A + ">Local API</a> of MeshCore Hub. MeshCore Hub is MeshCore Open with the Local API, a small change on top of MeshCore Open, built from <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" " + A + ">a pull request to MeshCore Open</a>.",
+    "b_phone_steps": "<li>Install MeshCore Hub from <a href=\"https://zapstore.dev/apps/today.cypherpunk.meshcorehub\" " + A + ">Zapstore</a>, which keeps it updated, or as an APK from <a href=\"https://github.com/jooray/meshcore-open/releases/latest\" " + A + ">GitHub</a>. It installs next to MeshCore Open, but only one of the two can be connected to the radio at a time.</li>"
+                     "<li>In MeshCore Hub, connect to your companion node and in Settings turn on <i>Keep connected in the background</i>.</li>"
+                     "<li>Download <code>nostrmesh-bridge-&lt;version&gt;.apk</code> from the <a href=\"" + REPO + "/releases/latest\" " + A + ">latest LibreTag release</a> and install it. Its signing certificate SHA-256 is the same as the LibreTag app's: <code class=\"fp\">" + CERT + "</code></li>"
+                     "<li>Open the Nostr bridge and turn on its switch. When MeshCore Hub asks, allow the bridge and let it add the channels it needs.</li>"
+                     "<li>Allow the battery optimisation exemption when the bridge asks for it. On Android 12 and newer also allow <i>Alarms &amp; reminders</i> (Settings &gt; Apps &gt; Special app access), or commands at a set time may go out late.</li>"
+                     "<li>In the bridge's settings, fill in the flood region with the scopes this bridge serves, narrow first and separated by commas, for example <code>sk-ke, sk</code>. Left empty, the bridge uses the radio's setting in MeshCore Hub.</li>",
+    "b_phone_note": "After a reboot or an app update the bridge starts again by itself if it was on. Its screen shows the MeshCore Hub and relay status, statistics and recent activity.",
+
+    "b_pc_h": "Option B: a bridge on a computer",
+    "b_pc_p": "The Python bridge, <code>nostrmesh</code>, runs on Linux and macOS. It needs <code>git</code> and <a href=\"https://docs.astral.sh/uv/\" " + A + ">uv</a>, and it can reach the node in three ways:",
+    "b_pc_adapters": "<li><b>companion_serial</b>: a companion node on USB. The simplest choice. It answers tags zero-hop, but it can't answer along a path, because the companion doesn't tell it the path of what it heard. Its floods go in the node's own scope.</li>"
+                     "<li><b>kiss</b>: a node with KISS modem firmware. The bridge then sees every raw packet, can answer along a short path and scopes its floods itself.</li>"
+                     "<li><b>local_api</b>: MeshCore Hub on an Android phone connected over USB, through <code>adb forward</code>. The radio stays in MeshCore Hub.</li>",
+    "b_pc_s1_h": "Get the code",
+    "b_pc_s1_p": "The service templates expect the checkout in <code>~/libre-tag</code>.",
+    "b_pc_s2_h": "Find the node's port",
+    "b_pc_s2_p": "On Linux your user has to be in the group that owns the port, usually <code>dialout</code> or <code>uucp</code>. If it isn't, add it once with <code>sudo usermod -aG dialout $USER</code> and log in again. That is the only step that needs sudo.",
+    "b_pc_s3_h": "Make the config and the bridge key",
+    "b_pc_s3_p": "<code>bridge-key</code> writes the key with mode 600 and prints only its npub. Keep the key file to yourself.",
+    "b_pc_s4_h": "Set the radio, the regions and the relays",
+    "b_pc_s4_p": "Open <code>~/.config/nostrmesh/bridge.toml</code> and change these lines. <code>bridge.example.toml</code> explains every other setting, and the defaults are fine.",
+    "b_pc_s4_list": "<li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your area, then the country. In Slovakia the area scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> and <code>sk-po</code>, and the country is <code>sk</code>. The bridge lists them in its announcement and answers a report in that report's scope.</li>"
+                    "<li><code>[airtime]</code> has to match the node's preset. The example is SF7 / 62.5&nbsp;kHz / CR&nbsp;4/5. With <code>local_api</code> the bridge reads the preset from the node and warns when the config differs.</li>"
+                    "<li><code>[relays]</code>: the defaults are the same relays the app and the Android bridge use.</li>",
+    "b_pc_s5_h": "Run it once by hand",
+    "b_pc_s5_p": "Watch the log for a minute or two (what to look for is <a href=\"#check\">below</a>), then stop it with Ctrl-C.",
+    "b_pc_s6_h": "Run it as a service",
+    "b_pc_s6_p": "<code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge 30&nbsp;s after a failure and never gives up. On Linux:",
+    "b_pc_s6_mac": "On macOS, with launchd (it doesn't expand <code>~</code>, so write the full path):",
+    "b_pc_adb_h": "Through MeshCore Hub on a phone",
+    "b_pc_adb_p": "Plug the phone into the computer and forward the Local API port. MeshCore Hub asks whether to allow the bridge and shows a fingerprint; <code>nostrmesh pairing</code> prints the same one.",
+
+    "b_check_h": "Check that it works",
+    "b_check_p": "When the bridge starts, its log should show the node, the relays and the announcement:",
+    "b_check_list": "<li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li>"
+                    "<li><b>The relays.</b> <code>connected wss://…</code> for each one.</li>"
+                    "<li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, every hour and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li>"
+                    "<li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li>",
+    "b_check_status": "Every hour the bridge writes a heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is more than two hours old, so a cron job can alert you:",
+    "b_check_android": "On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list.",
+
+    "b_tell_h": "Tell us you run one",
+    "b_tell_p": "Once your bridge runs, let us know. We want to know which areas a bridge covers and where one is still missing, so we can tell people what to expect and ask for help where coverage is thin. Send the bridge's npub and the region scope it serves. The region is enough; don't send an exact address.",
+    "b_tell_nostr": "Message the project on Nostr",
+    "b_tell_issue": "Open a GitHub issue",
+
+    "b_ai_h": "For AI agents",
+    "b_ai_p": "If you use Claude Code or another coding agent, start it on the computer the node is plugged into and paste this prompt. It sets up the Python bridge with a USB companion node end to end, asks you only for what it can't detect and doesn't print secrets.",
+    "b_ai_note": "",
+    "b_ai_label": "Prompt for a coding agent",
+
+    "b_more": "The full bridge reference, with every setting and the wire format, is in <a href=\"" + REPO + "/blob/main/docs/nostr-mesh-bridge.md\" " + A + ">docs/nostr-mesh-bridge.md</a>.",
+}
+
+B["sk"] = {
+    "b_title": "Prevádzkuj vlastný most LibreTag",
+    "b_desc": "Most LibreTag posiela šifrované hlásenia tagov z mesh siete MeshCore na relaye Nostru a odpovede majiteľa vracia tagu. Spusti ho na telefóne s Androidom alebo na malom počítači.",
+    "b_og_alt": "Prevádzkuj vlastný most LibreTag: uzol MeshCore a malý program.",
+    "b_canonical": "https://cypherpunk.today/libretag/sk/bridge/",
+    "b_lang_switch": '<a href="../../bridge/" hreflang="en" lang="en">EN</a><span aria-current="true" lang="sk">SK</span>',
+    "b_other_url": "../../bridge/", "b_home": "../",
+    "b_nav_what": "Čo robí", "b_nav_why": "Prečo", "b_nav_phone": "Telefón", "b_nav_pc": "Počítač",
+    "b_nav_check": "Overenie", "b_nav_tell": "Daj vedieť", "b_nav_agents": "AI agenti",
+    "b_back": "Späť na LibreTag",
+
+    "b_h1": "Prevádzkuj vlastný most",
+    "b_lede": "Most je rádiový uzol MeshCore a malý program. Prenáša hlásenia LibreTagu z mesh siete na relaye Nostru a potvrdenia a príkazy majiteľa vracia tagu. Môže ho prevádzkovať ktokoľvek, na telefóne s Androidom alebo na počítači, ktorý zostáva zapnutý, a každý ďalší most znamená menej zaplavení komunitnej siete.",
+    "b_cta_phone": "Nastaviť na telefóne",
+    "b_cta_pc": "Nastaviť na počítači",
+    "b_status": "Aktuálne verzie: most pre Android 0.6.0, most v Pythone 0.7.0. Obe sú zatiaľ ukážkové.",
+
+    "b_what_h": "Čo most robí",
+    "b_what_p": "Stojí medzi LoRa mesh sieťou MeshCore a relayami Nostru na internete a premáva medzi nimi oboma smermi.",
+    "b_what1_h": "Počúva mesh",
+    "b_what1_p": "Počúva na kanáli <code>#libretag</code>. Hlásenia sú šifrované pre majiteľa tagu, takže ich most prečítať nevie. Každé publikuje na relayoch Nostru, podpísané novým náhodným kľúčom.",
+    "b_what2_h": "Vracia odpovede",
+    "b_what2_p": "Keď aplikácia majiteľa hlásenie potvrdí, most, ktorý ho počul, pošle potvrdenie späť bez skokov, takže ho žiadny opakovač neposiela ďalej. Tagu, ktorý je jeden či dva opakovače ďaleko, odpovie po tej krátkej ceste. Príkazy čakajú v schránke na Nostri a odídu, keď tag počúva.",
+    "b_what3_h": "Kontroluje, čo posiela",
+    "b_what3_p": "Posiela len príkazy podpísané kľúčom, na ktorý odkazuje hlásenie samotného tagu, takže cez tvoj most nemôže cudzí človek hovoriť s cudzím tagom. Drží si vlastné limity vysielacieho času. Keď to isté hlásenie počuje viac mostov, odpovie jeden z nich: každý pred odoslaním krátko počúva, či tú istú odpoveď už nevysiela niekto iný.",
+
+    "b_why_h": "Prečo ho prevádzkovať",
+    "b_why_p": "Tag väčšinu času nevysiela nič, čo by opakovače prenášali. Hlásenie je tichý pozdrav bez skokov, ktorý počujú len rádiá v dosahu. Keď je v dosahu most alebo uzol majiteľa, potvrdenie sa vráti rovnakou cestou a tag zasa zaspí. Cez opakovače tag hlásenie rozosiela, len keď ho nikto nepotvrdil, a toto má zostať zriedkavá záložná cesta.",
+    "b_why": [
+        ("Menej zaplavení", "Každý most je ďalšie miesto, kde tag dostane odpoveď bez zaplavenia siete. Čím je mostov viac, tým menej prevádzky tagy pridávajú do komunitnej mesh siete, ktorú zdieľajú všetci na MeshCore."),
+        ("Tagy sa dajú nájsť", "Cez Nostr počuje aplikácia tag len tam, kde ho počuje nejaký most. Most v tvojom meste znamená, že tagy z tvojho mesta sa dostanú k majiteľom, nech sú kdekoľvek."),
+        ("Bez registrácie", "Nezakladáš si žiadny účet. Most nedrží kľúče žiadneho tagu a nič nedešifruje. Jeho jedinou identitou je kľúč mosta, ktorý si vytvorí sám. Ohlasuje ním seba na Nostri a dohaduje sa ním s ostatnými mostmi, kto odpovie."),
+        ("Môže ho mať ktokoľvek", "Mosty nespravuje žiadna firma. Ohlasujú sa na Nostri a aplikácia adresuje príkazy tým, ktoré tag počuli. Ak máš uzol MeshCore a telefón či počítač, ktorý zostáva zapnutý, môžeš pridať ďalší."),
+    ],
+
+    "b_need_h": "Vyber si spôsob",
+    "b_need_p": "Oba fungujú podľa rovnakých pravidiel mosta. Telefón sa nastaví rýchlejšie. Na počítači beží most ako služba, sleduje rádio a po poruche sa sám reštartuje.",
+    "b_need_phone_role": "Možnosť A",
+    "b_need_phone_h": "Telefón s Androidom",
+    "b_need_phone_p": "Uzol MeshCore (companion) cez Bluetooth, telefón s Androidom, ktorý zostáva zapnutý nablízku, MeshCore Hub a aplikácia Nostr most. Rádio zostáva v MeshCore Hub, takže môžeš ďalej chatovať.",
+    "b_need_pc_role": "Možnosť B",
+    "b_need_pc_h": "Počítač",
+    "b_need_pc_p": "Uzol MeshCore (companion) na USB a počítač, ktorý zostáva zapnutý: Raspberry Pi, domáci server alebo Mac. Most v Pythone beží ako služba, ktorá sa sama reštartuje.",
+    "b_need_btn": "Postup",
+
+    "b_fw_h": "Najprv: uzol companion",
+    "b_fw_p": "Most potrebuje uzol MeshCore s firmvérom <b>companion</b>, nie s firmvérom opakovača. Pre telefón nahraj build companion pre Bluetooth (BLE) pre svoju dosku. Pre počítač nahraj build companion pre USB. Môžeš použiť aj rolu companion z <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore na Zephyri), na ktorom stojí aj samotný LibreTag.",
+    "b_fw_list": "<li>MeshCore sa najľahšie nahráva cez <a href=\"https://meshcore.io/flasher\" " + A + ">webový flasher MeshCore</a> v prehliadači s podporou Web Serial, napríklad v Chrome. Vyber svoju dosku a firmvér companion (USB alebo BLE).</li>"
+                 "<li>Nastav rádio uzla na preset, ktorý používa miestna sieť. Na Slovensku je to 869,618&nbsp;MHz, 62,5&nbsp;kHz, SF7, CR5. Česko a Maďarsko majú rovnaké SF7 / 62,5&nbsp;kHz / CR5. Inde sa opýtaj miestnej komunity MeshCore.</li>"
+                 "<li>Most potrebuje vlastný uzol. Most v Pythone číta celú frontu správ uzla, takže sa o uzol nemôže deliť s telefónom, na ktorom chatuješ.</li>",
+
+    "b_phone_h": "Možnosť A: most na telefóne s Androidom",
+    "b_phone_p": "Aplikácia Nostr most hovorí s uzlom cez <a href=\"https://github.com/jooray/meshcore-local-api\" " + A + ">Local API</a> v MeshCore Hub. MeshCore Hub je MeshCore Open s Local API, teda malá úprava nad MeshCore Open, zostavená z <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" " + A + ">pull requestu do MeshCore Open</a>.",
+    "b_phone_steps": "<li>Nainštaluj MeshCore Hub zo <a href=\"https://zapstore.dev/apps/today.cypherpunk.meshcorehub\" " + A + ">Zapstoru</a>, ktorý ho aj aktualizuje, alebo ako APK z <a href=\"https://github.com/jooray/meshcore-open/releases/latest\" " + A + ">GitHubu</a>. Nainštaluje sa vedľa MeshCore Open, ale s rádiom môže byť naraz spojená len jedna z nich.</li>"
+                     "<li>V MeshCore Hub sa pripoj k uzlu companion a v Nastaveniach zapni <i>Keep connected in the background</i>.</li>"
+                     "<li>Stiahni <code>nostrmesh-bridge-&lt;version&gt;.apk</code> z <a href=\"" + REPO + "/releases/latest\" " + A + ">najnovšieho vydania LibreTagu</a> a nainštaluj ho. SHA-256 jeho podpisového certifikátu je rovnaký ako pri aplikácii LibreTag: <code class=\"fp\">" + CERT + "</code></li>"
+                     "<li>Otvor Nostr most a zapni jeho prepínač. Keď sa MeshCore Hub spýta, povoľ mostu prístup a nechaj ho pridať kanály, ktoré potrebuje.</li>"
+                     "<li>Keď o to most požiada, povoľ výnimku z optimalizácie batérie. Na Androide 12 a novšom povoľ aj <i>Alarms &amp; reminders</i> (Nastavenia &gt; Aplikácie &gt; Špeciálny prístup aplikácií), inak môžu príkazy v stanovenom čase odísť neskoro.</li>"
+                     "<li>V nastaveniach mosta vyplň oblasť zaplavenia: oblasti, ktoré tento most obsluhuje, od užšej, oddelené čiarkami, napríklad <code>sk-ke, sk</code>. Ak ju necháš prázdnu, most použije nastavenie rádia v MeshCore Hub.</li>",
+    "b_phone_note": "Po reštarte alebo aktualizácii aplikácie sa most spustí sám, ak bol zapnutý. Jeho obrazovka ukazuje stav MeshCore Hub a relayov, štatistiky a posledné udalosti.",
+
+    "b_pc_h": "Možnosť B: most na počítači",
+    "b_pc_p": "Most v Pythone, <code>nostrmesh</code>, beží na Linuxe a macOS. Potrebuje <code>git</code> a <a href=\"https://docs.astral.sh/uv/\" " + A + ">uv</a> a k uzlu sa vie dostať tromi spôsobmi:",
+    "b_pc_adapters": "<li><b>companion_serial</b>: uzol companion na USB. Najjednoduchšia voľba. Tagom odpovedá bez skokov, no po ceste odpovedať nevie, lebo mu companion cestu počutého paketu nepovie. Jeho zaplavenia idú v oblasti samotného uzla.</li>"
+                     "<li><b>kiss</b>: uzol s firmvérom modemu KISS. Most potom vidí každý surový paket, vie odpovedať po krátkej ceste a oblasť zaplavenia si nastavuje sám.</li>"
+                     "<li><b>local_api</b>: MeshCore Hub na telefóne s Androidom pripojenom cez USB, cez <code>adb forward</code>. Rádio zostáva v MeshCore Hub.</li>",
+    "b_pc_s1_h": "Stiahni kód",
+    "b_pc_s1_p": "Šablóny služieb počítajú s tým, že repozitár je v <code>~/libre-tag</code>.",
+    "b_pc_s2_h": "Nájdi port uzla",
+    "b_pc_s2_p": "Na Linuxe musí tvoj používateľ patriť do skupiny, ktorej port patrí, zvyčajne <code>dialout</code> alebo <code>uucp</code>. Ak nepatrí, pridaj ho raz príkazom <code>sudo usermod -aG dialout $USER</code> a prihlás sa znova. Je to jediný krok, ktorý potrebuje sudo.",
+    "b_pc_s3_h": "Vytvor konfiguráciu a kľúč mosta",
+    "b_pc_s3_p": "<code>bridge-key</code> zapíše kľúč s právami 600 a vypíše len jeho npub. Súbor s kľúčom nikomu nedávaj.",
+    "b_pc_s4_h": "Nastav rádio, oblasti a relaye",
+    "b_pc_s4_p": "Otvor <code>~/.config/nostrmesh/bridge.toml</code> a zmeň tieto riadky. Všetky ostatné nastavenia vysvetľuje <code>bridge.example.toml</code> a predvolené hodnoty stačia.",
+    "b_pc_s4_list": "<li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od užšej: najprv oblasť, potom krajina. Na Slovensku sú oblasti <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> a <code>sk-po</code> a krajina je <code>sk</code>. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li>"
+                    "<li><code>[airtime]</code> sa musí zhodovať s presetom uzla. Príklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset prečíta z uzla a upozorní, keď sa konfigurácia líši.</li>"
+                    "<li><code>[relays]</code>: predvolené sú tie isté relaye, ktoré používa aplikácia a most pre Android.</li>",
+    "b_pc_s5_h": "Spusti ho raz ručne",
+    "b_pc_s5_p": "Sleduj log minútu či dve (čo hľadať, je <a href=\"#check\">nižšie</a>) a potom ho zastav cez Ctrl-C.",
+    "b_pc_s6_h": "Spusti ho ako službu",
+    "b_pc_s6_p": "<code>host/deploy/</code> obsahuje dve šablóny. Nič ich za teba nenainštaluje. Jednotka systemd reštartuje most 30&nbsp;s po poruche a nikdy to nevzdá. Na Linuxe:",
+    "b_pc_s6_mac": "Na macOS cez launchd (ten nerozbaľuje <code>~</code>, takže napíš celú cestu):",
+    "b_pc_adb_h": "Cez MeshCore Hub na telefóne",
+    "b_pc_adb_p": "Pripoj telefón k počítaču a presmeruj port Local API. MeshCore Hub sa spýta, či povoliť most, a ukáže odtlačok. Ten istý vypíše <code>nostrmesh pairing</code>.",
+
+    "b_check_h": "Over, že funguje",
+    "b_check_p": "Po spustení mosta by log mal ukázať uzol, relaye a ohlásenie:",
+    "b_check_list": "<li><b>Rádio.</b> <code>companion ready, channels</code> a v zozname <code>#libretag</code>. S Local API uvidíš namiesto toho preset a oblasti nájdené v katalógu uzla.</li>"
+                    "<li><b>Relaye.</b> <code>connected wss://…</code> pre každý z nich.</li>"
+                    "<li><b>Ohlásenie.</b> <code>announcement … accepted by N relay(s)</code>. Je to udalosť Nostru (kind 38244) podpísaná kľúčom mosta, s oblasťami a stavom rádia. Most ju pošle pri štarte, každú hodinu a hneď, ako rádio vypadne alebo sa vráti. Aplikácia z nej zistí, že most blízko tagu je offline, a povie to majiteľovi skôr, než spustí alarm.</li>"
+                    "<li><b>Varovania, ktoré stoja za prečítanie.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurácia nesedí s presetom uzla. <code>radio down (…)</code> znamená, že most uzol stratil. Beží ďalej, napíše to vo svojom ohlásení a snaží sa uzol obnoviť.</li>",
+    "b_check_status": "Most každú hodinu zapíše kontrolný záznam: čo počul a publikoval, použitý vysielací čas a stav rádia. Tento príkaz ho vypíše a skončí s kódom 1, keď je starší ako dve hodiny, takže ťa môže upozorniť úloha v cron-e:",
+    "b_check_android": "Na Androide ukazuje aplikácia mosta to isté na hlavnej obrazovke: stav MeshCore Hub a relayov, štatistiky a zoznam udalostí.",
+
+    "b_tell_h": "Daj nám vedieť, že ho prevádzkuješ",
+    "b_tell_p": "Keď most beží, daj nám vedieť. Chceme vedieť, ktoré oblasti most pokrýva a kde ešte chýba, aby sme ľuďom vedeli povedať, čo čakať, a požiadať o pomoc tam, kde je pokrytie slabé. Pošli npub mosta a oblasť, ktorú obsluhuje. Stačí oblasť, presnú adresu neposielaj.",
+    "b_tell_nostr": "Napíš projektu na Nostri",
+    "b_tell_issue": "Otvor issue na GitHube",
+
+    "b_ai_h": "Pre AI agentov",
+    "b_ai_p": "Ak používaš Claude Code alebo iného kódovacieho agenta, spusti ho na počítači, do ktorého je uzol zapojený, a vlož mu tento prompt. Nastaví most v Pythone s uzlom companion na USB od začiatku do konca, opýta sa ťa len na to, čo sám nezistí, a tajné údaje nevypisuje.",
+    "b_ai_note": "Prompt nižšie zostáva v angličtine, s kódovacími agentmi funguje najlepšie. Vlož ho celý.",
+    "b_ai_label": "Prompt pre kódovacieho agenta",
+
+    "b_more": "Úplný popis mosta, so všetkými nastaveniami a formátom správ, je v <a href=\"" + REPO + "/blob/main/docs/nostr-mesh-bridge.md\" " + A + ">docs/nostr-mesh-bridge.md</a>.",
+}

@@ -1,5 +1,6 @@
 package app.nostrmesh.ui
 
+import app.nostrmesh.MeshHostApp
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -56,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         }
         renderSwitch()
         header.openMeshCore.setOnClickListener {
-            packageManager.getLaunchIntentForPackage("com.meshcore.meshcore_open")?.let { startActivity(it) }
+            MeshHostApp.launchIntent(packageManager)?.let { startActivity(it) }
         }
         lifecycleScope.launch {
             val fp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.mesh.fingerprint }

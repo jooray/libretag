@@ -761,11 +761,9 @@ typedef struct {
 	char net[3];                /* the home network the row is for: country ISO code, case ignored */
 } lt_area_t;
 
-extern const lt_area_t lt_areas_baked[];
-extern const size_t lt_areas_baked_n;
-
-/* The first row (rows in the given order: state-file rows first, then the baked ones) whose circle
- * holds the last fix and whose network is the tag's home network. No fix ever: NULL. */
+/* The first state-file row whose circle holds the last fix and whose network is the tag's home
+ * network. No fix ever: NULL. Without a row the narrow level is the region at the fix (0.10.3,
+ * lt_subregion_next in lt_region.h). */
 const lt_area_t *lt_area_at(bool has_fix, int32_t lat_e7, int32_t lon_e7, const lt_area_t *rows, size_t n,
                             const char *home_net);
 /* Flood scopes narrow to wide into out (NULL = unscoped, always last). Returns the count (1..3). */

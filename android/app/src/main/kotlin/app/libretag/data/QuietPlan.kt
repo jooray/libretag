@@ -82,12 +82,11 @@ object QuietPlan {
      * connected); [canCommand]: this phone holds C_e (a view share cannot ACK); [viaNode]: the copy
      * came through the own node; [nodeDirect]: the node heard it directly (copy 9 or a flood with
      * 0 hops); [rxMeta], [zeroHop]: the node's server offers `rx_meta` and `tx_path_data`;
-     * [ageMs]: the report's age by its radio time; [standing]: the fix is within MOVE_M of the
-     * previous report's.
+     * [ageMs]: the report's age by its radio time.
      */
     fun ackChoice(newest: Boolean, approx: Boolean, canCommand: Boolean, j: Int, viaNode: Boolean, nodeDirect: Boolean,
-                  rxMeta: Boolean, zeroHop: Boolean, ageMs: Long, standing: Boolean): AckChoice {
-        val form = QuietMesh.formFor(j, standing)
+                  rxMeta: Boolean, zeroHop: Boolean, ageMs: Long): AckChoice {
+        val form = QuietMesh.formFor(j)
         if (!canCommand) return AckChoice(AckWay.SKIP, form, "view_only")
         if (!newest) return AckChoice(AckWay.SKIP, form, "older")
         if (approx) return AckChoice(AckWay.SKIP, form, "approx")

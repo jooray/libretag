@@ -276,7 +276,7 @@ def timeline_row(c: Copy) -> dict:
     tx = c.tag_tx[0] if c.tag_tx else {}
     return {
         "x": c.x, "n": c.n, "j": c.j, "tag": c.tag,
-        "t_tx": t_tx, "tx_route": tx.get("route"), "tx_scoped": tx.get("scoped"), "tx_region": tx.get("region"),
+        "t_tx": t_tx, "tx_route": tx.get("route"), "tx_scoped": tx.get("scoped"), "tx_scope": tx.get("scope"),
         "tx_copies": len(c.tag_tx),
         "heard_by": sorted(c.bridge_rx) + (["node"] if c.app_open and c.app_open.get("via") == "node" else []),
         "bridges": {b: {"hops": r.get("hops"), "route": r.get("route"), "path": r.get("path"), "snr": r.get("snr"),

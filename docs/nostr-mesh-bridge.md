@@ -622,6 +622,8 @@ The bridge decrypts nothing and does not know `K0` or `V_e`. The wire formats ar
 
 **Statistics.** Per report heard: `lt_rx_route_<route>` and `lt_rx_hops_<0|1|2|3plus|unknown|direct>`. Per path send: `lt_path_cmd_confirmed` / `lt_path_cmd_unconfirmed` (an answer within the fallback wait) and `lt_path_ack_confirmed` (a routed ACK entry later named the path's `x` as its `via`, so the tag used the path). The field log has the same as `path_use` lines.
 
+**Regions to configure.** Since firmware 0.10.3 a tag in Slovakia floods first in the scope of the kraj it is in (PROTOCOL.md 2.7), so a bridge on a kraj border can hear reports in the neighbour's scope. List the bridge's own kraj first, then the neighbouring kraje it hears tags from, then the country, e.g. `regions = ["sk-ba", "sk-tt", "sk"]` for a bridge in Bratislava. A reply then goes out in the scope the report came in. With a scope it can't match, the bridge answers in its first region, and a repeater that doesn't carry that region drops the reply.
+
 **Configuration:** `[libretag]` and `[radio] regions`, see `host/bridge.example.toml`. `max_hops` and `ack_window_s` are gone and only logged; `[radio] region` is gone and refused, use `regions = ["<area>", "<country>"]`.
 
 ### 8.10 Staying up (Python)

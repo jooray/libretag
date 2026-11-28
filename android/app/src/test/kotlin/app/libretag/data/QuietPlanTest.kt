@@ -34,12 +34,12 @@ class QuietPlanTest {
 
     @Test fun ackChoice() {
         fun c(newest: Boolean = true, approx: Boolean = false, cmd: Boolean = true, j: Int = 9, node: Boolean = false, direct: Boolean = false,
-              meta: Boolean = true, zero: Boolean = true, age: Long = 2_000, standing: Boolean = true) =
-            QuietPlan.ackChoice(newest, approx, cmd, j, node, direct, meta, zero, age, standing)
+              meta: Boolean = true, zero: Boolean = true, age: Long = 2_000) =
+            QuietPlan.ackChoice(newest, approx, cmd, j, node, direct, meta, zero, age)
         assertEquals(QuietPlan.AckWay.NOSTR, c().way)
         assertEquals(QuietMesh.Form.NEAR, c().form)
         assertEquals(QuietMesh.Form.BOTH, c(j = 0).form)
-        assertEquals(QuietMesh.Form.NEAR, c(j = 0, standing = false).form)
+        assertEquals(QuietMesh.Form.BOTH, c(j = 10).form)
         assertEquals(QuietMesh.Form.ROUTED, c(j = 11).form)
         // from the own node only for a copy it heard directly and only with rx_meta, near form, zero-hop
         assertEquals(QuietPlan.AckWay.NODE, c(node = true, direct = true).way)

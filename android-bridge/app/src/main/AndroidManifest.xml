@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
+        <!-- Local API hosts: MeshCore Hub (MeshCore Open with the Local API), then MeshCore Open -->
+        <package android:name="today.cypherpunk.meshcorehub" />
         <package android:name="com.meshcore.meshcore_open" />
     </queries>
 

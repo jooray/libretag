@@ -1862,12 +1862,6 @@ void lt_sched_on_reboot(lt_sched_t *s)
 
 /* --- areas and the ladder --- */
 
-/* 0.10.0: the first bridge's city, 25 km (SPEC 3.2): a public point, the old town centre */
-const lt_area_t lt_areas_baked[] = {
-	{481440000, 171080000, 25, "sk-ba", "sk"},
-};
-const size_t lt_areas_baked_n = sizeof(lt_areas_baked) / sizeof(lt_areas_baked[0]);
-
 static bool net_eq(const char *a, const char *b)
 {
 	for (int i = 0; i < 2; i++) {

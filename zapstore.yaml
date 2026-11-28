@@ -6,13 +6,13 @@ match: "^libretag-[0-9.]+\\.apk$"
 name: LibreTag
 summary: Open-source LoRa tracker tags over MeshCore, with no company server in between.
 description: |
-  LibreTag is the app for LibreTag tags: small LoRa GPS trackers that sleep most of the time, wake up about once an hour and send one short encrypted report over the MeshCore mesh network.
+  LibreTag is the app for LibreTag tags: small LoRa GPS trackers that sleep most of the time and report over the MeshCore mesh network, encrypted so that only you and the people you share a tag with can read them.
 
-  You pair a tag over a USB cable. The app then shows where it is on a map, with a timeline of past reports, and sends it commands: track it more often for a while, mark it lost, make it beep. Without GPS it estimates the area from the repeaters the tag heard, or from Wi-Fi on boards that have it.
+  The tag is quiet. Its regular report is a short hello that only your own MeshCore node or a nearby Nostr bridge hears, and the app confirms it. Only when a report has to arrive and nobody nearby answered does the tag fall back to the wider mesh, and then in the narrowest scope that works. Anyone can run a bridge, and every new one means fewer floods.
 
-  Reports reach the app through your own MeshCore node in MeshCore Open, or over Nostr relays through bridges run by other people, so a tag can be found outside the range of your own radio. Only you and the people you share a tag with can read its reports.
+  You pair a tag over a USB cable. The app shows where it is on a map, with a timeline of past reports, and sends it commands: track it more often for a while, mark it lost, make it beep. Without GPS it estimates the area from the repeaters the tag heard.
 
-  When a tag goes quiet, the app tells you why if it can: it is next to you, it is on the cable in the bootloader, a bridge heard it but the report did not arrive, or it has simply missed one report.
+  When a tag goes quiet, the app tells you why if it can: the bridge that hears it is offline, your node is off, it is on the cable, or it just missed a report.
 
   No account, no Google services needed. This is a preview.
 tags:
@@ -25,4 +25,4 @@ tags:
 license: MIT
 website: https://cypherpunk.today/libretag/
 icon: ./branding/icon-512.png
-release_notes: ./docs/release-notes/app-0.13.3.md
+release_notes: ./docs/release-notes/app-0.14.3.md

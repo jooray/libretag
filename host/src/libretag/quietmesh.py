@@ -474,8 +474,9 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def area_at(lat: float | None, lon: float | None, areas: list[Area], home_network: str) -> Area | None:
-    """The first row (state-file rows first, then baked rows) whose circle holds the last fix and whose
-    network is the tag's home network. No fix ever: no area."""
+    """The first state-file row whose circle holds the last fix and whose network is the tag's home
+    network. No fix ever: no area. Without a row the tag's narrow level is the region (kraj) at the fix,
+    from its own raster (firmware lt_subregion_at, PROTOCOL.md 2.7); hosts do not need it."""
     if lat is None or lon is None:
         return None
     for a in areas:

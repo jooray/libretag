@@ -365,7 +365,6 @@ static void test_areas(void)
 	memcpy(bad, app_area, 14);
 	bad[10] = 0;
 	CHECK(lt_set_area_decode(bad, &out) == -1, "SET_AREA a byte after the NUL");
-	CHECK(lt_areas_baked_n == 1 && lt_areas_baked[0].radius_km == 25, "one baked row, 25 km");
 }
 
 static void test_transport_hold(void)

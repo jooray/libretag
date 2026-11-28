@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 28 Nov 2026 20:11:38 +0100
+Subject: [PATCH 52/52] tracker 0.10.3: the field log records the scope each
+ packet went out in (the flood level's, none for zero-hop and routed copies),
+ not the network's region
+
+---
+ zephcore/src/main_tracker.cpp | 28 ++++++++++++++++++++++------
+ 1 file changed, 22 insertions(+), 6 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 1cfcaff..04d5862 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -197,7 +197,7 @@ enum { FLW_WAKE = 1, FLW_LISTEN = 2, FLW_CHECK = 3, FLW_DISCOVER = 4 };
+ /* FL_GPS result */
+ enum { FLG_START = 0, FLG_FIX = 1, FLG_TIMEOUT = 2, FLG_STOPPED = 3 };
+ static void fl_hdr(uint8_t *r, uint8_t type);
+-static void fl_tx(const uint8_t *pkt, size_t len, uint8_t kind, uint8_t j, bool alt);
++static void fl_tx(const uint8_t *pkt, size_t len, uint8_t kind, uint8_t j, bool alt, const char *scope);
+ static void fl_rx(const uint8_t *b, size_t n, int16_t rssi, float snr);
+ static void fl_win(uint8_t kind, bool open, uint32_t dur_ms, uint32_t a, uint32_t b);
+ static void fl_gps(uint8_t result, uint32_t timeout_s);
+@@ -2135,6 +2135,22 @@ static void tx_started_report(uint8_t j)
+ 	}
+ }
+ 
++/* The scope queued packet [i] goes out in, for the field log: the alternate network's, the flood
++ * level's (the same choice as the route setting above), none for zero-hop and routed copies. */
++static const char *txq_scope(int i)
++{
++	if (txq_alt[i]) {
++		return alt_net.scope;
++	}
++	if (txq_rt[i] != RT_FLOOD) {
++		return NULL;
++	}
++	if (rp.n_levels) {
++		return rp.levels[MIN(txq_lvl[i], (uint8_t)(rp.n_levels - 1))];
++	}
++	return cfg.scope[0] ? cfg.scope : NULL;
++}
++
+ static void try_tx(void)
+ {
+ 	if (txq_i >= txq_n) {
+@@ -2149,7 +2165,7 @@ static void try_tx(void)
+ 		radio_home();
+ 	}
+ 	if (radio.startSendRaw(txq[txq_i], (int)txq_len[txq_i])) {
+-		fl_tx(txq[txq_i], txq_len[txq_i], txq_kind[txq_i], txq_j[txq_i], txq_alt[txq_i]);
++		fl_tx(txq[txq_i], txq_len[txq_i], txq_kind[txq_i], txq_j[txq_i], txq_alt[txq_i], txq_scope(txq_i));
+ 		phase = PH_TX;
+ 		tx_start_ms = k_uptime_get();
+ 		if (txq_rt[txq_i] == RT_FLOOD) {
+@@ -5966,7 +5982,7 @@ static bool disc_start(uint32_t sec, bool quiet)
+ 		mesh_scanning = false;
+ 		return false;
+ 	}
+-	fl_tx(pkt, sizeof(pkt), FLK_DISCOVER, 0, false);
++	fl_tx(pkt, sizeof(pkt), FLK_DISCOVER, 0, false, NULL);
+ 	fl_disc_ms = k_uptime_get();
+ 	fl_win(FLW_DISCOVER, true, 0, sec, 0);
+ 	side_tx_pending = true;
+@@ -6490,14 +6506,14 @@ static bool fl_parse(const uint8_t *b, size_t n, uint16_t *tcode, size_t *path_o
+ 	return true;
+ }
+ 
+-static void fl_tx(const uint8_t *pkt, size_t len, uint8_t kind, uint8_t j, bool alt)
++/* [scope]: the transport scope the packet went out in (NULL: unscoped, zero-hop or along a path) */
++static void fl_tx(const uint8_t *pkt, size_t len, uint8_t kind, uint8_t j, bool alt, const char *scope)
+ {
+ 	uint8_t r[LT_FL_REC] = {};
+ 	uint16_t tc = 0;
+ 	size_t po = 1, pb = 0;
+ 	uint32_t h = 0;
+ 	struct gps_state_info gi;
+-	const char *scope = alt ? alt_net.scope : cfg.scope;
+ 
+ 	fl_hdr(r, FL_TX);
+ 	fl_parse(pkt, len, &tc, &po, &pb, &h);
+@@ -6816,7 +6832,7 @@ static void scope_send(void)
+ 	if (!l || !radio.startSendRaw(pkt, (int)l)) {
+ 		out("SCOPE %u %s ERR radio busy\r\n", st.i, st.lv[st.i] ? st.lv[st.i] : "none");
+ 	} else {
+-		fl_tx(pkt, l, FLK_SCOPE, 0, false);
++		fl_tx(pkt, l, FLK_SCOPE, 0, false, st.lv[st.i]);
+ 		flood_count();
+ 		side_tx_pending = true;
+ 	}

@@ -6,7 +6,8 @@ adapter = "companion_serial"      # or "kiss" (node flashed with the KISS modem 
 port = "/dev/cu.usbmodem1101"     # Linux: /dev/ttyACM0
 channels = ["#nostr", "#roadstr", "#libretag"]
 add_channels = false              # true: add missing hashtag channels to free slots on the node
-# regions = ["sk-test", "sk"]     # flood scopes this bridge serves, narrow first (the bridge area, then the
+# regions = ["sk-test", "sk"]     # flood scopes this bridge serves, narrow first (the bridge's kraj, the
+                                  # neighbouring kraje it hears tags from, e.g. ["sk-ba", "sk-tt", "sk"], then the
                                   # country; the last is the country scope of blind LOST entries). Replies go
                                   # in the scope of the report they answer. local_api: names from the node's
                                   # catalogue (regions.list), checked at start. KISS scopes its floods itself;

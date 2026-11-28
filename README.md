@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.10.2 (runs on the Wio Tracker L1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.14.2, web app 0.5.0 (`pwa/`), Android bridge 0.6.0, Python bridge 0.7.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.10.3 (runs on the Wio Tracker L1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.14.3, web app 0.5.0 (`pwa/`), Android bridge 0.6.0, Python bridge 0.7.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
@@ -29,6 +29,7 @@ Everything is on the project's GitHub releases page. Battery life has not been m
 
 - **Android:** `nostrmesh-bridge-<version>.apk` from the release (same signing certificate), next to MeshCore Open with the Local API. Steps below.
 - **Python:** from a checkout with `uv`, as a systemd or launchd service: below, and `docs/nostr-mesh-bridge.md` section 8.11.
+- A step-by-step guide for both, with a prompt for coding agents: https://cypherpunk.today/libretag/bridge/
 
 
 - `SPEC.md`: specification, decisions, research, what is still to be found out
@@ -83,7 +84,7 @@ make -C ../firmware/lt_core/test test   # lt_core + lt_nostr (libsecp256k1 is in
 
 ## Tracker firmware (ZephCore, Wio Tracker L1 / L1 Pro)
 
-Version 0.10.2. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
+Version 0.10.3. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
 
 Build (workspace `firmware/zephcore`; the changes against ZephCore are a series of patches in `firmware/zephcore-patches/`, the base is pinned in `firmware/zephcore.lock`; how the base changes and what to check after each change is in `firmware/README.md`):
 
@@ -123,7 +124,7 @@ The same role builds for the Heltec Wireless Stick Lite V3 (ESP32-S3, SX1262, no
 
 ## Android app
 
-Version 0.14.2, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
+Version 0.14.3, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
 
 1. In MeshCore Open (the jooray/meshcore-open fork with the Local API) turn on the Local API and connect to your companion node.
 2. Open LibreTag. MeshCore Open asks whether to allow it (the fingerprint is in the LibreTag menu), then whether to add the `#libretag` channel.

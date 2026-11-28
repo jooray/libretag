@@ -33,7 +33,7 @@ def test_records_decode_and_annotate():
     out = [json.loads(l) for l in fieldlog.to_jsonl(lines)]
     g, t, r = out
     assert g["gps"] == "fix" and abs(g["lat"] - 48.70) < 1e-6 and g["t_est"] is False
-    assert t["kind"] == "report" and t["route"] == "flood" and t["region"] == "sk-ba"
+    assert t["kind"] == "report" and t["route"] == "flood" and t["scope"] == "sk-ba"
     assert t["hash_size"] == 2 and t["path_len"] == 0 and t["airtime_ms"] == 300 and t["fix_state"] == "this_wake"
     assert t["t"] == "2027-01-15T08:00:01.000Z" and t["t_est"] is True
     assert t["pos"]["lat"] == g["lat"] and t["pos"]["age_s"] == 1.0

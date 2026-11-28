@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Builds index.html (EN) and sk/index.html (SK) from one template. Stdlib only:
+"""Builds index.html (EN) and sk/index.html (SK) from one template, and the bridge subpage
+bridge/index.html and sk/bridge/index.html from bridge.html. Stdlib only:
    cd web/site && uv run python build.py
-All copy lives in content.py (EN and SK side by side)."""
+All copy lives in content.py and content_bridge.py (EN and SK side by side)."""
+import html as htmlmod
 import os
 import re
-import pathlib, re
+import pathlib
 from content import T, SHARED
+from content_bridge import B, CODE, PROMPT
 
 HERE = pathlib.Path(__file__).parent
 
@@ -90,7 +93,7 @@ def build(lang):
         html = re.sub(r"<!--VIDEO-->.*?<!--/VIDEO-->", "", html, flags=re.S)
     if os.environ.get("LT_RELEASED", "1") == "1":  # on since the first release (LT_RELEASED=0 turns off) the download, source and bridge links
         repo = "https://github.com/jooray/libretag"
-        links = {"apk": repo + "/releases/latest", "source": repo, "bridge-docs": repo + "#nostr--meshcore-bridge-nostrmesh"}
+        links = {"apk": repo + "/releases/latest", "source": repo}
         for key, url in links.items():
             pat = r'href="#get" aria-disabled="true" data-placeholder="%s">(.*?)<span class="soon">[^<]*</span></a>' % re.escape(key)
             html, n = re.subn(pat, lambda m: 'href="%s" rel="noopener">%s</a>' % (url, m.group(1)), html)
@@ -99,5 +102,38 @@ def build(lang):
     out.write_text(html)
     print("wrote", out)
 
+def code_block(text, copy, copied):
+    return (f'<div class="code"><pre><code>{htmlmod.escape(text, quote=False)}</code></pre>'
+            f'<button class="btn small ghost" type="button" data-copy="" data-copied="{copied}">{copy}</button></div>')
+
+
+def build_bridge(lang):
+    t = dict(T[lang]); t.update(SHARED); t.update(B[lang])
+    t["root"] = "../" if lang == "en" else "../../"
+    t["lang"] = lang
+    for i, (c, s) in enumerate([("red", "stripe"), ("blue", "triangle"), ("green", "circle"), ("yellow", "square"), ("red", "diag")]):
+        t[f"bz{i}"] = blaze(c, s)
+    t["bz_h2_red"] = blaze("red", "stripe", "lg")
+    t["bz_h2_blue"] = blaze("blue", "triangle", "lg")
+    t["bz_h2_green"] = blaze("green", "circle", "lg")
+    t["bz_h2_yellow"] = blaze("yellow", "square", "lg")
+    t["bz_h2_diag"] = blaze("red", "diag", "lg")
+    t["b_why_html"] = feature_items(t["b_why"])
+    for k, v in CODE.items():
+        t[k] = code_block(v, t["copy"], t["copied"])
+    t["prompt_html"] = htmlmod.escape(PROMPT, quote=False)
+    t["b_ai_note_html"] = f'<p class="ai-note">{t["b_ai_note"]}</p>' if t.get("b_ai_note") else ""
+    page = (HERE / "bridge.html").read_text()
+    for _ in range(3):
+        page = re.sub(r"\[\[(\w+)\]\]", lambda m: str(t[m.group(1)]) if m.group(1) in t else m.group(0), page)
+    left = re.findall(r"\[\[(\w+)\]\]", page)
+    assert not left, left
+    out = HERE / ("bridge/index.html" if lang == "en" else "sk/bridge/index.html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page)
+    print("wrote", out)
+
+
 for l in ("en", "sk"):
     build(l)
+    build_bridge(l)

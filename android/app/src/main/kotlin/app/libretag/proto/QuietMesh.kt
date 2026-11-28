@@ -115,12 +115,12 @@ object QuietMesh {
 
     /**
      * Which form the app sends for copy [j] (SPEC.md 3.2 "ACK sender"): copy 9 near; a flood copy
-     * both forms unless the fix moved more than MOVE_M from the previous report's ([standing]
-     * false), then near only; copy 11 routed.
+     * both forms, also when the tag moved (the path is the one this flood just came by, and a tag
+     * that moves on forgets it); copy 11 routed.
      */
-    fun formFor(j: Int, standing: Boolean): Form = when {
+    fun formFor(j: Int): Form = when {
         j == J_ROUTED -> Form.ROUTED
-        j in J_FLOODS && standing -> Form.BOTH
+        j in J_FLOODS -> Form.BOTH
         else -> Form.NEAR
     }
 

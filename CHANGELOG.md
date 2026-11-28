@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.14.3: the kraj as the flood scope
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.3 |
+| Android app | 0.14.3 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.0 (unchanged) |
+
+The tag starts a flood in the scope of the Slovak kraj it is in (`sk-ba` ... `sk-ke`), looked up in a map in the firmware built from OpenStreetMap borders (ODbL), with 500 m of hysteresis; the fixed `sk-ba` circle is gone (PROTOCOL.md 2.7). The app sends both ACK forms for every flood copy, also when the tag moved, so a bridge can answer along the path that flood just took (SPEC 3.2, PROTOCOL.md 3.4). The app and the Android bridge also find MeshCore Hub (`today.cypherpunk.meshcorehub`) next to MeshCore Open. The tag's field log records the scope each packet went out in. Release notes: `docs/release-notes/firmware-0.10.3.md`, `app-0.14.3.md`.
+
 ## 0.14.2: the quiet mesh
 
 | Part | Version |

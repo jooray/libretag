@@ -74,7 +74,7 @@ def decode(rec: bytes) -> dict:
                  fix_state="this_wake" if fl & 16 else "older" if fl & 32 else "none",
                  airtime_ms=air, batt_mv=mv, floods_24h=floods, sats=sats, hash=f"{h:08x}",
                  fix_age_s=None if age == 0xFFFF else age, tcode=tc,
-                 region=rec[40:48].split(b"\0")[0].decode(errors="replace") or None)
+                 scope=rec[40:48].split(b"\0")[0].decode(errors="replace") or None)
     elif typ == 2:
         hdr, plen, ln, m = rec[16], rec[17], rec[18], rec[19]
         snr4 = struct.unpack_from("<b", rec, 20)[0]

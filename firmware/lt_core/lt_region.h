@@ -49,6 +49,34 @@ uint8_t lt_country_at(int32_t lat_e7, int32_t lon_e7);
  * the one at the position first (if known). Returns the count. */
 size_t lt_countries_near(int32_t lat_e7, int32_t lon_e7, uint32_t radius_m, uint8_t *out, size_t cap);
 
+/* Regions inside a country (Slovakia: the kraje), one raster per home network, generated
+ * (lt_subregion_grid.c, from firmware/tools/gen_subregion_grid.py). Run-length rows of u16 words:
+ * index (4 bits, 0 = none) << 12 | run (12 bits). PROTOCOL.md 2.7. */
+typedef struct {
+	char net[3];                /* home network: country ISO code, case ignored */
+	lt_grid_t grid;
+	const uint16_t *rows;       /* grid.rows + 1 offsets into runs */
+	const uint16_t *runs;
+	const char *const *scopes;  /* [0] = NULL, [1..n] the scope names */
+	uint8_t n;
+} lt_subgrid_t;
+
+extern const lt_subgrid_t lt_subgrids[];
+extern const size_t lt_subgrid_count;
+
+/* LT_SUBREGION_MARGIN_M: the tag keeps its region while a point this close to the fix is still in it */
+#define LT_SUBREGION_MARGIN_M 500U
+
+/* Region index (1..n) of the home network at a position, 0 = none (outside the country and its
+ * 5 km halo, or a network without regions). */
+uint8_t lt_subregion_at(const char *home_net, int32_t lat_e7, int32_t lon_e7);
+/* The scope of a region index, NULL for 0 or out of range. */
+const char *lt_subregion_scope(const char *home_net, uint8_t idx);
+/* The region to use after a new fix, with hysteresis: the tag stays in `cur` while the fix, or a
+ * point margin_m or margin_m/2 away from it in one of 8 directions, is in `cur`; otherwise it takes
+ * the region at the fix. cur = 0: the region at the fix, at once. */
+uint8_t lt_subregion_next(const char *home_net, uint8_t cur, int32_t lat_e7, int32_t lon_e7, uint32_t margin_m);
+
 /* One network to send on. */
 typedef struct {
 	uint8_t country;        /* the country it was chosen for (first one if merged) */

@@ -118,12 +118,11 @@ class QuietMeshTest {
         assertEquals("near", QuietMesh.ackRoute(QuietMesh.Form.NEAR))
         assertEquals("direct", QuietMesh.ackRoute(QuietMesh.Form.BOTH))
         assertEquals("direct", QuietMesh.ackRoute(QuietMesh.Form.ROUTED))
-        // forms by copy and the standing test (SPEC.md 3.2)
-        assertEquals(QuietMesh.Form.NEAR, QuietMesh.formFor(9, standing = true))
-        assertEquals(QuietMesh.Form.BOTH, QuietMesh.formFor(0, standing = true))
-        assertEquals(QuietMesh.Form.BOTH, QuietMesh.formFor(10, standing = true))
-        assertEquals(QuietMesh.Form.NEAR, QuietMesh.formFor(0, standing = false))
-        assertEquals(QuietMesh.Form.ROUTED, QuietMesh.formFor(11, standing = false))
+        // forms by copy (SPEC.md 3.2)
+        assertEquals(QuietMesh.Form.NEAR, QuietMesh.formFor(9))
+        assertEquals(QuietMesh.Form.BOTH, QuietMesh.formFor(0))
+        assertEquals(QuietMesh.Form.BOTH, QuietMesh.formFor(10))
+        assertEquals(QuietMesh.Form.ROUTED, QuietMesh.formFor(11))
     }
 
     @Test fun slots() {

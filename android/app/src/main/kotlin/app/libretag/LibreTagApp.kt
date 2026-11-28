@@ -979,7 +979,7 @@ class LibreTagApp : Application() {
         val ageMs = reportAgeMs(via, receivedAtMs)
         val standing = app.libretag.data.QuietPlan.still(prevPos, pos)
         val choice = app.libretag.data.QuietPlan.ackChoice(isNew, pos.approx, t.canCommand && chainFor(t)?.canCommand == true, j,
-            via == "mesh", nodeDirect, nodeRxMeta, mesh.canZeroHop, ageMs, standing)
+            via == "mesh", nodeDirect, nodeRxMeta, mesh.canZeroHop, ageMs)
         val liveAck = choice.way == app.libretag.data.QuietPlan.AckWay.NODE || choice.way == app.libretag.data.QuietPlan.AckWay.NOSTR
         var upgrade = false
         val batt = r.batteryPct
@@ -1985,9 +1985,8 @@ class LibreTagApp : Application() {
                                   x: String?, choice: app.libretag.data.QuietPlan.AckChoice? = null) {
         val t = store.get(t0.id) ?: return
         if (t.lastN != n) return
-        val standing = app.libretag.data.QuietPlan.still(t.positions.lastOrNull { it.n < n && it.via != VIA_USB_QUIET }, pos)
         val c = choice ?: app.libretag.data.QuietPlan.ackChoice(true, pos.approx, t.canCommand, j, viaNode, nodeDirect, nodeRxMeta,
-            mesh.canZeroHop, reportAgeMs(if (viaNode) "mesh" else "nostr", receivedAtMs), standing)
+            mesh.canZeroHop, reportAgeMs(if (viaNode) "mesh" else "nostr", receivedAtMs))
         val hold = t.holdNow
         val more = moreFor(t)
         when (c.way) {
@@ -2014,8 +2013,8 @@ class LibreTagApp : Application() {
     }
 
     /**
-     * A live ACK entry (PROTOCOL.md 4.3) for copy [j] whose x is [x]: near (route near) for a hello or a
-     * moved flood, both forms (route direct) for a standing flood, routed (route direct, via the path
+     * A live ACK entry (PROTOCOL.md 4.3) for copy [j] whose x is [x]: near (route near) for a hello, both
+     * forms (route direct) for a flood copy, routed (route direct, via the path
      * record, p the bridge of the last routed ACK) for copy 11. `p` from a receipt only within 500 ms.
      * If no bridge says it sent it within 10 s, timed entries follow.
      */

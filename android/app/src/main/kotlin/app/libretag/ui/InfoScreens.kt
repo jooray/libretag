@@ -1,5 +1,6 @@
 package app.libretag.ui
 
+import app.libretag.MeshHostApp
 import app.libretag.Reach
 import android.os.Bundle
 import android.view.Gravity
@@ -66,7 +67,7 @@ class ConnectionsActivity : ScreenActivity() {
             statusTag(getString(if (ok) R.string.conn_working else R.string.conn_off), ok)))
         val row = FlowRow(this)
         row.addView(button(getString(R.string.conn_open_meshcore), Btn.OUTLINED, R.drawable.ic_open) {
-            packageManager.getLaunchIntentForPackage("com.meshcore.meshcore_open")?.let { startActivity(it) }
+            MeshHostApp.launchIntent(packageManager)?.let { startActivity(it) }
                 ?: content.snack(getString(R.string.conn_meshcore_missing))
         })
         row.addView(button(getString(R.string.conn_fingerprint), Btn.TEXT) {
