@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.14.4: no false restart warning
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.3 (unchanged) |
+| Android app | 0.14.4 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.0 (unchanged) |
+
+The restart warning ignores boots the owner caused (reset button, power on, `reboot`, `dfu`, a firmware update) and needs three unexplained boots in 6 hours (two with a crash, watchdog or brown-out) or three Bluetooth console windows in an hour (`docs/design/tag-diagnosis.md`). Two firmware updates in a row used to raise it. Release notes: `docs/release-notes/app-0.14.4.md`.
+
 ## 0.14.3: the kraj as the flood scope
 
 | Part | Version |

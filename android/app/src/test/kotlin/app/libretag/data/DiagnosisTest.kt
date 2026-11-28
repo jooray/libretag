@@ -101,12 +101,21 @@ class DiagnosisTest {
 
     @Test fun restarts() {
         assertEquals(Cause.RESTARTED_HERE, cause(silent().copy(bleBoots = listOf(now - 5 * min))))
-        val t = silent().copy(bleBoots = listOf(now - 40 * min, now - 5 * min))
+        val t = silent().copy(bleBoots = listOf(now - 50 * min, now - 40 * min, now - 5 * min))
         assertEquals(Cause.RESTARTING, cause(t))
+        // two windows in an hour can be two firmware updates
+        assertEquals(null, Diagnosis.restarting(silent().copy(bleBoots = listOf(now - 40 * min, now - 5 * min)), now))
         assertEquals(Diagnosis.Confidence.MEDIUM, diag(t)!!.confidence)
         val boot = silent().copy(bootRecs = listOf(BootRec(now - 2 * h, 96, "brownout", 3)))
         assertEquals(Cause.RESTARTING, cause(boot))
         assertEquals(Diagnosis.Confidence.HIGH, diag(boot)!!.confidence)
+        // two boot reports without a cause (sent with an older fix), or two announced software resets: not a loop
+        assertEquals(null, Diagnosis.restarting(silent().copy(bootRecs = listOf(BootRec(now - 2 * h, 96), BootRec(now - h, 112))), now))
+        assertEquals(null, Diagnosis.restarting(silent().copy(bootRecs = listOf(BootRec(now - 2 * h, 96, "soft", 1), BootRec(now - h, 112, "soft", 1),
+            BootRec(now - 30 * min, 128, "pin", 1))), now))
+        // three unexplained boots, or two with a hard fault, are
+        assertEquals(Cause.RESTARTING, Diagnosis.restarting(silent().copy(bootRecs = listOf(BootRec(now - 3 * h, 80), BootRec(now - 2 * h, 96), BootRec(now - h, 112))), now)?.cause)
+        assertEquals(Cause.RESTARTING, Diagnosis.restarting(silent().copy(bootRecs = listOf(BootRec(now - 2 * h, 96, "crash", 1), BootRec(now - h, 112))), now)?.cause)
         // one power-on boot explains a gap, no alarm
         assertEquals(Cause.UNKNOWN, cause(silent().copy(bootRecs = listOf(BootRec(now - 2 * h, 96, "power", 0)))))
     }

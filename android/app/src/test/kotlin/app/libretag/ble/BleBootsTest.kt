@@ -45,9 +45,11 @@ class BleBootsTest {
         assertEquals(1, BleBoots.onAdvert(old, "console", "aabbccddeeff", -60, now).bleBoots.size)
     }
 
-    @Test fun twoInAnHourIsRestarting() {
-        var x = BleBoots.onAdvert(t.copy(positions = listOf(pos(now - 3 * 60 * min))), "console", "000000000001", -60, now - 40 * min)
-        x = BleBoots.onAdvert(x, "console", "000000000002", -60, now - 5 * min)
+    @Test fun threeInAnHourIsRestarting() {
+        var x = BleBoots.onAdvert(t.copy(positions = listOf(pos(now - 3 * 60 * min))), "console", "000000000001", -60, now - 50 * min)
+        x = BleBoots.onAdvert(x, "console", "000000000002", -60, now - 40 * min)
+        assertEquals(null, app.libretag.data.Diagnosis.restarting(x, now))
+        x = BleBoots.onAdvert(x, "console", "000000000003", -60, now - 5 * min)
         assertEquals(app.libretag.data.Diagnosis.Cause.RESTARTING, app.libretag.data.Diagnosis.restarting(x, now)?.cause)
     }
 

@@ -187,7 +187,7 @@ jumps to the start of the next epoch (multiple of 64). So for two consecutive op
 | a report opens with `n ≤ lastN − 1` and other content than the stored one | counter went back: `COUNTER_BACK` |
 
 `CounterGaps.lossRate(t)` is the share of lost reports over the last 7 days (last row only). It
-feeds the tolerance in §6. Two inferred boots within 6 h feed `RESTARTING`.
+feeds the tolerance in §6. Three inferred boots within 6 h (two with a hard fault among them) feed `RESTARTING`.
 
 Over the cable or the Bluetooth console `status` prints `n=`. If `health.n − lastN > 2048` the
 tag's reports fall outside the app's window (`COUNTER_AHEAD`); "Catch up" sets `lastN = health.n − 1`.
@@ -256,7 +256,7 @@ CRIT.
 | 10 | `NOT_DELIVERED` | `receipt` for a counter above `lastN`, and the fetch from the bridge's relays failed | high | NOTE |
 | 11 | `WITH_YOU` | `bleSeen.kind == "here"` after the last report and younger than `ownerHbH` h + 30 min; or a session over the Bluetooth console read `quiet = owner` | high | CALM |
 | 12 | `RESTARTED_HERE` | `bleSeen.kind == "console"` unprompted, after the last report, exactly one window in the last hour | high | NOTE |
-| 13 | `RESTARTING` | ≥ 2 entries of `bleBoots` in the last hour, or ≥ 2 `bootRecs` in 6 h, or a boot report with `resets ≥ 2` (§8.1) | medium (high with §8.1) | WARN |
+| 13 | `RESTARTING` | ≥ 3 entries of `bleBoots` in the last hour, or ≥ 3 `bootRecs` in 6 h that the owner didn't cause (≥ 2 when one names `brownout`, `watchdog` or `crash`), or a boot report with `resets ≥ 2` (§8.1). Not counted: a boot report with cause `pin`, `power`, `debug`, `none`, or `soft` with one reset in a row (`reboot`, `dfu`, a firmware update). App 0.14.4: two flashes in 20 minutes used to raise it, because a boot report sent with an older fix carries no cause, and every boot opens a console window. A real loop backs off 2, 4, 8 min, so it still crosses the higher counts within the hour | medium (high with §8.1) | WARN |
 | 14 | `UPDATE_UNFINISHED` | `dfuStartedAt` after the last report and no cable now | medium | WARN |
 | 15 | `BATTERY_EMPTY` | last battery ≤ 5 %, or `critBattNotified`, or `LOW_BATT` and `BatteryModel` projects empty before now | high / medium | WARN |
 | 16 | `SCHEDULE_PENDING` | a pending or just confirmed `SET_IDLE` whose new period is longer than the old one, and now is inside the new period + margin | medium | NOTE |

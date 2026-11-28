@@ -245,20 +245,37 @@ object Diagnosis {
     }
 
     /**
-     * The tag restarts again and again: two console windows in an hour, two boots in 6 h, or a
-     * boot report with two resets in a row. Also while it still reports (the restart notice).
+     * The tag restarts again and again: three console windows in an hour (two can be two firmware
+     * updates; a loop backs off 2, 4, 8 min, so it opens more), a boot report with two
+     * resets in a row, or, within 6 h, three boots that weren't the owner's doing (two when one of
+     * them names a fault). A boot report that says pin, power, debug or an announced software reset
+     * (`soft` with one reset in a row: `reboot`, `dfu`, a firmware update) doesn't count. A boot
+     * report sent with an older fix carries no cause, so two such boots in a row can be two
+     * firmware updates: that alone isn't a loop. Also while it still reports (the restart notice).
      */
     fun restarting(t: Tracker, now: Long): Result? {
         val wins = t.bleBoots.filter { now - it in 0..RESTART_WINDOW_MS }
-        if (wins.size >= 2) return Result(Cause.RESTARTING, Confidence.MEDIUM, Facts(times = wins, at = wins.first()),
+        if (wins.size >= 3) return Result(Cause.RESTARTING, Confidence.MEDIUM, Facts(times = wins, at = wins.first()),
             listOf(Action.OPEN_BLE, Action.SERVICE))
         val boots = t.bootRecs.filter { now - it.at in 0..BOOTS_WINDOW_MS }
         val reported = boots.lastOrNull { !it.inferred && (it.resets ?: 0) >= 2 }
         if (reported != null) return Result(Cause.RESTARTING, Confidence.HIGH,
             Facts(times = boots.map { it.at }, at = boots.first().at, count = reported.resets, word = reported.cause), listOf(Action.OPEN_BLE, Action.SERVICE))
-        if (boots.size >= 2) return Result(Cause.RESTARTING, if (boots.any { !it.inferred }) Confidence.HIGH else Confidence.MEDIUM,
-            Facts(times = boots.map { it.at }, at = boots.first().at), listOf(Action.OPEN_BLE, Action.SERVICE))
+        val counted = boots.filterNot { deliberate(it) }
+        if (counted.size >= 3 || (counted.size >= 2 && counted.any { it.cause in HARD_FAULTS }))
+            return Result(Cause.RESTARTING, if (counted.any { !it.inferred }) Confidence.HIGH else Confidence.MEDIUM,
+                Facts(times = counted.map { it.at }, at = counted.first().at), listOf(Action.OPEN_BLE, Action.SERVICE))
         return null
+    }
+
+    /** causes that are a fault whatever the reset count says */
+    private val HARD_FAULTS = setOf("brownout", "watchdog", "crash")
+
+    /** a boot the owner caused, by what its boot report says (PROTOCOL.md 2.5: deliberate resets set the count to 1) */
+    private fun deliberate(b: BootRec): Boolean = !b.inferred && when (b.cause) {
+        "pin", "power", "debug", "none" -> true
+        "soft" -> (b.resets ?: 2) <= 1
+        else -> false
     }
 
     /** The first boot of the current restart episode (ms), for one notice per episode; null = none. */
