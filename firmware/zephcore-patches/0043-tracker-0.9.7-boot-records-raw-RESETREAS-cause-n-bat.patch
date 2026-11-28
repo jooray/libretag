@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 24 Nov 2026 11:03:59 +0100
-Subject: [PATCH 43/52] tracker 0.9.7: boot records (raw RESETREAS, cause, n,
+Subject: [PATCH 43/53] tracker 0.9.7: boot records (raw RESETREAS, cause, n,
  battery, the previous run's breadcrumb from noinit RAM: phase, activity,
  uptime, n, flags; the recorded fatal error with PC, LR, thread), an event log
  (quiet, mode, network, still/moving, transmit floor, flood cap, clock,

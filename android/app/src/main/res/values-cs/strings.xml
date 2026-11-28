@@ -121,6 +121,8 @@
     <string name="st_low_battery_unknown">Slabá baterie · brzy nabij</string>
     <string name="st_tracking_until">Sledování %1$s do %2$s</string>
     <string name="st_tracking">Sledování %1$s</string>
+    <string name="st_tracking_plain">Sledování</string>
+    <string name="st_tracking_plain_until">Sledování do %1$s</string>
     <!-- list rows, a report an hour old or more: the clock time (today) -->
     <string name="row_heard_at">Zachyceno v %1$s</string>
     <string name="st_waiting">Čeká se na první hlášení</string>

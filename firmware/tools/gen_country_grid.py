@@ -48,7 +48,7 @@ CY CYP MC MCO SM SMR VA VAT AD AND""".split()
 COUNTRIES = [
     ("SK", "SVK", P["Slovakia"], "sk"),
     ("HU", "HUN", P["Hungary"], None),
-    ("CZ", "CZE", P["Czech Republic (Narrow)"], None),
+    ("CZ", "CZE", P["Czech Republic (Narrow)"], "cz"),
     ("NL", "NLD", P["Netherlands"], None),
     ("PT", "PRT", P["Portugal 868"], None),
     ("CH", "CHE", P["Switzerland"], None),

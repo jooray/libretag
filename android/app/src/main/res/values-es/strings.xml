@@ -113,6 +113,8 @@
     <string name="st_low_battery_unknown">Batería baja · cárgalo pronto</string>
     <string name="st_tracking_until">Seguimiento %1$s hasta %2$s</string>
     <string name="st_tracking">Seguimiento %1$s</string>
+    <string name="st_tracking_plain">Seguimiento</string>
+    <string name="st_tracking_plain_until">Seguimiento hasta %1$s</string>
     <!-- list rows, a report an hour old or more: the clock time (today) -->
     <string name="row_heard_at">Recibido a las %1$s</string>
     <string name="st_waiting">Esperando el primer informe</string>

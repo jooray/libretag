@@ -21,7 +21,7 @@ const lt_country_t lt_countries[] = {
 	{"??", -1, NULL},
 	{"SK", 1, "sk"},
 	{"HU", 2, NULL},
-	{"CZ", 3, NULL},
+	{"CZ", 3, "cz"},
 	{"NL", 4, NULL},
 	{"PT", 5, NULL},
 	{"CH", 6, NULL},

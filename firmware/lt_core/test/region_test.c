@@ -146,6 +146,26 @@ int main(void)
 		{50.0647, 19.9450, "sk", NULL},    /* Krakow */
 		{49.1951, 16.6068, "sk", NULL},    /* Brno */
 		{48.1031, 20.7784, "sk", NULL},    /* Miskolc */
+		{50.0875, 14.4213, "cz", "cz-pha"}, /* Praha */
+		{50.1473, 14.1029, "cz", "cz-stc"}, /* Kladno */
+		{48.9745, 14.4743, "cz", "cz-jhc"}, /* Ceske Budejovice */
+		{49.7475, 13.3776, "cz", "cz-plz"}, /* Plzen */
+		{50.2310, 12.8711, "cz", "cz-kvk"}, /* Karlovy Vary */
+		{50.6607, 14.0323, "cz", "cz-ulk"}, /* Usti nad Labem */
+		{50.7671, 15.0562, "cz", "cz-lbk"}, /* Liberec */
+		{50.2092, 15.8328, "cz", "cz-hkk"}, /* Hradec Kralove */
+		{50.0343, 15.7812, "cz", "cz-pak"}, /* Pardubice */
+		{49.3961, 15.5912, "cz", "cz-vys"}, /* Jihlava */
+		{49.1951, 16.6068, "CZ", "cz-jmk"}, /* Brno, network code in capitals */
+		{49.5938, 17.2509, "cz", "cz-olk"}, /* Olomouc */
+		{49.2265, 17.6707, "cz", "cz-zlk"}, /* Zlin */
+		{49.8347, 18.2820, "cz", "cz-msk"}, /* Ostrava */
+		{48.8555, 16.0488, "cz", "cz-jmk"}, /* Znojmo */
+		{50.0767, 12.3707, "cz", "cz-kvk"}, /* Cheb */
+		{49.9531, 18.0013, "cz", "cz-msk"}, /* Opava */
+		{50.1478, 14.1029, "sk", NULL},     /* Kladno on the Slovak network */
+		{48.1486, 17.1077, "cz", NULL},     /* Bratislava on the Czech network */
+		{52.5200, 13.4050, "cz", NULL},     /* Berlin */
 		{10.0, 10.0, "sk", NULL},          /* outside the grid */
 		{48.1486, 17.1077, "hu", NULL},    /* another home network: no regions */
 		{48.1486, 17.1077, NULL, NULL},    /* no home network */
@@ -169,6 +189,18 @@ int main(void)
 			}
 		}
 		CHECK(sk > 40000 && none == 0);
+	}
+	/* every Czech point the country raster names CZ has a kraj */
+	{
+		unsigned cz = 0, none = 0;
+		for (double la = 48.55; la < 51.06; la += 0.01) {
+			for (double lo = 12.09; lo < 18.86; lo += 0.01) {
+				if (strcmp(iso_at(la, lo), "CZ")) continue;
+				cz++;
+				if (!lt_subregion_at("cz", E7(la), E7(lo))) none++;
+			}
+		}
+		CHECK(cz > 70000 && none == 0);
 	}
 	/* hysteresis at the Trnava/Nitra border: walk east along 48.35 N to the first sk-nr cell */
 	{

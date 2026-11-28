@@ -107,6 +107,8 @@
     <string name="st_low_battery_unknown">Akku schwach · bald laden</string>
     <string name="st_tracking_until">Verfolgung %1$s bis %2$s</string>
     <string name="st_tracking">Verfolgung %1$s</string>
+    <string name="st_tracking_plain">Verfolgung</string>
+    <string name="st_tracking_plain_until">Verfolgung bis %1$s</string>
     <!-- list rows, a report an hour old or more: the clock time (today) -->
     <string name="row_heard_at">Empfangen um %1$s</string>
     <string name="st_waiting">Warte auf die erste Meldung</string>

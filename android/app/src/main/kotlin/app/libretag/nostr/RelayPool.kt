@@ -285,14 +285,18 @@ class RelayPool(
 
         suspend fun publish(id: String, event: JsonObject): Pair<Boolean, String> {
             val socket = ws ?: return false to "error: not connected"
-            val d = CompletableDeferred<Pair<Boolean, String>>()
-            oks[id] = d
+            // 0.14.5: the same event twice at once (a report heard from two relays gets two ACK runs with the
+            // same id) shares one send and one OK; a second waiter used to replace the first and wait out 15 s
+            // for an OK the relay had already sent, and the ACK then counted as refused (field test 2026-11-29)
+            val mine = CompletableDeferred<Pair<Boolean, String>>()
+            val d = oks.putIfAbsent(id, mine) ?: mine
+            val first = d === mine
             val t0 = System.currentTimeMillis()
-            socket.send(buildJsonArray { add(JsonPrimitive("EVENT")); add(event) }.toString())
-            val r = withTimeoutOrNull(15_000) { d.await() } ?: (false to "error: timeout").also { oks.remove(id) }
+            if (first) socket.send(buildJsonArray { add(JsonPrimitive("EVENT")); add(event) }.toString())
+            val r = withTimeoutOrNull(15_000) { d.await() } ?: (false to "error: timeout").also { if (first) oks.remove(id, d) }
             app.libretag.DiagLog.ev("publish", "url" to url, "id" to id,
                 "kind" to event["kind"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), "ok" to r.first,
-                "msg" to r.second.take(120), "ms" to System.currentTimeMillis() - t0)
+                "msg" to r.second.take(120), "ms" to System.currentTimeMillis() - t0, "shared" to !first)
             if (r.first) setStatus(url) { it.copy(rttMs = System.currentTimeMillis() - t0) }
             return r
         }

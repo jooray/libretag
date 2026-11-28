@@ -110,9 +110,25 @@ object Status {
         val modeLive = t.modeUntil == null || now < t.modeUntil
         return when {
             mode == "LOST" && modeLive -> t.modeIntervalS ?: LOST_INTERVAL_S
-            mode == "TRACK" && modeLive -> t.modeIntervalS ?: TRACK_INTERVAL_S
+            mode == "TRACK" && modeLive -> t.modeIntervalS ?: inferredTrackIntervalS(t.positions) ?: TRACK_INTERVAL_S
             else -> t.reportPeriodMin * 60
         }
+    }
+
+    /**
+     * 0.14.5: the Track interval when the app did not set it (USB console, another phone): the spacing of the
+     * two newest reports of the current Track run per counter step (a lost report doesn't double it), snapped
+     * to the nearest of [TRACK_CHOICES_S] on a log scale. Null until there are two such reports.
+     */
+    fun inferredTrackIntervalS(positions: List<Position>): Int? {
+        val ps = positions.filter { it.n >= 0 && it.via != "usb-quiet" }.sortedBy { it.n }.distinctBy { it.n }
+        val run = ps.takeLastWhile { it.mode == "TRACK" }
+        if (run.size < 2) return null
+        val (a, b) = run[run.size - 2] to run.last()
+        val dtS = if (a.fixTime > 0 && b.fixTime > 0) (b.fixTime - a.fixTime).toDouble() else (b.receivedAt - a.receivedAt) / 1000.0
+        val step = dtS / (b.n - a.n)
+        if (step < 30) return null
+        return TRACK_CHOICES_S.minBy { kotlin.math.abs(kotlin.math.ln(it / step)) }
     }
 
     /** When the next report is expected (ms): next_in when the report carried it, else the interval. */
@@ -165,7 +181,8 @@ object Status {
         }
         if (lowBattery && (p.lowBatt || (batt != null && batt <= LOW_BATTERY_PCT))) return base.copy(kind = StatusKind.LOW_BATTERY)
         if (p.mode == "TRACK" && modeLive) {
-            return base.copy(kind = StatusKind.TRACKING, until = t.modeUntil, intervalS = intervalS(t, p, now))
+            // null when neither the app set it nor two reports showed it: the plate then says just "Tracking"
+            return base.copy(kind = StatusKind.TRACKING, until = t.modeUntil, intervalS = t.modeIntervalS ?: inferredTrackIntervalS(t.positions))
         }
         if (p.quiet) {
             val where = when (p.quietReason) {

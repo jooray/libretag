@@ -25,6 +25,12 @@ firmware/tools/zephcore.sh export
 
 We split the commits in the clone by topic (radio, GPS, USB, tracker role), so that rebase conflicts are resolved in small pieces.
 
+## 0.10.4: Czech kraje
+
+- In Czechia the tag now floods first in the kraj it is in, like in Slovakia: `cz-pha`, `cz-stc`, `cz-jhc`, `cz-plz`, `cz-kvk`, `cz-ulk`, `cz-lbk`, `cz-hkk`, `cz-pak`, `cz-vys`, `cz-jmk`, `cz-olk`, `cz-zlk`, `cz-msk`, the codes of meshcore.cz. The country row for CZ gets the region `cz`, so the ladder is kraj, `cz`, unscoped (before: unscoped only).
+- `tools/gen_subregion_grid.py` builds one raster per home network. The Czech one comes from geoBoundaries CZE ADM1 (Czech Office for Surveying, Mapping and Cadastre, CC BY 4.0): 520 × 1390 cells, 11.5 KB of flash. The Slovak tables are unchanged byte for byte.
+- Tests: every Czech kraj seat and a few border towns, points outside Czechia, and that every cell the country raster calls Czechia has a kraj.
+
 ## 0.10.3: the kraj as the narrowest flood scope
 
 - The tag picks its narrowest automatic flood scope from its own position anywhere in Slovakia: the kraj it is in (`sk-ba`, `sk-tt`, `sk-tn`, `sk-nr`, `sk-za`, `sk-bb`, `sk-po`, `sk-ke`). The baked 25 km circle around Bratislava (`sk-ba`) is gone. Ladder: an area row of the home network (`area add`, `SET_AREA`) if one covers the fix, else the kraj; then the country's region `sk`; then unscoped. The rules for `lvl` stay: it widens after a flood without evidence and returns after an ACK, on entering or leaving an area or a kraj, and 24 h after it widened (PROTOCOL.md 2.7).

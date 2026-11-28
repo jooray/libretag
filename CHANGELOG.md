@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.14.5: Czech kraje
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.4 |
+| Android app | 0.14.5 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.0 (unchanged) |
+
+In Czechia the tag starts a flood in its kraj (`cz-pha` ... `cz-msk`, the codes of meshcore.cz), then `cz`, then unscoped; the map comes from ČÚZK borders (CC BY 4.0) through geoBoundaries (PROTOCOL.md 2.7). The app works out a Track interval it did not set from the report spacing instead of showing its 5 min default, and sends an event that is already on its way to a relay only once (a report heard from two relays made a confirmation look refused). Release notes: `docs/release-notes/firmware-0.10.4.md`, `app-0.14.5.md`.
+
 ## 0.14.4: no false restart warning
 
 | Part | Version |

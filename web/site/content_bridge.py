@@ -82,8 +82,8 @@ Rules:
 
 5. Config. mkdir -p ~/.config/nostrmesh. If ~/.config/nostrmesh/bridge.toml already exists, do not overwrite it: show me the changes you would make and ask. Otherwise copy ~/libre-tag/host/bridge.example.toml to ~/.config/nostrmesh/bridge.toml and set:
    - [radio] adapter = "companion_serial", port = the port from step 3, add_channels = true
-   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk.
-   - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary). Ask me to confirm that my node uses it, or to give you the right values.
+   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk. Czech area scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz.
+   - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary; Czechia uses 869.432 MHz, Slovakia and Hungary 869.618 MHz). Ask me to confirm that my node uses it, or to give you the right values.
    - [bridge] key = "bridge.key" and name = a short name I choose (suggest one without my name or address).
    - Leave [relays] and every other section at the defaults.
 
@@ -155,7 +155,7 @@ B["en"] = {
     "b_fw_h": "First: the companion node",
     "b_fw_p": "A bridge needs a MeshCore node with <b>companion</b> firmware, not repeater firmware. For a phone, flash the Bluetooth (BLE) companion build for your board. For a computer, flash the USB companion build. You can also use the companion role of <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore on Zephyr), which LibreTag itself is built on.",
     "b_fw_list": "<li>The easiest way to flash MeshCore is the <a href=\"https://meshcore.io/flasher\" " + A + ">MeshCore web flasher</a>, in a browser that supports Web Serial, such as Chrome. Pick your board and the companion firmware (USB or BLE).</li>"
-                 "<li>Set the node's radio to the preset your local network uses. In Slovakia that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia and Hungary use the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li>"
+                 "<li>Set the node's radio to the preset your local network uses. In Slovakia and Hungary that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia uses 869.432&nbsp;MHz with the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li>"
                  "<li>Give the bridge a node of its own. The Python bridge reads the node's whole message queue, so it can't share a node with the phone you chat on.</li>",
 
     "b_phone_h": "Option A: a bridge on an Android phone",
@@ -181,7 +181,7 @@ B["en"] = {
     "b_pc_s3_p": "<code>bridge-key</code> writes the key with mode 600 and prints only its npub. Keep the key file to yourself.",
     "b_pc_s4_h": "Set the radio, the regions and the relays",
     "b_pc_s4_p": "Open <code>~/.config/nostrmesh/bridge.toml</code> and change these lines. <code>bridge.example.toml</code> explains every other setting, and the defaults are fine.",
-    "b_pc_s4_list": "<li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your area, then the country. In Slovakia the area scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> and <code>sk-po</code>, and the country is <code>sk</code>. The bridge lists them in its announcement and answers a report in that report's scope.</li>"
+    "b_pc_s4_list": "<li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your area, then the country. In Slovakia the area scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> and <code>sk-po</code>, and the country is <code>sk</code>. In Czechia they are <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> and <code>cz-msk</code>, and the country is <code>cz</code>. List your own kraj and the neighbouring ones you hear tags from. The bridge lists them in its announcement and answers a report in that report's scope.</li>"
                     "<li><code>[airtime]</code> has to match the node's preset. The example is SF7 / 62.5&nbsp;kHz / CR&nbsp;4/5. With <code>local_api</code> the bridge reads the preset from the node and warns when the config differs.</li>"
                     "<li><code>[relays]</code>: the defaults are the same relays the app and the Android bridge use.</li>",
     "b_pc_s5_h": "Run it once by hand",
@@ -262,7 +262,7 @@ B["sk"] = {
     "b_fw_h": "Najprv: uzol companion",
     "b_fw_p": "Most potrebuje uzol MeshCore s firmvérom <b>companion</b>, nie s firmvérom opakovača. Pre telefón nahraj build companion pre Bluetooth (BLE) pre svoju dosku. Pre počítač nahraj build companion pre USB. Môžeš použiť aj rolu companion z <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore na Zephyri), na ktorom stojí aj samotný LibreTag.",
     "b_fw_list": "<li>MeshCore sa najľahšie nahráva cez <a href=\"https://meshcore.io/flasher\" " + A + ">webový flasher MeshCore</a> v prehliadači s podporou Web Serial, napríklad v Chrome. Vyber svoju dosku a firmvér companion (USB alebo BLE).</li>"
-                 "<li>Nastav rádio uzla na preset, ktorý používa miestna sieť. Na Slovensku je to 869,618&nbsp;MHz, 62,5&nbsp;kHz, SF7, CR5. Česko a Maďarsko majú rovnaké SF7 / 62,5&nbsp;kHz / CR5. Inde sa opýtaj miestnej komunity MeshCore.</li>"
+                 "<li>Nastav rádio uzla na preset, ktorý používa miestna sieť. Na Slovensku a v Maďarsku je to 869,618&nbsp;MHz, 62,5&nbsp;kHz, SF7, CR5. Česko používa 869,432&nbsp;MHz a rovnaké SF7 / 62,5&nbsp;kHz / CR5. Inde sa opýtaj miestnej komunity MeshCore.</li>"
                  "<li>Most potrebuje vlastný uzol. Most v Pythone číta celú frontu správ uzla, takže sa o uzol nemôže deliť s telefónom, na ktorom chatuješ.</li>",
 
     "b_phone_h": "Možnosť A: most na telefóne s Androidom",
@@ -288,7 +288,7 @@ B["sk"] = {
     "b_pc_s3_p": "<code>bridge-key</code> zapíše kľúč s právami 600 a vypíše len jeho npub. Súbor s kľúčom nikomu nedávaj.",
     "b_pc_s4_h": "Nastav rádio, oblasti a relaye",
     "b_pc_s4_p": "Otvor <code>~/.config/nostrmesh/bridge.toml</code> a zmeň tieto riadky. Všetky ostatné nastavenia vysvetľuje <code>bridge.example.toml</code> a predvolené hodnoty stačia.",
-    "b_pc_s4_list": "<li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od užšej: najprv oblasť, potom krajina. Na Slovensku sú oblasti <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> a <code>sk-po</code> a krajina je <code>sk</code>. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li>"
+    "b_pc_s4_list": "<li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od užšej: najprv oblasť, potom krajina. Na Slovensku sú oblasti <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> a <code>sk-po</code> a krajina je <code>sk</code>. V Česku sú to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a krajina je <code>cz</code>. Uveď svoj kraj a susedné, z ktorých počuješ tagy. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li>"
                     "<li><code>[airtime]</code> sa musí zhodovať s presetom uzla. Príklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset prečíta z uzla a upozorní, keď sa konfigurácia líši.</li>"
                     "<li><code>[relays]</code>: predvolené sú tie isté relaye, ktoré používa aplikácia a most pre Android.</li>",
     "b_pc_s5_h": "Spusti ho raz ručne",

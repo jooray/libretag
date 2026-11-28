@@ -120,6 +120,8 @@
     <string name="st_low_battery_unknown">Battery low · charge soon</string>
     <string name="st_tracking_until">Tracking %1$s until %2$s</string>
     <string name="st_tracking">Tracking %1$s</string>
+    <string name="st_tracking_plain">Tracking</string>
+    <string name="st_tracking_plain_until">Tracking until %1$s</string>
     <!-- list rows, a report an hour old or more: the clock time (today) -->
     <string name="row_heard_at">Heard at %1$s</string>
     <string name="st_waiting">Waiting for the first report</string>

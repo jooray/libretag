@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 27 Nov 2026 20:44:27 +0100
-Subject: [PATCH 50/52] tracker 0.10.2: next_in in Track and Lost is to the
+Subject: [PATCH 50/53] tracker 0.10.2: next_in in Track and Lost is to the
  start of the next wake-up again (PROTOCOL.md byte 31), without this wake-up's
  GPS search, which does not predict the next one
 

@@ -71,4 +71,23 @@ class StatusTest {
         val all = Marks.SYMBOLS.flatMap { s -> Marks.COLORS.map { it to s } }
         assertTrue(Marks.free(all.dropLast(1)) == all.last())
     }
+
+    /** 0.14.5: Track set outside the app (USB console): the interval comes from the report spacing, not the 5 min default */
+    @Test fun trackIntervalFromReports() {
+        // one Track report only: unknown, the plate says just "Tracking"
+        assertNull(Status.of(tag(pos(30, n = 1), pos(2, n = 2, mode = "TRACK")), now).intervalS)
+        // 10.5 min apart, as in the field (GPS search on top of 10 min) -> 10 min
+        val s = Status.of(tag(pos(30, n = 1), pos(13, n = 2, mode = "TRACK"), pos(2, n = 3, mode = "TRACK")), now)
+        assertEquals(StatusKind.TRACKING, s.kind)
+        assertEquals(600, s.intervalS)
+        // a lost report in between doesn't double it
+        assertEquals(600, Status.inferredTrackIntervalS(listOf(pos(23, n = 5, mode = "TRACK"), pos(2, n = 7, mode = "TRACK"))))
+        // an IDLE report breaks the run
+        assertNull(Status.inferredTrackIntervalS(listOf(pos(23, n = 5, mode = "TRACK"), pos(12, n = 6), pos(2, n = 7, mode = "TRACK"))))
+        // the interval the app sent wins
+        val sent = tag(pos(13, n = 2, mode = "TRACK"), pos(2, n = 3, mode = "TRACK")).copy(modeIntervalS = 120)
+        assertEquals(120, Status.of(sent, now).intervalS)
+        // 3 min apart -> 2 min (nearer than 5 on a log scale)
+        assertEquals(120, Status.inferredTrackIntervalS(listOf(pos(5, n = 1, mode = "TRACK"), pos(2, n = 2, mode = "TRACK"))))
+    }
 }

@@ -262,7 +262,7 @@ else:                                copy 9, listen
 
 **Schedule.** The anchor of PROTOCOL 2.6: it moves on a flood copy sent (origin: the flood) and on an ACK in the listen window of its own report; the previous grid stays 3 slots after a flood; a slot that passed while the tag was busy (GPS first fix, console, firmware update) is skipped; no grid after a reboot until the boot report.
 
-**Flood scope.** PROTOCOL 2.7. In Slovakia the narrowest level is the kraj the tag is in (`sk-ba`, `sk-tt`, `sk-tn`, `sk-nr`, `sk-za`, `sk-bb`, `sk-po`, `sk-ke`), from the tag's own map, unless an area row from the app covers the fix; then `sk`, then unscoped. A tag on a kraj border changes kraj only once it is about 500 m inside the new one. Measured with `scopetest`; repeater operators are asked to carry their kraj scope, and bridges list their own kraj and the neighbouring ones.
+**Flood scope.** PROTOCOL 2.7. In Slovakia the narrowest level is the kraj the tag is in (`sk-ba`, `sk-tt`, `sk-tn`, `sk-nr`, `sk-za`, `sk-bb`, `sk-po`, `sk-ke`), from the tag's own map, unless an area row from the app covers the fix; then `sk`, then unscoped. Czechia works the same way since firmware 0.10.4: the kraj (`cz-pha` … `cz-msk`, PROTOCOL 2.7), then `cz`, then unscoped. A tag on a kraj border changes kraj only once it is about 500 m inside the new one. Measured with `scopetest`; repeater operators are asked to carry their kraj scope, and bridges list their own kraj and the neighbouring ones.
 
 #### Budgets and limits
 

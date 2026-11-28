@@ -30,12 +30,12 @@ class SilentNotifyTest {
     }
 
     @Test fun restartOncePerEpisode() {
-        val t = Tracker(name = "Car", keyHex = "00", bleBoots = listOf(now - 40 * 60_000L, now - 5 * 60_000L))
+        val t = Tracker(name = "Car", keyHex = "00", bleBoots = listOf(now - 40 * 60_000L, now - 20 * 60_000L, now - 5 * 60_000L))
         val start = SilentNotify.restartNotice(t, now)!!
         assertNull(SilentNotify.restartNotice(t.copy(restartNotified = start), now))
         // 6 h later a new episode
         val later = now + 7 * h
-        val t2 = t.copy(restartNotified = start, bleBoots = listOf(later - 30 * 60_000L, later - 60_000L))
+        val t2 = t.copy(restartNotified = start, bleBoots = listOf(later - 30 * 60_000L, later - 15 * 60_000L, later - 60_000L))
         assertTrue(SilentNotify.restartNotice(t2, later) != null)
     }
 

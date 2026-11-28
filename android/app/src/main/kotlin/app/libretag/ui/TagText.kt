@@ -89,9 +89,14 @@ object TagText {
             StatusLines.Plate.QUIET_STILL -> ctx.getString(R.string.st_quiet_still)
             StatusLines.Plate.QUIET_PARKED -> ctx.getString(R.string.st_quiet_parked2)
             StatusLines.Plate.TRACKING -> {
-                val every = Format.every(ctx, s.intervalS ?: Status.TRACK_INTERVAL_S)
-                l.plateAhead?.let { ctx.getString(R.string.st_tracking_until, every, Format.clock(ctx, it, now)) }
-                    ?: ctx.getString(R.string.st_tracking, every)
+                val iv = s.intervalS
+                if (iv == null) l.plateAhead?.let { ctx.getString(R.string.st_tracking_plain_until, Format.clock(ctx, it, now)) }
+                    ?: ctx.getString(R.string.st_tracking_plain)
+                else {
+                    val every = Format.every(ctx, iv)
+                    l.plateAhead?.let { ctx.getString(R.string.st_tracking_until, every, Format.clock(ctx, it, now)) }
+                        ?: ctx.getString(R.string.st_tracking, every)
+                }
             }
             StatusLines.Plate.LOST -> ctx.getString(R.string.st_lost2, Format.every(ctx, s.intervalS ?: Status.LOST_INTERVAL_S))
             StatusLines.Plate.GUARD_ALARM -> ctx.getString(R.string.st_alarm_guard)
