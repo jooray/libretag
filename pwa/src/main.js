@@ -426,16 +426,18 @@ function paintDetail(now) {
   const markName = (t('mark.' + tag.mark.color) + ' ' + t('mark.' + tag.mark.symbol)).toLowerCase();
   let whenSub = [];
   if (s.kind === 'QUIET' || s.nextCheckAt || (s.approx && s.nextAt)) whenSub = when;
-  else if (s.kind === 'SILENT') whenSub = [t('when.overdue', { t: clock(p.receivedAt + (s.intervalS || 3600) * 1000, now) })];
-  else if (s.nextAt) whenSub = [t('when.next', { t: (s.missed ? '~' : '') + clock(s.nextAt, now) })];
+  else if (s.kind === 'SILENT') {
+    if (!(d && causeShown(d, s) && d.level !== 'WARN')) whenSub = [t('when.overdue', { t: clock(p.receivedAt + (s.intervalS || 3600) * 1000, now) })];
+  } else if (s.nextAt) whenSub = [t('when.next', { t: (s.missed ? '~' : '') + clock(s.nextAt, now) })];
 
+  const subTxt = statusSub(tag, s, now, causeShown(d, s) ? d : null);
   el.innerHTML = '<header class="dbar"><button class="ib back-only" data-a="home" aria-label="' + esc(t('a11y.back')) + '">' + ic('back') + '</button>'
     + '<div class="ttl">' + blaze(tag.mark.color, tag.mark.symbol, 30) + '<div style="min-width:0"><h2>' + esc(tag.name) + '</h2><small>' + esc(t('detail.sub', { type: t('type.' + tag.type), mark: markName, i: i + 1, n: tags.length })) + '</small>' + (tag.share ? '<small class="sharedby">' + esc(sharedLabel(tag)) + '</small>' : '') + '</div></div>'
     + '<button class="ib" data-a="share" aria-label="' + esc(t('share.btn')) + '">' + ic('share') + '</button>'
     + '<button class="ib" data-a="edit" aria-label="' + esc(t('edit.title')) + '">' + ic('edit') + '</button>'
     + '<button class="ib" data-a="step" data-v="-1" aria-label="' + esc(t('a11y.prev')) + '"' + (i <= 0 ? ' disabled' : '') + '>' + ic('chevL') + '</button>'
     + '<button class="ib" data-a="step" data-v="1" aria-label="' + esc(t('a11y.next')) + '"' + (i >= tags.length - 1 ? ' disabled' : '') + '>' + ic('chevR') + '</button></header>'
-    + '<div class="pad"><div class="bigpost ' + lvl + '"><span class="plate"><p class="bstx">' + (ico ? ic(ico) : '') + '<span>' + esc(causeText(tag, s, d, now) ?? statusText(tag, s, now)) + '</span></p><p class="bsub">' + esc(statusSub(tag, s, now)) + '</p></span>' + tipSvg + '</div>'
+    + '<div class="pad"><div class="bigpost ' + lvl + '"><span class="plate"><p class="bstx">' + (ico ? ic(ico) : '') + '<span>' + esc(causeText(tag, s, d, now) ?? statusText(tag, s, now)) + '</span></p>' + (subTxt ? '<p class="bsub">' + esc(subTxt) + '</p>' : '') + '</span>' + tipSvg + '</div>'
     + whyHTML(tag, s, d, now) + guardHTML(tag, s, now)
     + '<div class="rows">'
     + row(t('row.where'), whereMain, whereSub, target ? '<button class="btn tonal" data-a="osm">' + ic('map', 'sm') + t('open_in_map') + '</button><button class="btn outlined" data-a="copycoord">' + t('copy_coords') + '</button>' : '')
@@ -446,7 +448,7 @@ function paintDetail(now) {
     + '</div>'
     + '<div class="cmds" style="margin-top:22px">' + cmdKinds.map(keyed).join('') + '</div>'
     + '<p class="eff">' + ic('clock') + '<span>' + esc(can ? effectText(tag, s, now) : t('keys.view_only')) + '</span></p>'
-    + (sp ? '<div class="dslip"><span class="slip ' + sp.state + '">' + esc(sp.text) + '</span>' + (tag.pending && !tag.pending.sentAt ? ' <button class="btn text" data-a="cancelcmd">' + t('slip.cancel') + '</button>' : '') + '</div>' : '')
+    + (sp ? '<div class="dslip"><span class="slip ' + sp.state + '">' + esc(sp.text) + '</span>' + (tag.pending && can ? ' <button class="btn text" data-a="cancelcmd">' + t('slip.cancel') + '</button>' : '') + '</div>' : '')
     + supportStrip(tag, s, now)
     + (can ? '<div class="setting"><label for="iv">' + t('interval.label') + '</label><select id="iv"><option value="">' + esc(det ? t('interval.auto', { every: every(det * 60) }) : t('interval.unknown')) + '</option>'
       + [...new Set([...IDLE_CHOICES_MIN, ...(tag.intervalMin ? [reportPeriodMin(tag)] : [])])].sort((x, y) => x - y).map((m) => '<option value="' + m + '"' + (tag.intervalMin != null && reportPeriodMin(tag) === m ? ' selected' : '') + '>' + esc(every(m * 60)) + '</option>').join('') + '</select>'
@@ -522,12 +524,22 @@ function whyHTML(tag, s, d, now) {
 /** Guard this spot (the backup's `guard`, as in the Android app): an alarm when a fix lands more than 300 m away. */
 function guardHTML(tag, s, now) {
   const g = guardOf(tag);
-  const fix = mapTarget(tag, lastPos(tag))?.exact;
+  const tg = mapTarget(tag, lastPos(tag));
+  const fix = tg?.exact;
   if (!g && !fix) return '';
   const info = g ? '<p class="pl">' + esc(t('guard.since', { t: at(g.since ? g.since * 1000 : now, now), d: distance(g.r_m || GUARD_M) })) + '</p>' : '';
-  const btns = !g ? '<button class="btn outlined" data-a="guard">' + esc(t('guard.here')) + '</button>'
-    : (tag.alarm?.guard ? '<button class="btn tonal" data-a="guard">' + esc(t('guard.new_spot')) + '</button>' : '')
-      + '<button class="btn ' + (tag.alarm?.guard ? 'text' : 'outlined') + '" data-a="guardoff">' + esc(t('guard.stop')) + '</button>';
+  let btns;
+  if (!g) {
+    btns = '<button class="btn outlined" data-a="guard">' + esc(t('guard.here')) + '</button>';
+  } else if (tag.alarm?.guard) {
+    const canLost = tag.chain?.canCommand && modeNow(tag, now) !== 'LOST';
+    btns = (canLost ? '<button class="btn critf" data-a="cmd" data-v="LOST">' + esc(cmdName('LOST')) + '</button>' : '')
+      + (tg ? '<button class="btn outlined" data-a="osm">' + esc(t('open_in_map')) + '</button>' : '')
+      + '<button class="btn text" data-a="guardoff">' + esc(t('guard.stop')) + '</button>'
+      + '<button class="btn text" data-a="guard">' + esc(t('guard.new_spot')) + '</button>';
+  } else {
+    btns = '<button class="btn outlined" data-a="guardoff">' + esc(t('guard.stop')) + '</button>';
+  }
   return '<div class="guardbox">' + info + '<div class="row-btns" style="margin:8px 0 0">' + btns + '</div></div>';
 }
 
@@ -561,7 +573,7 @@ function onClick(e) {
     case 'menu': menu(); break;
     case 'relays': relaysDialog(); break;
     case 'cmd': if (tag) sendCommand(tag, v); break;
-    case 'cancelcmd': if (tag) app.cancelCommand(tag.id).then(() => toast(t('snack.cancelled'))); break;
+    case 'cancelcmd': if (tag) confirmCancelCommand(tag); break;
     case 'guard': if (tag) app.guardHere(tag.id).then((r) => toast(r === false ? t('guard.no_fix') : t('guard.on'))); break;
     case 'guardoff': if (tag) app.guardOff(tag.id); break;
     case 'dgchecks': if (tag) { checksOpen = checksOpen === tag.id ? null : tag.id; paint(); } break;
@@ -607,9 +619,23 @@ function supportStrip(tag, s, now) {
     + '<button class="btn text" data-a="support-later">' + esc(t('support.later')) + '</button><button class="btn text" data-a="support-never">' + esc(t('support.never')) + '</button></div></div></div>';
 }
 
+function confirmCancelCommand(tag) {
+  const go = () => app.cancelCommand(tag.id).then(() => toast(t('snack.cancelled')));
+  if (!tag.pending?.sentAt) { go(); return; }
+  const s = sheet('<h2>' + esc(t('slip.cancel_sent_title')) + '</h2><p>' + esc(t('slip.cancel_sent_text')) + '</p><div class="row-btns"><button class="btn filled" id="yes">' + esc(t('slip.cancel')) + '</button><button class="btn text" id="no" autofocus>' + esc(t('cancel')) + '</button></div>');
+  $('#no', s.el).addEventListener('click', s.close);
+  $('#yes', s.el).addEventListener('click', () => { s.close(); go(); });
+}
+
 function sendCommand(tag, kind) {
   if (kind === 'LOST') {
     const s = sheet('<h2>' + esc(t('lost.title', { name: tag.name })) + '</h2><p>' + esc(t('lost.text')) + '</p><div class="row-btns"><button class="btn critf" id="yes">' + t('lost.ok') + '</button><button class="btn text" id="no" autofocus>' + t('cancel') + '</button></div>');
+    $('#no', s.el).addEventListener('click', s.close);
+    $('#yes', s.el).addEventListener('click', () => { s.close(); doSend(tag, kind); });
+    return;
+  }
+  if (kind === 'NORMAL' && modeNow(tag, Date.now()) === 'LOST') {
+    const s = sheet('<h2>' + esc(t('cmd.stop_lost_title', { name: tag.name })) + '</h2><p>' + esc(t('cmd.stop_lost_text')) + '</p><div class="row-btns"><button class="btn filled" id="yes">' + esc(t('cmd.stop_lost')) + '</button><button class="btn text" id="no" autofocus>' + t('cancel') + '</button></div>');
     $('#no', s.el).addEventListener('click', s.close);
     $('#yes', s.el).addEventListener('click', () => { s.close(); doSend(tag, kind); });
     return;
@@ -642,10 +668,20 @@ function trackSheet(tag) {
 }
 
 async function doSend(tag, kind, arg = 0, durationMin = 0, opts = {}) {
-  const text = queuedText(tag, kind, statusOf(tag));
-  const r = await app.queueCommand(tag.id, kind, arg, durationMin, opts);
-  support.action();
-  toast(r.ok ? text : t('snack.cmd_failed', { c: cmdName(kind) }));
+  const go = async () => {
+    const text = queuedText(tag, kind, statusOf(tag));
+    const r = await app.queueCommand(tag.id, kind, arg, durationMin, opts);
+    support.action();
+    toast(r.ok ? text : t('snack.cmd_failed', { c: cmdName(kind) }));
+  };
+  if (tag.pending && tag.pending.kind !== kind) {
+    const s = sheet('<h2>' + esc(t('cmd.replace_title')) + '</h2><p>' + esc(t('cmd.replace_text', { old: cmdName(tag.pending.kind), next: cmdName(kind) })) + '</p>'
+      + '<div class="row-btns"><button class="btn filled" id="yes">' + esc(t('cmd.replace_ok')) + '</button><button class="btn text" id="no" autofocus>' + esc(t('cancel')) + '</button></div>');
+    $('#no', s.el).addEventListener('click', s.close);
+    $('#yes', s.el).addEventListener('click', () => { s.close(); go(); });
+    return;
+  }
+  await go();
 }
 
 /** Save the tag's history as a file (GPX: the GPS fixes as a track; CSV: every report). Made here, sent nowhere. */

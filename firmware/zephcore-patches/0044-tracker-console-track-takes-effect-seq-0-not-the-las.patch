@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 24 Nov 2026 14:17:53 +0100
-Subject: [PATCH 44/53] tracker: console track takes effect (seq 0, not the
+Subject: [PATCH 44/55] tracker: console track takes effect (seq 0, not the
  last mesh command's seq)
 
 ---

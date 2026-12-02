@@ -1,16 +1,50 @@
 #!/usr/bin/env python3
-"""Builds index.html (EN) and sk/index.html (SK) from one template, and the bridge subpage
-bridge/index.html and sk/bridge/index.html from bridge.html. Stdlib only:
+"""Builds index.html (EN) and <lang>/index.html from one template, and the bridge subpage
+bridge/index.html and <lang>/bridge/index.html from bridge.html. Stdlib only:
    cd web/site && uv run python build.py
-All copy lives in content.py and content_bridge.py (EN and SK side by side)."""
+EN and SK copy lives in content.py and content_bridge.py; CS, DE, ES and NL in i18n/<lang>.py
+(T, B and the OG image text), translated from EN."""
 import html as htmlmod
 import os
 import re
 import pathlib
 from content import T, SHARED
 from content_bridge import B, CODE, PROMPT
+import importlib
 
 HERE = pathlib.Path(__file__).parent
+BASE = "https://cypherpunk.today/libretag/"
+LANGS = {"en": "English", "sk": "Slovenčina", "cs": "Čeština", "de": "Deutsch", "es": "Español", "nl": "Nederlands"}
+VIDEO = {"en": "en", "sk": "sk", "cs": "sk"}  # explainer videos exist in EN and SK; Czech gets the Slovak one
+OG = {"en": "en", "sk": "sk"}
+for _l in LANGS:
+    if _l not in T:
+        _m = importlib.import_module("i18n." + _l)
+        T[_l], B[_l] = _m.T, _m.B
+        OG[_l] = _l
+
+def prefix(lang):
+    return "" if lang == "en" else lang + "/"
+
+def lang_keys(t, lang, sub):
+    """Per-language links: canonical, hreflang alternates, the language menu and the footer list.
+    sub is "" for the main page and "bridge/" for the bridge page."""
+    root = "../" * (prefix(lang).count("/") + sub.count("/"))
+    t["root"] = root
+    t["lang"] = lang
+    t["canonical"] = t["b_canonical"] = BASE + prefix(lang) + sub
+    t["home"] = "./" if not sub else "../"
+    t["b_home"] = "../"
+    t["og_lang"] = OG[lang]
+    t["video_lang"] = VIDEO.get(lang, "en")
+    t["alternates"] = "\n".join(f'<link rel="alternate" hreflang="{l}" href="{BASE}{prefix(l)}{sub}">' for l in LANGS) + \
+        f'\n<link rel="alternate" hreflang="x-default" href="{BASE}{sub}">'
+    href = lambda l: (root + prefix(l) + sub) or "./"
+    items = "".join(f'<li><a href="{href(l)}" hreflang="{l}" lang="{l}"' + (' aria-current="true"' if l == lang else "") +
+                    f'><b>{l.upper()}</b> {name}</a></li>' for l, name in LANGS.items())
+    t["lang_switch"] = (f'<details class="langs"><summary aria-label="Language: {LANGS[lang]}">{lang.upper()}</summary>'
+                        f'<ul>{items}</ul></details>')
+    t["foot_langs"] = "".join(f'<a href="{href(l)}" hreflang="{l}" lang="{l}">{name}</a>' for l, name in LANGS.items() if l != lang)
 
 def blaze(color, shape, cls=""):
     col = {"red": "#D7262E", "blue": "#1F5FB4", "green": "#2F8F3A", "yellow": "#F2C200"}[color]
@@ -66,9 +100,7 @@ def feature_items(items):
 
 def build(lang):
     t = dict(T[lang]); t.update(SHARED)
-    root = "" if lang == "en" else "../"
-    t["root"] = root
-    t["lang"] = lang
+    lang_keys(t, lang, "")
     t["map"] = MAP
     t["plate1"] = plate("red", "stripe", t["p1_name"], t["p1_kind"], t["p1_st"], "GPS ±8&nbsp;m · 48.70120, 21.25410", t["p1_age"], 82, t["p1_ticket"])
     t["plate2"] = plate("blue", "triangle", t["p2_name"], t["p2_kind"], t["p2_st"], t["p2_pos"], t["p2_age"], 64)
@@ -87,7 +119,7 @@ def build(lang):
         html = re.sub(r"\[\[(\w+)\]\]", lambda m: str(t[m.group(1)]) if m.group(1) in t else m.group(0), html)
     left = re.findall(r"\[\[(\w+)\]\]", html)
     assert not left, left
-    out = HERE / ("index.html" if lang == "en" else "sk/index.html")
+    out = HERE / prefix(lang) / "index.html"
     out.parent.mkdir(exist_ok=True)
     if os.environ.get("LT_VIDEO") == "0":  # LT_VIDEO=0 builds without the video section
         html = re.sub(r"<!--VIDEO-->.*?<!--/VIDEO-->", "", html, flags=re.S)
@@ -109,8 +141,7 @@ def code_block(text, copy, copied):
 
 def build_bridge(lang):
     t = dict(T[lang]); t.update(SHARED); t.update(B[lang])
-    t["root"] = "../" if lang == "en" else "../../"
-    t["lang"] = lang
+    lang_keys(t, lang, "bridge/")
     for i, (c, s) in enumerate([("red", "stripe"), ("blue", "triangle"), ("green", "circle"), ("yellow", "square"), ("red", "diag")]):
         t[f"bz{i}"] = blaze(c, s)
     t["bz_h2_red"] = blaze("red", "stripe", "lg")
@@ -128,12 +159,12 @@ def build_bridge(lang):
         page = re.sub(r"\[\[(\w+)\]\]", lambda m: str(t[m.group(1)]) if m.group(1) in t else m.group(0), page)
     left = re.findall(r"\[\[(\w+)\]\]", page)
     assert not left, left
-    out = HERE / ("bridge/index.html" if lang == "en" else "sk/bridge/index.html")
+    out = HERE / prefix(lang) / "bridge" / "index.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page)
     print("wrote", out)
 
 
-for l in ("en", "sk"):
+for l in LANGS:
     build(l)
     build_bridge(l)

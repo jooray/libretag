@@ -121,7 +121,7 @@ class SettingsActivity : ScreenActivity() {
         val next = app.prefs.silenceAlarmAt.takeIf { it > System.currentTimeMillis() }
         val nextText = next?.let { Format.clock(this, it) } ?: "?"
         pad(listItem(R.drawable.ic_clock, getString(R.string.set_silence_check),
-            if (last > 0) getString(R.string.set_silence_check_sub, Format.clock(this, last), nextText)
+            if (last > 0) getString(R.string.set_silence_check_sub, Format.at(this, last), nextText)
             else getString(R.string.set_silence_check_never, nextText)))
     }
 
@@ -229,24 +229,25 @@ class SettingsActivity : ScreenActivity() {
 
     private fun ownerDialog() {
         val edit = TextInputEditText(this).apply { setText(app.store.ownerNpub.orEmpty()) }
+        val field = npubInput.field(getString(R.string.npub_hint), edit)
         val box = vbox {
             setPadding(dp(24), dp(8), dp(24), 0)
-            addView(npubInput.field(getString(R.string.npub_hint), edit))
+            addView(field)
             addView(text(R.style.TextAppearance_LibreTag_BodySmall, getString(R.string.set_owner_help)), lp().margins(t = dp(8)))
         }
-        MaterialAlertDialogBuilder(this)
+        val d = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.set_owner)
             .setView(box)
-            .setPositiveButton(R.string.save) { _, _ ->
-                when (val n = NpubInput.parse(edit.text)) {
-                    null -> app.store.ownerNpub = null
-                    "" -> content.snack(getString(R.string.npub_invalid))
-                    else -> { app.store.ownerNpub = n; content.snack(getString(R.string.saved)) }
-                }
-                build()
-            }
+            .setPositiveButton(R.string.save, null)
             .setNegativeButton(R.string.cancel, null)
             .show()
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            when (val n = NpubInput.parse(edit.text)) {
+                null -> { field.error = null; app.store.ownerNpub = null; d.dismiss(); build() }
+                "" -> field.error = getString(R.string.npub_invalid)
+                else -> { field.error = null; app.store.ownerNpub = n; content.snack(getString(R.string.saved)); d.dismiss(); build() }
+            }
+        }
     }
 
     /** The diagnostic log (no positions in it beyond what DiagLog writes) via the share sheet. */

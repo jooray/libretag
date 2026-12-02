@@ -1146,14 +1146,23 @@ class LibreTagApp : Application() {
             if (batt != null) getString(R.string.notif_battery_text, batt) else getString(R.string.notif_battery_text_unknown))
         if (notifyCrit) notifyCritical(now, batt)
         if (sendLowDm) scope.launch { sendOwnerDm(now, getString(R.string.dm_low_battery, name, batt?.toString() ?: "?"), app.libretag.nostr.TagDm.LOW_BATTERY_TTL_S) }
-        if (guardAlarm) notify(t.id, KIND_ALARM, getString(R.string.notif_guard_title, name),
-            getString(R.string.notif_guard_text, Format.distance(this, GUARD_M), posSummary(pos), nextSummary(now)))
+        if (guardAlarm) {
+            val ps = posSummary(now, pos)
+            val ns = nextSummary(now)
+            val msg = if (ns.isNotEmpty()) getString(R.string.notif_guard_text, Format.distance(this, GUARD_M), ps, ns)
+                else getString(R.string.notif_guard_text, Format.distance(this, GUARD_M), ps, "").trimEnd().removeSuffix(".")
+            notify(t.id, KIND_ALARM, getString(R.string.notif_guard_title, name), msg)
+        }
         // leaving and arriving are events on the Places channel, as each place says (Tracker.notifies)
         zoneLeft?.let { z -> if (now.notifies(z, leave = true)) notifyPlace(now, z, leave = true, receivedAtMs, pos) }
         zoneArrived?.let { z -> if (now.notifies(z, leave = false)) notifyPlace(now, z, leave = false, receivedAtMs, pos) }
         // the owner turned Lost on: every Lost report tells (no switch)
-        if (lostReport) notify(t.id, KIND_LOST, getString(R.string.notif_lost_title, name),
-            getString(R.string.notif_lost_text, posSummary(pos), nextSummary(now)), channel = CH_LOST, onlyOnce = true)
+        if (lostReport) {
+            val ps = posSummary(now, pos)
+            val ns = nextSummary(now)
+            notify(t.id, KIND_LOST, getString(R.string.notif_lost_title, name),
+                if (ns.isNotEmpty()) getString(R.string.notif_lost_text, ps, ns) else ps, channel = CH_LOST, onlyOnce = true)
+        }
         confirmedKind?.let { _confirmed.tryEmit(t.id to it) }
         ackedPending?.let { q ->
             DiagLog.ev("cmd_confirmed", "tag" to t.id, "kind" to q.kind, "seq" to q.seq, "n" to n, "via" to via, "rx_ms" to receivedAtMs,
@@ -1241,14 +1250,11 @@ class LibreTagApp : Application() {
             "gap" to gap, "reason" to reason, "known" to a.known)
     }
 
-    private fun posSummary(p: Position): String = when {
-        p.hasFix -> getString(R.string.pos_gps, p.haccM?.let { Format.distance(this, it.toDouble()) } ?: "?", Format.coord(p.lat, p.lon))
-        p.lastFixTime > 0 -> getString(R.string.pos_last_gps, Format.agoLong(this, p.lastFixTime * 1000), Format.coord(p.lastLat, p.lastLon))
-        else -> getString(R.string.pos_no_gps)
-    }
+    private fun posSummary(t: Tracker, p: Position): String =
+        app.libretag.ui.TagText.position(this, t, p, latest = true)
 
     private fun nextSummary(t: Tracker): String =
-        Status.nextAt(t, System.currentTimeMillis())?.let { getString(R.string.next_report_short, Format.clock(this, it)) } ?: ""
+        app.libretag.ui.TagText.nextLine(this, t, Status.of(t))?.trimEnd('.') ?: ""
 
     // ---------------------------------------------------------------- estimates
 
@@ -1465,8 +1471,12 @@ class LibreTagApp : Application() {
      */
     fun cancelCommand(id: String) {
         var old: PendingCommand? = null
-        store.updateTracker(id) { old = it.pending; it.copy(pending = null) }
+        store.updateTracker(id) {
+            old = it.pending
+            it.copy(pending = null, hereAskAt = if (it.pending?.kind == CommandKind.BLE_CONSOLE.name) null else it.hereAskAt)
+        }
         old?.let { p ->
+            if (p.kind == CommandKind.BLE_CONSOLE.name) bleWake.cancel(id)
             DiagLog.ev("cmd_ended", "tag" to id, "seq" to p.seq, "why" to "cancelled", "tries" to p.tries)
             scope.launch { deleteMailbox(id, p.seq) }
         }
@@ -1510,7 +1520,7 @@ class LibreTagApp : Application() {
         deleteMailbox(t.id, p.seq)
         val k = CommandKind.of(p.kind) ?: return
         val why = when {
-            p.missAt != null -> getString(R.string.notif_not_delivered_miss, Format.clock(this, p.missAt))
+            p.missAt != null -> getString(R.string.notif_not_delivered_miss, Format.at(this, p.missAt))
             p.sentAt != null -> getString(R.string.notif_not_delivered_sent)
             else -> getString(R.string.notif_not_delivered_unheard, t.name)
         }
@@ -2318,9 +2328,19 @@ class LibreTagApp : Application() {
                 app.libretag.data.SilentNotify.Out.POST -> {
                     store.updateTracker(t.id) { it.copy(silentAlerted = true) }
                     val title = getString(R.string.notif_silent_title, t.name, Format.duration(this, s.silentForMs))
+                    val ps = posSummary(t, t.lastFix ?: last)
                     val text = if (d == null || d.cause == app.libretag.data.Diagnosis.Cause.UNKNOWN) {
-                        getString(R.string.notif_silent_text, Format.every(this, s.intervalS ?: (t.reportPeriodMin * 60)), posSummary(t.lastFix ?: last))
-                    } else getString(R.string.notif_silent_cause, app.libretag.ui.DiagText.row(this, t, s, d, now), posSummary(t.lastFix ?: last))
+                        getString(R.string.notif_silent_text, Format.every(this, s.intervalS ?: (t.reportPeriodMin * 60)), ps)
+                    } else {
+                        val rawCause = app.libretag.ui.DiagText.row(this, t, s, d, now)
+                        val cause = if (d.cause in setOf(
+                                app.libretag.data.Diagnosis.Cause.OUT_OF_RANGE,
+                                app.libretag.data.Diagnosis.Cause.MAYBE_WITH_YOU,
+                                app.libretag.data.Diagnosis.Cause.MAYBE_QUIET_PLACE) && " · " in rawCause) {
+                            rawCause.substringAfter(" · ").replaceFirstChar { it.uppercaseChar() }
+                        } else rawCause
+                        getString(R.string.notif_silent_cause, cause, ps)
+                    }
                     notify(t.id, KIND_SILENT, title, text)
                 }
                 app.libretag.data.SilentNotify.Out.CANCEL -> {
@@ -2375,12 +2395,14 @@ class LibreTagApp : Application() {
      * at default importance, never an alarm. [place] may be [WifiZoneTransit.UNNAMED].
      */
     private fun notifyPlace(t: Tracker, place: String, leave: Boolean, atMs: Long, pos: Position) {
-        val at = Format.clock(this, atMs)
+        val at = Format.at(this, atMs)
         val title = if (place == app.libretag.data.WifiZoneTransit.UNNAMED)
             getString(if (leave) R.string.notif_left_wifi else R.string.notif_arrived_wifi, t.name, at)
         else getString(if (leave) R.string.notif_left else R.string.notif_arrived, t.name, place, at)
         // leaving and arriving replace each other: one place notification per tag
-        notify(t.id, KIND_PLACE, title, getString(R.string.notif_place_text, posSummary(pos), nextSummary(t)), channel = CH_PLACES, alarm = false)
+        val ps = posSummary(t, pos)
+        val ns = nextSummary(t)
+        notify(t.id, KIND_PLACE, title, if (ns.isNotEmpty()) getString(R.string.notif_place_text, ps, ns) else ps, channel = CH_PLACES, alarm = false)
     }
 
     private fun notify(id: String, kind: Int, title: String, text: String, channel: String = CH_ALERT, onlyOnce: Boolean = false, alarm: Boolean = true) {

@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreTag: ein offener GPS-Tracker im MeshCore-Mesh</title>
+<meta name="description" content="Ein offener GPS-Tracker auf einer Infrastruktur, die jeder betreiben kann: Nostr-Brücken und kein Firmenserver dazwischen. Ohne SIM-Karte, ohne Cloud, ohne Konto. Nur deine Schlüssel können die Positionen lesen.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1C1E" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://cypherpunk.today/libretag/de/">
+<link rel="alternate" hreflang="en" href="https://cypherpunk.today/libretag/">
+<link rel="alternate" hreflang="sk" href="https://cypherpunk.today/libretag/sk/">
+<link rel="alternate" hreflang="cs" href="https://cypherpunk.today/libretag/cs/">
+<link rel="alternate" hreflang="de" href="https://cypherpunk.today/libretag/de/">
+<link rel="alternate" hreflang="es" href="https://cypherpunk.today/libretag/es/">
+<link rel="alternate" hreflang="nl" href="https://cypherpunk.today/libretag/nl/">
+<link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/libretag/">
+<link rel="icon" type="image/svg+xml" href="../img/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LibreTag">
+<meta property="og:title" content="LibreTag: ein offener GPS-Tracker im MeshCore-Mesh">
+<meta property="og:description" content="Ein offener GPS-Tracker auf einer Infrastruktur, die jeder betreiben kann: Nostr-Brücken und kein Firmenserver dazwischen. Ohne SIM-Karte, ohne Cloud, ohne Konto. Nur deine Schlüssel können die Positionen lesen.">
+<meta property="og:url" content="https://cypherpunk.today/libretag/de/">
+<meta property="og:locale" content="de_DE">
+<meta property="og:image" content="https://cypherpunk.today/libretag/img/og-de.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LibreTag: ein GPS-Tracker auf einer Infrastruktur, die jeder betreiben kann. Nur du kannst lesen, wo er ist.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="LibreTag: ein offener GPS-Tracker im MeshCore-Mesh">
+<meta name="twitter:description" content="Ein offener GPS-Tracker auf einer Infrastruktur, die jeder betreiben kann: Nostr-Brücken und kein Firmenserver dazwischen. Ohne SIM-Karte, ohne Cloud, ohne Konto. Nur deine Schlüssel können die Positionen lesen.">
+<meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-de.png">
+<link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css?v=2">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
+    <nav aria-label="Hauptmenü">
+      <a href="#how">So funktioniert es</a>
+      <a href="#privacy">Privatsphäre</a>
+      <a href="#features">Funktionen</a>
+      <a href="#hardware">Hardware</a>
+      <a href="#news">Neuigkeiten</a>
+      <a href="#get">Herunterladen</a>
+      <a href="bridge/">Eine Brücke betreiben</a>
+    </nav>
+    <div class="top-r">
+      <details class="langs"><summary aria-label="Language: Deutsch">DE</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de" aria-current="true"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Ein GPS-Tracker auf einer Infrastruktur, die jeder betreiben kann. Nur du kannst lesen, wo er ist.</h1>
+      <p class="lede">LibreTag spricht meist mit der nächsten Nostr-Brücke, einem kleinen Funkknoten mit einem Programm, das jeder überall betreiben kann. Es funktioniert ohne SIM-Karte, Cloud und Konto, und kein Firmenserver sitzt dazwischen. Nur die Schlüssel des Besitzers können die Positionen lesen. Die Funkstrecke ist MeshCore LoRa, und der Tracker geht erst ins weitere Mesh, wenn in der Nähe niemand antwortet. Hat er keinen GPS-Fix, zeigt die App ein Gebiet statt eines erfundenen Punkts.</p>
+      <div class="cta">
+        <a class="btn" href="#get">App herunterladen</a>
+        <a class="btn ghost" href="#video">Video ansehen (8 Min., auf Englisch)</a>
+      </div>
+      <p class="status">Stand: ein funktionierender Prototyp. Der Tracker läuft auf echter Hardware. App und Brücken sind noch am Anfang.</p>
+    </div>
+    <div class="hero-art">
+      <img class="bg" src="../img/hero-trail.webp" width="1024" height="1024" alt="Ein Birkenstamm mit einer rot-weißen Wegmarkierung und einem kleinen Gepäckanhänger an einem Ast, vor nebligen Hügeln." fetchpriority="high">
+      <div class="plates" role="group" aria-label="Beispiel für zwei Tracker in der App">
+        <p class="cap">Zwei Tracker, wie die App sie zeigt (Beispiel)</p>
+        <article class="plate"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><div class="plate-name">Auto<span>Gegenstand</span></div><p class="st">Empfangen vor 12&nbsp;Min. · nächste ~14:31</p><p>GPS ±8&nbsp;m · 48.70120, 21.25410</p></div><div class="plate-side"><span class="age">12&nbsp;Min.</span><span class="bat"><svg viewBox="0 0 18 10" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="3" width="2" height="4" fill="currentColor"/><rect x="2.5" y="2.5" width="11.5" height="5" fill="currentColor"/></svg>82&nbsp;%</span></div><span class="ticket">Piepen · geht ~14:31 raus</span></article>
+        <article class="plate"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><div class="plate-name">Rucksack<span>Gegenstand</span></div><p class="st">Empfangen vor 41&nbsp;Min. · nächste ~14:50</p><p>Kein GPS · Gebiet ±1,2&nbsp;km (68&nbsp;%)</p></div><div class="plate-side"><span class="age">41&nbsp;Min.</span><span class="bat"><svg viewBox="0 0 18 10" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="3" width="2" height="4" fill="currentColor"/><rect x="2.5" y="2.5" width="9" height="5" fill="currentColor"/></svg>64&nbsp;%</span></div></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!--VIDEO-->
+<section id="video">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Das Erklärvideo ansehen (8 Minuten, auf Englisch)</h2></div>
+    <p class="sec-intro">Ein kurzes Erklärvideo zur Idee und dazu, wie eine Meldung zu deinem Handy findet. Es ist auf Englisch.</p>
+    <div class="video" id="videobox">
+      <video controls preload="none" playsinline poster="../media/libretag-explainer-en.jpg" aria-label="LibreTag-Erklärvideo, auf Englisch">
+        <source src="../media/libretag-explainer-en.mp4" type="video/mp4">
+        Dein Browser kann dieses Video nicht abspielen.
+      </video>
+    </div>
+  </div>
+</section>
+<!--/VIDEO-->
+
+<section id="what" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Was es ist</h2></div>
+    <p class="sec-intro">LibreTag ist ein kleiner Tracker für ein Auto, eine Tasche oder den Rucksack eines Kindes. Er schläft fast die ganze Zeit. Wacht er zum Melden auf, sucht er einen GPS-Fix und sendet ein verschlüsseltes Paket, zuerst als leises Hallo, das nur Funkgeräte in Reichweite hören. Deine App bestätigt es. Nur wenn niemand bestätigt oder etwas Wichtiges passiert, läuft die Meldung weiter durch das Mesh. Bei jeder Prüfung hört der Tracker auch auf deine Befehle und schläft dann wieder ein.</p>
+    <ul class="rows">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Funk statt Mobilfunknetz</h3><p>Der Tracker spricht per LoRa mit dem MeshCore-Protokoll. Es gibt keine SIM-Karte zu kaufen und keinen Datentarif zu bezahlen. Meist braucht er nur eine Brücke oder deinen eigenen Knoten in Reichweite.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Niemand in der Mitte</h3><p>Zwischen Tracker und Handy liegen Brücken und Nostr-Relays, und jeder kann jedes davon überall betreiben. Kein Firmenserver speichert deine Positionen. Du legst kein Konto an. Die Meldungen sind verschlüsselt, also können nur die Schlüssel des Besitzers sie lesen.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Koppeln per Kabel</h3><p>Du koppelst den Tracker mit einem USB-C-Kabel. Das ist die ganze Einrichtung, und ein Konto legst du nie an. Spätere Änderungen laufen per Kabel oder über Bluetooth.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>So funktioniert es</h2></div>
+    <p class="sec-intro">Der Tracker schläft die meiste Zeit, um Akku zu sparen. Ein Aufwachen mit Meldung folgt diesem Ablauf.</p>
+    <ol class="cycle">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Schlafen</b><span>Die meiste Zeit. Der Weckzeitpunkt schwankt um etwa ±10&nbsp;%, damit niemand daraus einen Takt ablesen kann.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><b>GPS suchen</b><span>Er wartet bis zu 90&nbsp;Sekunden auf einen Fix und merkt sich die Repeater, die er hört.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><b>Melden</b><span>Ein versiegeltes Paket geht raus, zuerst als leises Hallo, das nur Funkgeräte in Reichweite hören. Sonst wird nichts gesendet.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><b>Lauschen</b><span>Ein kurzes Fenster. Hier kommt die Bestätigung deiner App an und auch ein Befehl von dir, übers Mesh oder, wenn dein Handy in der Nähe ist, über Bluetooth.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Wieder schlafen</b><span>Ein Befehl, falls einer ankam, wird jetzt ausgeführt. Hat niemand das Hallo bestätigt und es ist wichtig, geht die Meldung zuerst weiter hinaus.</span></li>
+    </ol>
+    <div class="cols three" style="margin-top:40px">
+      <div><h3>Übers Mesh</h3><p>Das erste Paket ist ein Zero-Hop-Hallo: Repeater leiten es nicht weiter, es braucht also fast keine gemeinsame Sendezeit. Dein eigener MeshCore-Knoten oder eine Brücke in Reichweite hört es, und deine App antwortet mit einer kurzen Bestätigung, die nur die Schlüssel des Besitzers erzeugen können. Der Tracker flutet die Meldung nur dann über die Repeater, wenn niemand sie bestätigt hat und der Tracker sich bewegt hat oder zu lange still war, oder wenn etwas Wichtiges passiert: ein beantworteter Befehl, ein schwacher Akku, ein Neustart. Der Flood beginnt in der engsten MeshCore-Region, in der eine Brücke lauscht, dann folgt die Region des Landes, und ohne Scope erst als letzter Schritt. Hört man keinen Repeater, der ihn weitergibt, sendet der Tracker eine weitere Kopie. Das weitere Mesh ist ein Notweg, nicht der Normalfall: Ein Tracker in der Nähe einer Brücke oder deines Knotens flutet meist gar nicht. Ein Handy an deinem eigenen Knoten hört das Hallo direkt, und liegt der Tracker in der Reichweite dieses Knotens, geht ein Befehl direkt von ihm aus, nur an Funkgeräte in Reichweite. Das braucht vorerst unser angepasstes MeshCore Open, siehe <a href="#own-node">Dein eigener Knoten</a>.</p></div>
+      <div><h3>Über Nostr-Brücken</h3><p>Eine Brücke ist ein MeshCore-Knoten plus ein kleines Programm, das veröffentlicht, was der Knoten hört, auf Nostr-Relays. Sie entschlüsselt nichts und signiert jede Meldung mit einem zufälligen Schlüssel. Jeder kann eine betreiben, überall, und je mehr Brücken es gibt, desto mehr Hallos werden ohne Flood bestätigt, und das Mesh bleibt ruhiger. Dank der Brücken findet die App den Tracker auch in einer anderen Stadt oder einem anderen Land. Bestätigt deine App ein Hallo über Nostr, sendet die Brücke, die den Tracker gehört hat, die Bestätigung. Befehle laufen genauso: Die App legt sie in einem Nostr-Postfach ab, und eine Brücke, die den Tracker gehört hat, sendet sie, wenn der Tracker lauscht. Der Tracker macht das leise bei den regelmäßigen Prüfungen und sendet nichts, während er lauscht. Brücken kündigen sich auf Nostr an, damit die App einen Befehl an die richten kann, die deinen Tracker gehört haben. <a href="bridge/">Betreibe deine eigene Brücke</a>.</p></div>
+      <div><h3>Befehle</h3><p>Modus Verloren (der Tracker meldet einen Tag lang oft), Verfolgen für eine begrenzte Zeit in einem Intervall deiner Wahl, Piepen, ein Bluetooth-Scan und „Bluetooth aus der Ferne öffnen“. Modus Verloren und Verfolgen lassen sich vorzeitig beenden. Der Tracker schläft, also geht ein Befehl raus, wenn er das nächste Mal lauscht, und die App sagt dir wann und auf welchem Weg: „Piepen · geht ~14:31 raus“, dann „bestätigt“, sobald der Tracker antwortet. Ist dein Handy neben dem Tracker, geht der Befehl über Bluetooth, sonst von deinem eigenen Knoten, wenn der Tracker in dessen Reichweite ist, und über die Brücken, wenn ihn beides nicht erreicht.</p></div>
+    </div>
+    <p class="note">Ohne eigenen Knoten arbeitet die App über das USB-Kabel oder Bluetooth (Koppeln und Einstellungen) und über Nostr. Meldungen und Befehle laufen dann über Brücken zwischen MeshCore und Nostr, also muss eine Brücke in Reichweite des Trackers sein, in seinem Land oder Gebiet. Ist keine Brücke in der Nähe, kommen über Nostr keine Meldungen an.</p>
+  </div>
+</section>
+
+<section id="nogps" class="tint">
+  <div class="wrap cols split">
+    <div>
+      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Kein GPS? Du bekommst ein Gebiet und wie sicher es ist</h2></div>
+      <p>In einer Garage oder unter dichter Abdeckung hat der Tracker womöglich keinen Fix. Jede Meldung enthält außerdem bis zu fünf MeshCore-Repeater, die der Tracker gehört hat, und seinen letzten GPS-Fix mit Zeit.</p>
+      <p>Die App gleicht diese Repeater mit einer öffentlichen Repeater-Karte ab (etwa 55.000 Repeater, einmal geladen und nach 30&nbsp;Tagen aktualisiert) und zeichnet zwei Gebiete, eines bei 68&nbsp;% und eines bei 95&nbsp;%. Es ist ein Gebiet, kein Punkt. Wird ein Repeater-Code von mehreren Repeatern geteilt, sagt die App, dass sie es nicht unterscheiden kann, statt zu raten.</p>
+      <p>Mit echten Daten lag die Schätzung etwa 1 bis 1,4&nbsp;km daneben. Nimm sie als Stelle, an der du mit der Suche anfängst. Deine Positionen gehen nie an einen Geocoder.</p>
+    </div>
+    <figure class="mapbox" style="margin:0">
+      <svg viewBox="0 0 520 380" role="img" aria-labelledby="mapt mapd">
+<title id="mapt">Karte mit einem geschätzten Gebiet</title><desc id="mapd">Eine Karte mit vier Repeatern, einer Tracker-Markierung in der Mitte und zwei gestrichelten Kreisen, der innere für 68 Prozent und der äußere für 95 Prozent.</desc>
+<rect class="m-paper" width="520" height="380" fill="#F3F0E8"/>
+<path class="m-forest" d="M0 250 C60 230 120 270 170 300 C200 320 150 360 120 380 L0 380Z" fill="#E0E7D0"/>
+<path class="m-forest" d="M380 0 C420 30 470 20 520 50 L520 0Z" fill="#E0E7D0"/>
+<path class="m-water" d="M330 380 C350 330 400 320 430 290 C470 250 500 250 520 230 L520 380Z" fill="#C3D7E8"/>
+<g fill="none" stroke="#D7CBA9" stroke-width="1.2"><path d="M0 120 C100 90 180 140 260 100 C340 60 420 90 520 60"/><path d="M0 150 C100 120 180 170 260 130 C340 90 420 120 520 90"/><path d="M0 90 C100 60 180 110 260 70 C340 30 420 60 520 30" stroke-width="2"/></g>
+<path class="m-road" d="M0 300 C90 280 160 230 240 220 C330 210 400 150 520 140" fill="none" stroke="#fff" stroke-width="7"/>
+<path d="M0 300 C90 280 160 230 240 220 C330 210 400 150 520 140" fill="none" stroke="#D6CFBE" stroke-width="9" opacity=".35"/>
+<circle cx="268" cy="190" r="150" fill="#1F5FB4" fill-opacity=".05" stroke="#1F5FB4" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/>
+<circle cx="268" cy="190" r="92" fill="#1F5FB4" fill-opacity=".14" stroke="#1F5FB4" stroke-width="2.5" stroke-dasharray="9 6"/>
+<g stroke="#1E1E1E" stroke-width="1.2" stroke-dasharray="2 4" opacity=".55">
+<line x1="268" y1="190" x2="120" y2="110"/><line x1="268" y1="190" x2="390" y2="95"/><line x1="268" y1="190" x2="150" y2="290"/><line x1="268" y1="190" x2="420" y2="270"/></g>
+<g class="m-rep" fill="#1E1E1E" stroke="#fff" stroke-width="2">
+<rect x="113" y="103" width="14" height="14"/><rect x="383" y="88" width="14" height="14"/><rect x="143" y="283" width="14" height="14"/><rect x="413" y="263" width="14" height="14"/></g>
+<g transform="translate(268 190)"><circle r="15" fill="#fff" stroke="#1E1E1E" stroke-width="2.5"/><rect x="-9" y="-3" width="18" height="6" fill="#D7262E"/></g>
+<g class="m-lab" font-family="Archivo Narrow,Arial Narrow,sans-serif" font-weight="700" font-size="14" fill="#1E1E1E">
+<text x="276" y="106">68 %</text><text x="348" y="140" transform="rotate(0)">95 %</text></g>
+</svg>
+      <figcaption>Illustration mit synthetischen Daten. Quadrate sind Repeater, die der Tracker gehört hat.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="privacy" class="night">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Nur der Besitzer kann es lesen</h2></div>
+    <p class="sec-intro">Jede Funktion wird daran gemessen, was ein Dieb mit dem Gerät, ein Relay-Betreiber oder jemand mit einem Funkgerät daraus lernen kann.</p>
+    <ul class="rows">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Versiegelte Meldungen</h3><p>Meldungen sind im SIV-Modus verschlüsselt, ein wiederholter Zähler verrät also nichts.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Jedes Mal ein neues Kennzeichen</h3><p>Jede Meldung trägt ein wechselndes 4-Byte-Kennzeichen statt einer festen Identität. Nur du kannst sagen, zu welchem Tracker ein Paket gehört.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Eine Schlüssel-Ratsche</h3><p>Die Schlüssel rücken alle 64&nbsp;Meldungen weiter, und die alten werden auf dem Tracker überschrieben. Wer ihn stiehlt und ausliest, kann ältere Meldungen nicht lesen.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h3>Ein gesperrter USB-Port</h3><p>Nach dem Koppeln verlässt der Schlüssel den Tracker, und seine USB-Konsole sperrt sich. Nur deine App kann sie entsperren.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h3>Signierte Befehle</h3><p>Jede Meldung verweist auf einen Schlüssel, mit dem nur du und die Personen signieren können, denen du die Steuerung des Trackers gegeben hast. Brücken senden nur Befehle, die damit signiert sind, also kann ein Fremder keine Brücke dazu bringen, etwas an deinen Tracker zu senden.</p></li>
+    </ul>
+    <div class="honest"><h3>Was ein Beobachter per Funk noch sieht</h3><p>Dass eine LibreTag-Meldung gesendet wurde, und ungefähr wo, vom ersten Repeater auf ihrem Weg aus. Er sieht nicht, welcher Tracker es war und was die Meldung sagt. Der Kanal #libretag selbst ist öffentlich. Lauscht der Tracker per Bluetooth, sieht ein Handy in der Nähe ein Gerät, das von einer privaten Adresse aus sendet, aber nicht, welcher Tracker es ist, und ohne deinen Schlüssel antwortet der Tracker auf nichts.</p></div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h2>Was heute funktioniert</h2></div>
+    <p class="sec-intro">Diese Funktionen gibt es in der aktuellen App und Firmware.</p>
+    <ul class="feat">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Orte</h3><p>Tippe auf die Karte, wo der Tracker normalerweise liegt, zum Beispiel zu Hause oder in der Garage. In einem Ort bleibt der Tracker ruhig: Funkgeräte in der Nähe hören ein kurzes Hallo, und nur selten läuft ein Lebenszeichen weiter hinaus. Er meldet sich, wenn er den Ort verlässt. Für jeden Ort wählst du, ob die App dir sagt, wenn der Tracker geht und wenn er ankommt.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Ruhe in der Nähe deiner Bluetooth-Geräte</h3><p>Wähle Geräte, die du bei dir trägst und die eine feste Bluetooth-Identität haben, etwa einen Ring, eine Uhr oder ein Hörgerät. Ist eines davon in der Nähe, bleibt der Tracker ruhig, mit einem seltenen Lebenszeichen für den Fall, dass dieses Gerät mitgestohlen wurde. Ein Handy wechselt seine Bluetooth-Adresse und sendet in Ruhe meist nichts, deshalb taugt es selten als solches Gerät.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Verschlüsselter Verlauf</h3><p>Verbinde den Tracker per Kabel oder Bluetooth mit dem Handy, und die App kopiert den auf ihm gespeicherten Verlauf. Die Übertragung ist verschlüsselt.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Einstellungen über Bluetooth</h3><p>Nach einem Neustart lauscht der Tracker 3&nbsp;Minuten per Bluetooth. Die App verbindet sich ohne Kabel und kann alles, was das Kabel kann, außer einem Firmware-Update, einem neuen Schlüssel und dem Zurücksetzen der Kopplung. Den Neustart kannst du auch sparen: „Bluetooth aus der Ferne öffnen“ bittet den Tracker, bei seiner nächsten Prüfung zu lauschen, und die App zeigt, wann das ist. Dafür brauchst du Android 12 oder neuer.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Akkuschätzung</h3><p>Nach etwa zwei Wochen an Daten schätzt die App die Restlaufzeit. Es ist eine Schätzung. Wir haben sie noch nicht auf dem Prüfstand gemessen.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Nachricht bei schwachem Akku</h3><p>Bei 25&nbsp;% sendet dir die App eine Nostr-Direktnachricht vom eigenen Schlüssel des Trackers. Unter 10&nbsp;% sendet der Tracker sie selbst übers Mesh, durch jede Brücke. Die Nachricht verschwindet nach 14&nbsp;Tagen von den Relays.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Bluetooth-Scan auf Befehl</h3><p>Frag den Tracker, welche Bluetooth-Geräte um ihn sind, und er meldet sie. Im Modus Verloren fügt er sie von selbst hinzu.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Modus Verloren</h3><p>Der Tracker meldet einen Tag lang oft. Der Modus übersteht einen Neustart des Trackers. Bleibt der Tracker eine Weile an einer Stelle, meldet er seltener, bis er sich bewegt. Dieser Modus beansprucht das Mesh am meisten, schalte ihn also nur bei Bedarf ein. In der Nähe einer Brücke oder deines Knotens bleiben die Meldungen meist lokal.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Verfolgen</h3><p>Der Tracker meldet in einem Intervall deiner Wahl, für eine begrenzte Zeit. In der Nähe einer Brücke oder deines Knotens bleiben die Meldungen lokal. Weiter weg laufen sie über die Repeater.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Rücksicht aufs Mesh</h3><p>Meist sendet der Tracker nichts, was Repeater weitertragen. Eine Meldung ist ein Zero-Hop-Hallo, das kein Repeater weiterleitet, also belastet ein Tracker nahe einer Brücke oder deines Knotens das Netz nicht. Ein Flood ist die seltene Ausnahme: Der Tracker hat sich bewegt und niemand bestätigt, etwas Wichtiges ist passiert oder er war lange außer Reichweite. Je mehr Brücken es gibt, desto weniger Floods. Der Tracker hat eine feste Tagesgrenze für das, was er sendet, Verfolgen und Modus Verloren halten einen Mindestabstand zwischen Meldungen ein, und auf deine Befehle antwortet er trotzdem. Bei zu niedriger Akkuspannung sendet er nicht.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Verlauf</h3><p>Blättere den Verlauf eines Trackers nach Tagen durch (Heute, Gestern) mit einem Schieberegler über seine Meldungen. Karte und Status folgen dem Regler.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Prüfungen</h3><p>Ein ruhiger Tracker wacht trotzdem regelmäßig auf, sieht sich um und lauscht kurz leise, länger, solange das GPS sucht. Ein Befehl oder eine Bestätigung deiner App erreicht ihn, ohne auf sein nächstes Lebenszeichen zu warten. Er sendet nur, wenn sich etwas geändert hat.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Ruhig beim Parken</h3><p>Ein Auto, das sich nicht bewegt hat, wird nach dem Parken ruhig. Funkgeräte in der Nähe hören weiter ein kurzes Hallo, und ein seltenes Lebenszeichen geht raus. Sobald es sich bewegt, meldet es sich.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Eigene Intervalle</h3><p>Wähle, wie oft der Tracker meldet, von Minuten bis Stunden. Er kann auch öfter aufwachen, als er meldet, nur um auf Befehle zu lauschen. Das spart Akku und Mesh-Verkehr.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Webversion</h3><p>Für den Tag, an dem du dein Handy verlierst, oder wenn du einen größeren Bildschirm willst. Melde dich mit Nostr an oder stelle mit deiner Wiederherstellungsphrase wieder her, dann siehst du deine Tracker und ihre Positionen und kannst Befehle senden oder abbrechen. Sie arbeitet nur über Nostr, also muss eine Brücke in der Nähe des Trackers sein, und ohne GPS zeigt sie keine Gebietsschätzung. <a href="../app/">Webversion öffnen</a>.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Warnungen</h3><p>Bewache einen Ort, und die App schlägt Alarm, wenn sich der Tracker mehr als 300&nbsp;m bewegt. Das ist der einzige Alarm. Die App sagt dir außerdem, wenn ein Tracker nicht wie erwartet zu hören ist und wenn sein Akku schwach ist. Beides stellst du pro Tracker ein.</p></div></li>
+    </ul>
+  </div>
+</section>
+
+<section id="next" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Im Test</h2></div>
+    <div class="next">
+      <div>
+        <span class="tag-state">Fertig, wird getestet</span>
+        <p>Gebaut, wartet auf Tests im Feld.</p>
+        <ul class="stack"><li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Ein Tracker ohne GPS, der Orte an WLANs erkennt</h3><p>Eine kleine ESP32-S3-Platine (Heltec Wireless Stick Lite V3) führt die Firmware auf dem Prüfstand aus. Sie hat kein GPS. Du erfasst einen Ort mit dem Tracker am Kabel, und von da an erkennt er den Ort an den WLANs, die er hört, und bleibt dort ruhig. Das funktioniert auf dem Prüfstand. Das Verlassen eines Ortes wurde nur simuliert, und niemand hat die Platine bisher mit Akku betrieben. Der X1 und der Wio Tracker L1 Pro haben kein WLAN.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Position aus WLAN</h3><p>Eine Meldung dieser Platine listet die WLANs, die sie gehört hat. Die App kann daraus über BeaconDB, einen GrapheneOS-Proxy oder Apple eine Position machen: nur wenn du tippst, im Modus Verloren oder bei jeder Meldung ohne GPS. Jede Abfrage verrät dem Dienst, welche Netze in der Nähe des Trackers sind, deshalb ist sie aus, bis du einen Dienst wählst.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Befehle über Bluetooth</h3><p>Ist dein Handy in der Nähe des Trackers, sendet es einen wartenden Befehl über Bluetooth, und der Tracker schaut bei jedem Aufwachen danach, sodass der Befehl bei der nächsten Prüfung ankommt, ohne das Mesh zu queren. Die Seite des Trackers funktioniert auf dem Prüfstand. Die Zustellung von einem echten Handy über die Luft ist noch nicht getestet.</p></div></li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="uses">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Gegenstände und Menschen</h2></div>
+    <p class="sec-intro">Derselbe Tracker, in der App anders eingerichtet.</p>
+    <div class="cols two">
+      <div class="use">
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Gegenstände: ein Auto, eine Tasche, Schlüssel</h3></div>
+        <ul><li>Der Tracker bleibt ruhig, solange ein Gerät, das du trägst, in der Nähe ist, weil ihr zusammen seid. Deine Uhr trägt ein Dieb nicht.</li><li>Ein seltenes Lebenszeichen deckt den Fall ab, dass dieses Gerät mit dem Auto gestohlen wurde.</li><li>„Ruhig beim Parken“ verhindert, dass ein geparktes Auto „noch da“ über die Repeater sendet. Orte halten ihn zu Hause ruhig.</li></ul>
+        <p class="limit">Es verhindert keinen Diebstahl. Es sagt dir, wo der Gegenstand bei der letzten Meldung war, und wo er jetzt ist, falls er noch meldet. Findet ein Dieb den Tracker und entfernt ihn, endet die Spur.</p>
+      </div>
+      <div class="use">
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Menschen: ein Kind, oder du</h3></div>
+        <ul><li>Dein Handy macht den Tracker nicht still, denn jemand könnte das Handy mitnehmen. Er ist nur in seinen Orten ruhig.</li><li>„Ruhig beim Parken“ ist aus.</li><li>Im Normalmodus meldet er im eingestellten Intervall. Ist jemand spät dran oder in den Bergen verloren, wechsle zu Verfolgen mit kurzem Intervall.</li></ul>
+        <p class="limit">LibreTag ist kein zertifiziertes Sicherheitsgerät, und wir versprechen nicht, dass es jemanden vor Schaden schützt. Sag es der Person, die ihn trägt. Ein Tracker an einem Erwachsenen braucht dessen Zustimmung.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+
+<section id="hardware">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Hardware</h2></div>
+    <p class="sec-intro">Die LibreTag-Firmware ist ein Satz Patches auf ZephCore. Zwei Seeed-Platinen sind wichtig.</p>
+    <div class="hw">
+      <article>
+        <span class="role">Geplant, noch nicht gelaufen</span>
+        <h3>Seeed SenseCAP MeshTracker X1</h3>
+        <p>Ein Tracker im Kartenformat mit Dualband-GNSS, USB-C und einem IP66-Gehäuse. Um diese Platine herum ist LibreTag entworfen. ZephCore unterstützt sie, aber bisher hat niemand LibreTag-Firmware darauf laufen lassen. Das Seeed-Angebot nennt Meshtastic, weil das die mitgelieferte Firmware ist.</p>
+        <dl><dt>Chip</dt><dd>nRF52840 und ein LR2021-Funkmodul</dd><dt>Akku</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>WLAN</dt><dd>keins</dd></dl>
+        <a class="btn" href="https://www.seeedstudio.com/sensecap-meshtracker-x1-meshtastic-gps-tracker-p-6935.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Bei Seeed ansehen</a>
+      </article>
+      <article>
+        <span class="role ok">Getestet</span>
+        <h3>Seeed Wio Tracker L1 Pro</h3>
+        <p>Die Platine, auf der LibreTag entwickelt und getestet wird. Die LibreTag-Firmware läuft heute darauf. Sie ist größer als der X1 und hat ein Display, passt also besser in ein Auto oder eine Tasche als in die Hosentasche. Du flashst die Firmware, indem du eine .uf2-Datei auf ein USB-Laufwerk kopierst, das erscheint.</p>
+        <dl><dt>Chip</dt><dd>nRF52840 und ein SX1262-Funkmodul, L76K-GPS</dd><dt>Akku</dt><dd>2000&nbsp;mAh (Seeed)</dd><dt>WLAN</dt><dd>keins</dd></dl>
+        <a class="btn" href="https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Bei Seeed ansehen</a>
+      </article>
+    </div>
+    <p class="disclose">Beide Seeed-Links sind Affiliate-Links. Kaufst du darüber, kann das Projekt eine Provision erhalten, ohne dass es dich mehr kostet. Seeed-Gutscheincode: <span class="coupon">56BZ8WER</span> (prüfe an der Kasse, was er abdeckt). Der Link zum L1 Pro führt zur MeshCore-Version der Platine.</p>
+  </div>
+</section>
+
+<section id="news">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Neues aus dem Projekt</h2></div>
+    <p class="sec-intro">Neue Versionen und Notizen aus den Tests, veröffentlicht auf dem Nostr-Konto des Projekts.</p>
+    <div class="news" data-nostr-live data-nprofile="nprofile1qqs0whjcwgalsml54d239mtj4u0vcdundsxw8g7m94sc3360g6ftudspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgnmsxx4" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="de"></div>
+  </div>
+</section>
+
+<section id="get" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Herunterladen</h2></div>
+    <ul class="get">
+      <li><h3>Android-App</h3><p>Bei <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, das sie aktuell hält, oder als signierte APK. Läuft auf Handys ohne Google-Dienste, etwa mit GrapheneOS. Um deinen eigenen MeshCore-Knoten zu nutzen, brauchst du MeshCore Hub (<a href="#own-node">weiter unten</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">APK herunterladen</a></li>
+      <li><h3>Webversion</h3><p>Läuft im Browser über Nostr, für den Fall, dass du dein Handy nicht hast. Sie braucht eine Brücke in der Nähe des Trackers.</p><a class="btn" href="../app/">Webversion öffnen</a></li>
+      <li><h3>Quellcode</h3><p>Open Source unter der MIT-Lizenz: Firmware, App, Brücken und diese Website.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Quellcode</a></li>
+      <li><h3>Eine Brücke betreiben</h3><p>Eine Brücke ist ein MeshCore-Knoten an einem USB-Kabel und ein kleines Programm, oder die Nostr-Brücken-App auf einem Handy. Über Nostr hört die App einen Tracker nur dort, wo eine Brücke in seiner Reichweite ist, also bedeuten mehr Brücken mehr Orte, an denen ein Tracker zu finden ist.</p><a class="btn ghost" href="bridge/">Anleitung zur Brücke</a></li>
+      <li><h3>Das Projekt unterstützen</h3><p>LibreTag ist kostenlos. Wenn es dir nützt, kannst du die Entwicklung unterstützen.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=de&amp;ref=web" rel="noopener" target="_blank">LibreTag unterstützen</a></li>
+    </ul>
+    <div class="own" id="own-node">
+      <h3>Dein eigener Knoten: MeshCore Hub</h3>
+      <p>LibreTag kann dein eigenes MeshCore-Companion-Funkgerät nutzen. Die App hört dann die Meldungen des Trackers direkt und sendet Befehle von deinem Knoten. Dafür braucht sie die <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a>, über die andere Apps auf dem Handy das Funkgerät mitnutzen können. Das offizielle MeshCore Open hat sie noch nicht. MeshCore Hub ist MeshCore Open mit dieser einen kleinen Änderung: dieselbe App, gebaut aus <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">einem Pull Request an MeshCore Open</a>, unter eigenem Namen und Icon. Sobald die Änderung übernommen ist, kann die offizielle App dasselbe.</p>
+      <ol><li>Installiere MeshCore Hub von <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, das es aktuell hält, oder als APK von <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. Das SHA-256 seines Signaturzertifikats ist <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Es wird neben dem offiziellen MeshCore Open installiert. Nur eines von beiden kann zur selben Zeit mit deinem Funkgerät verbunden sein, trenne also das andere. Kanäle und Kontakte liegen auf dem Knoten und bleiben dort.</li><li>Verbinde dich in MeshCore Hub mit deinem Companion-Knoten und schalte in den Einstellungen <i>Keep connected in the background</i> ein. Die Local API ist von Anfang an an.</li><li>Öffne LibreTag und erlaube den Zugriff, wenn MeshCore Hub fragt.</li></ol>
+      <p class="note">Das musst du nicht tun. Ohne funktioniert LibreTag trotzdem: Meldungen und Befehle laufen über Nostr-Brücken, Einstellungen über Kabel oder Bluetooth.</p>
+    </div>
+  </div>
+</section>
+
+<section id="nostr">
+  <div class="wrap cols two">
+    <div>
+      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Finde es auf Nostr</h2></div>
+      <p>Neuigkeiten und Fragen laufen über das Nostr-Konto des Projekts.</p>
+    </div>
+    <div>
+      <dl class="nostr">
+        <dt>npub</dt><dd><div class="npub"><code id="npub">npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu</code><button class="btn small ghost" type="button" id="copynpub" data-copied="Kopiert">Kopieren</button></div></dd>
+        <dt>njump</dt><dd><a href="https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu" rel="noopener" target="_blank">njump.me/npub17a09su3ml…ucwudu</a></dd>
+        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
+      </dl>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>LibreTag stammt von jooray. MIT-Lizenz.</p>
+    <p>Diese Seite hat keine Tracker, keine Cookies und keine Analyse. Schriften und Bilder liegen auf dieser Website.</p>
+    <div class="row"><span>Offene Hardware, offene Firmware, offenes Protokoll.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=de&amp;ref=web" rel="noopener" target="_blank">Das Projekt unterstützen</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/" hreflang="cs" lang="cs">Čeština</a><a href="../es/" hreflang="es" lang="es">Español</a><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></div>
+  </div>
+</footer>
+<script src="../vendor/nostr-live.js?v=1.0.1" defer></script>
+<script src="../main.js?v=2" defer></script>
+</body>
+</html>

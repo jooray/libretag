@@ -58,7 +58,10 @@ class WhyCard(ctx: Context, private val onAction: (Tracker, Diagnosis.Action) ->
             shown -> { text += DiagText.card(ctx, t, s, d!!, now); actions += d!!.actions.take(2) }
             s.missed > 0 -> text += DiagText.missedCard(ctx, s, now)
         }
-        found.forEach { text += DiagText.finding(ctx, it, now) }
+        found.forEach { f ->
+            text += DiagText.finding(ctx, f, now)
+            for (a in f.actions) if (a !in actions && actions.size < 2) actions += a
+        }
         if (text.isEmpty()) { visibility = GONE; return false }
         visibility = VISIBLE
         edge.color = ctx.col(if (shown && d!!.level == Diagnosis.Level.WARN) R.color.warn else R.color.ink3)

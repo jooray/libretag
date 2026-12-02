@@ -43,7 +43,10 @@
 
     <!-- the Why card -->
     <string name="dg_why">Warum</string>
-    <string name="dg_card_missed">Eine Meldung ist nicht angekommen. Im geteilten Mesh passiert das. Die nächste kommt gegen %1$s.</string>
+    <plurals name="dg_card_missed">
+        <item quantity="one">Eine Meldung ist nicht angekommen. Im geteilten Mesh passiert das. Die nächste kommt gegen %2$s.</item>
+        <item quantity="other">%1$d Meldungen sind nicht angekommen. Im geteilten Mesh passiert das. Die nächste kommt gegen %2$s.</item>
+    </plurals>
     <string name="dg_card_bootloader">Der Tracker am Kabel wartet auf Firmware. Bis zum Neustart meldet er sich nicht. Wolltest du ihn nicht aktualisieren, drücke einmal seine Reset-Taste.</string>
     <string name="dg_card_esp_download">Der Tracker am Kabel ist im Download-Modus, seine Firmware läuft also nicht.</string>
     <string name="dg_card_tx_floor">Der Akku liegt unter 3,25 V, deshalb schweigt der Tracker, um nicht neu zu starten. Über 3,35 V oder am Ladegerät meldet er sich von selbst wieder.</string>
@@ -172,6 +175,7 @@
         <item quantity="other">etwa %1$d Min. daneben</item>
     </plurals>
     <string name="dg_hops">%1$s Hops</string>
+    <string name="dg_hops_one">1 Hop</string>
     <string name="dg_hops_direct">direkt</string>
 
     <!-- notifications -->

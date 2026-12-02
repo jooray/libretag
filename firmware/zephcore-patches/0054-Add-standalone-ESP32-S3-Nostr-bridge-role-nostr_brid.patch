@@ -1,0 +1,2827 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 2 Dec 2026 22:55:45 +0100
+Subject: [PATCH 54/55] Add standalone ESP32-S3 Nostr bridge role
+ (nostr_bridge)
+
+---
+ zephcore/CMakeLists.txt                  |  45 +-
+ zephcore/Kconfig                         |  28 +-
+ zephcore/app/BridgeMesh.cpp              | 826 +++++++++++++++++++++++
+ zephcore/app/BridgeMesh.h                | 191 ++++++
+ zephcore/app/NostrPool.cpp               | 539 +++++++++++++++
+ zephcore/app/NostrPool.h                 |  65 ++
+ zephcore/app/bridge_config.cpp           | 177 +++++
+ zephcore/app/bridge_config.h             |  73 ++
+ zephcore/app/main_bridge.cpp             | 669 ++++++++++++++++++
+ zephcore/boards/common/nostr_bridge.conf |  78 +++
+ 10 files changed, 2684 insertions(+), 7 deletions(-)
+ create mode 100644 zephcore/app/BridgeMesh.cpp
+ create mode 100644 zephcore/app/BridgeMesh.h
+ create mode 100644 zephcore/app/NostrPool.cpp
+ create mode 100644 zephcore/app/NostrPool.h
+ create mode 100644 zephcore/app/bridge_config.cpp
+ create mode 100644 zephcore/app/bridge_config.h
+ create mode 100644 zephcore/app/main_bridge.cpp
+ create mode 100644 zephcore/boards/common/nostr_bridge.conf
+
+diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
+index 6e7665f..bd70ad6 100644
+--- a/zephcore/CMakeLists.txt
++++ b/zephcore/CMakeLists.txt
+@@ -105,6 +105,8 @@ foreach(_c IN LISTS ZEPHCORE_USER_CONFS)
+ endforeach()
+ if("observer" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_OBSERVER)
+     set(ZEPHCORE_BUILD_ROLE observer)
++elseif("nostr_bridge" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_NOSTR_BRIDGE)
++    set(ZEPHCORE_BUILD_ROLE nostr_bridge)
+ elseif("kiss_modem" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_KISS_MODEM)
+     set(ZEPHCORE_BUILD_ROLE kiss_modem)
+ elseif("tracker" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -328,7 +330,7 @@ project(zephcore)
+ # wrong role (e.g. the ESP32 USB companion transport in a server build, which
+ # strands the serial CLI). Pass the role via boards/common/<role>.conf.
+ set(_kconfig_role companion)
+-foreach(_r repeater room_server observer kiss_modem tracker)
++foreach(_r repeater room_server observer nostr_bridge kiss_modem tracker)
+     string(TOUPPER "${_r}" _R)
+     if(CONFIG_ZEPHCORE_ROLE_${_R})
+         set(_kconfig_role ${_r})
+@@ -613,6 +615,47 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+   else()
+     target_compile_definitions(app PRIVATE ZEPHCORE_ROOM_SERVER=1)
+   endif()
++elseif(CONFIG_ZEPHCORE_ROLE_NOSTR_BRIDGE)
++  message(STATUS "ZephCore Role: LIBRETAG NOSTR BRIDGE")
++  if(NOT DEFINED LIBRETAG_CORE_DIR)
++    set(LIBRETAG_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lt_core)
++  endif()
++  if(NOT DEFINED LIBSECP256K1_DIR)
++    set(LIBSECP256K1_DIR ${LIBRETAG_CORE_DIR}/../third_party/secp256k1)
++  endif()
++  set(_secp_src
++    ${LIBSECP256K1_DIR}/src/secp256k1.c
++    ${LIBSECP256K1_DIR}/src/precomputed_ecmult.c
++    ${LIBSECP256K1_DIR}/src/precomputed_ecmult_gen.c)
++  set_source_files_properties(${_secp_src} PROPERTIES
++    COMPILE_DEFINITIONS "ENABLE_MODULE_ECDH=1;ENABLE_MODULE_EXTRAKEYS=1;ENABLE_MODULE_SCHNORRSIG=1;ECMULT_WINDOW_SIZE=8;COMB_BLOCKS=11;COMB_TEETH=6"
++    COMPILE_OPTIONS "-w")
++  target_sources(app PRIVATE
++    app/main_bridge.cpp
++    app/BridgeMesh.cpp
++    app/bridge_config.cpp
++    app/NostrPool.cpp
++    app/RepeaterDataStore.cpp
++    adapters/wifi/ZephyrWiFiStation.c
++    src/lt_platform_zephyr.c
++    ${LIBRETAG_CORE_DIR}/lt_core.c
++    ${LIBRETAG_CORE_DIR}/lt_region.c
++    ${LIBRETAG_CORE_DIR}/lt_country_grid.c
++    ${LIBRETAG_CORE_DIR}/lt_subregion_grid.c
++    ${LIBRETAG_CORE_DIR}/lt_nostr.c
++    ${LIBRETAG_CORE_DIR}/lt_road.c
++    ${LIBRETAG_CORE_DIR}/lt_bridge_core.c
++    ${LIBRETAG_CORE_DIR}/lt_secp_libsecp256k1.c
++    ${_secp_src}
++  )
++  target_include_directories(app PRIVATE
++    ${LIBRETAG_CORE_DIR}
++    ${LIBSECP256K1_DIR}/include
++    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/wifi
++    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/usb
++    ${CMAKE_CURRENT_SOURCE_DIR}/app
++  )
++  target_compile_definitions(app PRIVATE ZEPHCORE_NOSTR_BRIDGE=1)
+ elseif(CONFIG_ZEPHCORE_ROLE_OBSERVER)
+   message(STATUS "ZephCore Role: OBSERVER")
+   target_sources(app PRIVATE
+diff --git a/zephcore/Kconfig b/zephcore/Kconfig
+index e7262c9..0350895 100644
+--- a/zephcore/Kconfig
++++ b/zephcore/Kconfig
+@@ -5,11 +5,11 @@
+ # Kconfig.zephyr, because a choice takes its first matching default and the
+ # driver's own ESP_WIFI_HEAP default is unconditional.
+ choice ESP_WIFI_HEAP
+-	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
++	default ESP_WIFI_HEAP_SPIRAM if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && ESP_SPIRAM
+ endchoice
+ 
+ config ESP32_WIFI_NET_ALLOC_SPIRAM
+-	default y if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
++	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && ESP_SPIRAM
+ 
+ # WiFi companion on an ESP32-S3 without PSRAM: the WiFi heap is the system heap,
+ # and Espressif's ADD_SIZE reservation (51 KB for WiFi alone) is sized for its
+@@ -21,16 +21,16 @@ config ESP32_WIFI_NET_ALLOC_SPIRAM
+ # ~12 KB of DRAM, spent on contacts. S3 only: C3/C6 and the classic ESP32 run
+ # different BLE controllers with different heap needs, not measured here.
+ config HEAP_MEM_POOL_IGNORE_MIN
+-	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
++	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+ 
+ config ESP32_WIFI_STATIC_RX_BUFFER_NUM
+-	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
++	default 6 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+ 
+ config ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM
+-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
++	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+ 
+ config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
+-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
++	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+ 
+ # Main thread stack. Measured 2026-09-24 (CONFIG_ZEPHCORE_MEM_STATS,
+ # devdocs/tools/mem_load.py: fresh BLE pairing + bonded reconnects, protocol
+@@ -200,8 +200,24 @@ config ZEPHCORE_ROLE_TRACKER
+ 	  listens briefly for a command and goes back to sleep. No mesh
+ 	  identity, no adverts, no forwarding. Text CLI on USB CDC-ACM.
+ 
++config ZEPHCORE_ROLE_NOSTR_BRIDGE
++	bool "LibreTag standalone Nostr bridge (WiFi + wss:// relays)"
++	help
++	  ESP32-S3 standalone MeshCore <-> Nostr bridge. Connects to WiFi
++	  (STA mode), syncs UTC via SNTP, and maintains wss:// connections
++	  to Nostr relays. Bridges #libretag (LT2 Quiet Mesh), #roadstr
++	  (0x0150), and #nostr (0xFF4E). Configured over USB serial CLI.
++
+ endchoice
+ 
++if ZEPHCORE_ROLE_NOSTR_BRIDGE
++
++config LIBRETAG_NOSTR
++	bool "Enable libsecp256k1 BIP-340 Schnorr signing and verification"
++	default y
++
++endif
++
+ if ZEPHCORE_ROLE_TRACKER
+ 
+ config LIBRETAG_REPORT_INTERVAL_MIN
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+new file mode 100644
+index 0000000..72d9fd6
+--- /dev/null
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -0,0 +1,826 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * BridgeMesh — MeshCore <-> Nostr bridge radio & protocol engine.
++ */
++#include "BridgeMesh.h"
++#include "NostrPool.h"
++
++#include <adapters/radio/LoRaRadio.h>
++#include <lt_core.h>
++#include <lt_nostr.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <zephyr/kernel.h>
++#include <zephyr/logging/log.h>
++#include <zephyr/random/random.h>
++
++LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
++
++namespace mesh {
++
++BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
++	: Dispatcher(radio, ms, _pkt_mgr),
++	  _cfg(nullptr), _rtc(&rtc),
++	  _last_snr(0.0f), _last_rssi(0.0f),
++	  _last_announce_ms(0), _announced_once(false),
++	  _dedup_pos(0), _onair_pos(0)
++{
++	memset(&_stats, 0, sizeof(_stats));
++	memset(_dedup_ids, 0, sizeof(_dedup_ids));
++	memset(_onair_hashes, 0, sizeof(_onair_hashes));
++	memset(_mb, 0, sizeof(_mb));
++	memset(_locks, 0, sizeof(_locks));
++	memset(_fb, 0, sizeof(_fb));
++	memset(_pack, 0, sizeof(_pack));
++	memset(_bridge_pk, 0, sizeof(_bridge_pk));
++	memset(_bridge_npub, 0, sizeof(_bridge_npub));
++	memset(_bridge_id16, 0, sizeof(_bridge_id16));
++}
++
++void BridgeMesh::begin(struct BridgeConfig *cfg)
++{
++	_cfg = cfg;
++	lt_channel_key("#libretag", _key_libretag);
++	lt_channel_key(LT_ROAD_CHANNEL, _key_roadstr);
++	lt_channel_key(LT_NOSTR_CHANNEL, _key_nostr);
++
++	lt_secp_pubkey(_cfg->nsec, _bridge_pk);
++	lt_npub(_bridge_pk, _bridge_npub);
++	lt_hex_encode(_bridge_pk, 8, _bridge_id16);
++
++	applyRadioConfig();
++	Dispatcher::begin();
++	LOG_INF("BridgeMesh started id=%s npub=%.16s...", _bridge_id16, _bridge_npub);
++}
++
++void BridgeMesh::applyRadioConfig()
++{
++	if (!_cfg || !_radio) return;
++	auto *lora = static_cast<LoRaRadio *>(_radio);
++	lora->reconfigure();
++}
++
++uint32_t BridgeMesh::nowUnix() const
++{
++	uint32_t t = _rtc ? _rtc->getCurrentTime() : 0u;
++	return (t > 1700000000u) ? t : 0u;
++}
++
++bool BridgeMesh::dedupSeenOrAdd(const uint8_t id[32])
++{
++	for (size_t i = 0; i < DEDUP_CAP; i++) {
++		if (memcmp(_dedup_ids[i], id, 32) == 0) return true;
++	}
++	memcpy(_dedup_ids[_dedup_pos], id, 32);
++	_dedup_pos = (_dedup_pos + 1) % DEDUP_CAP;
++	return false;
++}
++
++bool BridgeMesh::onairSeenOrAdd(const uint8_t *data, size_t len)
++{
++	uint8_t h[32];
++	lt_sha256(data, len, h);
++	for (size_t i = 0; i < ONAIR_CAP; i++) {
++		if (memcmp(_onair_hashes[i], h, 16) == 0) return true;
++	}
++	memcpy(_onair_hashes[_onair_pos], h, 16);
++	_onair_pos = (_onair_pos + 1) % ONAIR_CAP;
++	return false;
++}
++
++uint16_t BridgeMesh::primaryRegionCode(const uint8_t *payload, size_t payload_len) const
++{
++	if (!_cfg || _cfg->region_count == 0) return 0;
++	uint8_t rk[32], mac[32];
++	lt_sha256((const uint8_t *)_cfg->regions[0], strlen(_cfg->regions[0]), rk);
++	uint8_t msg[MAX_PACKET_PAYLOAD + 1];
++	if (payload_len > MAX_PACKET_PAYLOAD) return 0;
++	msg[0] = PAYLOAD_TYPE_GRP_DATA;
++	memcpy(msg + 1, payload, payload_len);
++	lt_hmac_sha256(rk, 16, msg, payload_len + 1, mac);
++	uint16_t code = (uint16_t)mac[0] | ((uint16_t)mac[1] << 8);
++	return code ? code : 1;
++}
++
++bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
++				    const uint8_t *inner, size_t inner_len)
++{
++	Packet *pkt = obtainNewPacket();
++	if (!pkt) return false;
++	size_t plen = lt_channel_wrap(key, dtype, inner, inner_len, pkt->payload, sizeof(pkt->payload));
++	if (!plen) {
++		releasePacket(pkt);
++		return false;
++	}
++	pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;
++	pkt->payload_len = (uint16_t)plen;
++	pkt->setPathHashSizeAndCount(_cfg ? _cfg->path_hash_size : 2, 0);
++	sendPacket(pkt, 0, 0);
++	return true;
++}
++
++bool BridgeMesh::sendChannelPath(const uint8_t key[16], uint16_t dtype,
++				 const uint8_t *inner, size_t inner_len,
++				 const uint8_t *path, uint8_t hops, uint8_t hash_size)
++{
++	Packet *pkt = obtainNewPacket();
++	if (!pkt) return false;
++	size_t plen = lt_channel_wrap(key, dtype, inner, inner_len, pkt->payload, sizeof(pkt->payload));
++	size_t path_bytes = (size_t)hops * hash_size;
++	if (!plen || path_bytes == 0 || path_bytes > sizeof(pkt->path)) {
++		releasePacket(pkt);
++		return false;
++	}
++	pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;
++	pkt->payload_len = (uint16_t)plen;
++	pkt->setPathHashSizeAndCount(hash_size, hops);
++	memcpy(pkt->path, path, path_bytes);
++	sendPacket(pkt, 0, 0);
++	return true;
++}
++
++bool BridgeMesh::sendChannelFlood(const uint8_t key[16], uint16_t dtype,
++				  const uint8_t *inner, size_t inner_len,
++				  uint16_t transport_code)
++{
++	Packet *pkt = obtainNewPacket();
++	if (!pkt) return false;
++	size_t plen = lt_channel_wrap(key, dtype, inner, inner_len, pkt->payload, sizeof(pkt->payload));
++	if (!plen) {
++		releasePacket(pkt);
++		return false;
++	}
++	pkt->payload_len = (uint16_t)plen;
++	pkt->setPathHashSizeAndCount(_cfg ? _cfg->path_hash_size : 2, 0);
++	if (transport_code) {
++		pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_TRANSPORT_FLOOD;
++		pkt->transport_codes[0] = transport_code;
++		pkt->transport_codes[1] = 0;
++	} else {
++		pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD;
++	}
++	sendPacket(pkt, 0, 0);
++	return true;
++}
++
++void BridgeMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len)
++{
++	ARG_UNUSED(raw);
++	ARG_UNUSED(len);
++	_last_snr = snr;
++	_last_rssi = rssi;
++}
++
++DispatcherAction BridgeMesh::onRecvPacket(Packet *pkt)
++{
++	if (!pkt || pkt->getPayloadType() != PAYLOAD_TYPE_GRP_DATA || pkt->payload_len < 19) {
++		return ACTION_RELEASE;
++	}
++
++	uint8_t inner[180];
++	uint16_t dtype = 0;
++
++	/* 1. #libretag (0xFF4C / 0xFF6C) */
++	int n = lt_channel_unwrap_any(_key_libretag, pkt->payload, pkt->payload_len,
++				      inner, sizeof(inner), &dtype);
++	if (n > 0) {
++		handleLibreTagRx(pkt, inner, (size_t)n, dtype);
++		return ACTION_RELEASE;
++	}
++
++	/* 2. #roadstr (0x0150) */
++	n = lt_channel_unwrap(_key_roadstr, LT_ROAD_DATA_TYPE, pkt->payload, pkt->payload_len,
++			      inner, sizeof(inner));
++	if (n > 0) {
++		handleRoadstrRx(pkt, inner, (size_t)n);
++		return ACTION_RELEASE;
++	}
++
++	/* 3. #nostr (0xFF4E) */
++	n = lt_channel_unwrap(_key_nostr, LT_NOSTR_DATA_TYPE, pkt->payload, pkt->payload_len,
++			      inner, sizeof(inner));
++	if (n > 0) {
++		handleNostrRx(pkt, inner, (size_t)n);
++		return ACTION_RELEASE;
++	}
++
++	return ACTION_RELEASE;
++}
++
++void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype)
++{
++	ARG_UNUSED(dtype);
++	uint32_t now = nowUnix();
++
++	/* Record ACKs / commands overheard on air for dedup */
++	if (inner_len == LT_ACK_LEN || inner_len == LT_CMD_P_LEN) {
++		onairSeenOrAdd(inner, inner_len);
++		return;
++	}
++
++	/* Only 45 B reports and 141 B BLE packets go up as kind 4243 */
++	if (inner_len != LT_REPORT_P_LEN && inner_len != LT_BLE_P_LEN) {
++		return;
++	}
++
++	uint8_t phash[32];
++	lt_sha256(inner, inner_len, phash);
++	if (dedupSeenOrAdd(phash)) {
++		return;
++	}
++
++	bool is_direct = pkt->isRouteDirect();
++	uint8_t hops = is_direct ? 0 : pkt->getPathHashCount();
++	bool heard_direct = is_direct || (hops == 0);
++
++	_stats.lt_rx_reports++;
++	if (heard_direct) _stats.lt_rx_direct++;
++	else _stats.lt_rx_flood++;
++
++	/* Store / update path lock for this report's x tag */
++	PathLock *lk = &_locks[0];
++	for (size_t i = 0; i < LOCK_CAP; i++) {
++		if (!_locks[i].used || memcmp(_locks[i].x, inner, 4) == 0) {
++			lk = &_locks[i];
++			break;
++		}
++		if (_locks[i].heard_ts < lk->heard_ts) lk = &_locks[i];
++	}
++	memset(lk, 0, sizeof(*lk));
++	lk->used = true;
++	memcpy(lk->x, inner, 4);
++	lk->heard_direct = heard_direct;
++	lk->heard_ts = now;
++	lk->transport_code = pkt->hasTransportCodes() ? pkt->transport_codes[0] : 0;
++	if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
++		lk->hash_size = pkt->getPathHashSize();
++		lk->hops = hops;
++		lk->has_path = lt_bridge_reverse_path(pkt->path, hops, lk->hash_size,
++						      lk->rev_path, sizeof(lk->rev_path)) > 0;
++	}
++
++	/* Publish kind 4243 with fresh ephemeral key */
++	if (now > 0) {
++		uint8_t eph_sk[32], ev_id[32];
++		sys_csrand_get(eph_sk, sizeof(eph_sk));
++		char xh[9], b64[256], tags[128], json[NOSTR_MAX_EVENT_JSON];
++		lt_hex_encode(inner, 4, xh);
++		size_t b64_len = lt_base64_encode(inner, inner_len, b64, sizeof(b64));
++		snprintf(tags, sizeof(tags), "[[\"y\",\"%s\"],[\"expiration\",\"%lu\"]]",
++			 xh, (unsigned long)(now + LT_REPORT_EXPIRY_S));
++		size_t jlen = lt_bridge_sign_event_json(eph_sk, now, LT_KIND_LT2_REPORT, tags,
++							b64, b64_len, json, sizeof(json), ev_id);
++		if (jlen > 0) {
++			nostr_pool_publish(json, jlen);
++		}
++
++		/* Direct-only receipt (kind 4245) */
++		if (heard_direct && jlen > 0) {
++			char eid_h[65], rtags[200];
++			lt_hex_encode(ev_id, 32, eid_h);
++			snprintf(rtags, sizeof(rtags),
++				 "[[\"e\",\"%s\"],[\"y\",\"%s\"],[\"%s\",\"%s\"],[\"expiration\",\"%lu\"]]",
++				 eid_h, xh,
++				 is_direct ? "route" : "hops",
++				 is_direct ? "direct" : "0",
++				 (unsigned long)(now + 3600u));
++			size_t rlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_RECEIPT,
++								rtags, "", 0, json, sizeof(json), NULL);
++			if (rlen > 0) {
++				nostr_pool_publish(json, rlen);
++			}
++		}
++	}
++
++	/* Lock mailbox keys against commitment c and trigger matching untimed entries */
++	if (inner_len == LT_REPORT_P_LEN) {
++		for (size_t i = 0; i < MB_CAP; i++) {
++			MailboxEntry &e = _mb[i];
++			if (!e.used || e.sent) continue;
++			bool match_y = false;
++			for (uint8_t k = 0; k < e.y_count; k++) {
++				if (memcmp(e.y_tags[k], inner, 4) == 0) {
++					match_y = true;
++					break;
++				}
++			}
++			if (!match_y) continue;
++			if (!lt_bridge_commit_check(e.author_pk, inner, inner_len)) continue;
++
++			memcpy(lk->pk, e.author_pk, 32);
++			lk->pk_locked = true;
++			_stats.mb_locks++;
++
++			if (!e.is_anchor && !e.has_at) {
++				executeMailboxEntry(e, *lk);
++			}
++		}
++	}
++}
++
++void BridgeMesh::cancelGroup(const uint8_t *group, uint8_t group_len)
++{
++	if (!group || group_len == 0) return;
++	for (size_t i = 0; i < FB_CAP; i++) {
++		if (_fb[i].used && _fb[i].group_len == group_len &&
++		    memcmp(_fb[i].group, group, group_len) == 0) {
++			_fb[i].used = false;
++		}
++	}
++	for (size_t i = 0; i < MB_CAP; i++) {
++		if (_mb[i].used && !_mb[i].sent && _mb[i].group_len == group_len &&
++		    memcmp(_mb[i].group, group, group_len) == 0) {
++			_mb[i].sent = true;
++		}
++	}
++}
++
++void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
++{
++	if (!_cfg) return;
++	if (!e.is_ack && !_cfg->lt2_open && !e.has_target_p) return;
++	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
++
++	uint32_t now = nowUnix();
++	/* R33 (E-4): stored path expires 48 h from last use */
++	bool path_valid = lk.has_path && (now == 0 || now <= lk.heard_ts + 172800u);
++
++	lt_plan_in_t pi = {
++		.is_ack = e.is_ack,
++		.route = e.route,
++		.fb_allowed = e.fb_allowed && e.group_len > 0,
++		.heard_direct = lk.heard_direct,
++		.has_path = path_valid,
++		.path_hops = lk.hops,
++		.direct_max_hops = LT_PATH_MAX,
++		.is_ack_26b = (e.is_ack && e.payload_len == 26),
++	};
++	lt_plan_out_t po = lt_bridge_plan(&pi);
++	if (po.how == LT_BPLAN_SKIP) return;
++
++	const uint8_t *tx_buf = e.payload;
++	size_t tx_len = e.payload_len;
++	uint8_t routed_buf[LT_ACK_ROUTED_MAX];
++
++	if (e.is_ack) {
++		const uint8_t *pa = po.use_routed_ack ? (e.payload + LT_ACK_LEN) : e.payload;
++		if (po.how == LT_BPLAN_PATH) {
++			/* E-7c: 2 s claim round before transmitting a routed ACK */
++			if (po.need_claim_round) {
++				for (size_t i = 0; i < PACK_CAP; i++) {
++					if (!_pack[i].used) {
++						_pack[i].used = true;
++						_pack[i].due_ms = k_uptime_get() + 2000;
++						memcpy(_pack[i].y, lk.x, 4);
++						memcpy(_pack[i].pa, pa, LT_ACK_LEN);
++						_pack[i].hash_size = lk.hash_size;
++						_pack[i].hops = lk.hops;
++						memcpy(_pack[i].rev_path, lk.rev_path, sizeof(_pack[i].rev_path));
++						break;
++					}
++				}
++				if (now > 0) lk.heard_ts = now;
++				e.sent = true;
++				return;
++			}
++			size_t rlen = lt_ack_routed(pa, lk.hash_size, lk.rev_path, lk.hops, routed_buf);
++			if (!rlen) return;
++			tx_buf = routed_buf;
++			tx_len = rlen;
++		} else {
++			tx_buf = pa;
++			tx_len = LT_ACK_LEN;
++		}
++	}
++
++	if (onairSeenOrAdd(tx_buf, tx_len)) {
++		e.sent = true;
++		return;
++	}
++
++	bool ok = false;
++	if (po.how == LT_BPLAN_ZERO_HOP) {
++		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len);
++	} else if (po.how == LT_BPLAN_PATH) {
++		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len,
++				     lk.rev_path, lk.hops, lk.hash_size);
++		if (ok && now > 0) lk.heard_ts = now; /* R33: renew 48 h TTL on use */
++	} else if (po.how == LT_BPLAN_FLOOD) {
++		uint16_t tc = lk.transport_code;
++		if (!tc && lk.heard_direct) {
++			uint8_t tmp[MAX_PACKET_PAYLOAD];
++			size_t tl = lt_channel_wrap(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tmp, sizeof(tmp));
++			if (tl) tc = primaryRegionCode(tmp, tl);
++		}
++		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tc);
++	}
++
++	if (ok) {
++		e.sent = true;
++		if (e.is_ack) _stats.lt_tx_acks++;
++		else _stats.lt_tx_cmds++;
++
++		if (po.arm_fallback && !e.is_ack && tx_len == LT_CMD_P_LEN) {
++			for (size_t i = 0; i < FB_CAP; i++) {
++				if (!_fb[i].used) {
++					_fb[i].used = true;
++					_fb[i].due_ms = k_uptime_get() + 12000;
++					memcpy(_fb[i].pc, tx_buf, LT_CMD_P_LEN);
++					_fb[i].pc_len = LT_CMD_P_LEN;
++					_fb[i].group_len = e.group_len;
++					memcpy(_fb[i].group, e.group, e.group_len);
++					_fb[i].transport_code = lk.transport_code;
++					break;
++				}
++			}
++		}
++	}
++}
++
++void BridgeMesh::handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len)
++{
++	ARG_UNUSED(pkt);
++	if (!_cfg || !_cfg->road_uplink) return;
++
++	lt_road_event_t ev;
++	if (lt_road_decode_verify(inner, inner_len, &ev) != 0) {
++		return;
++	}
++
++	uint32_t now = nowUnix();
++	if (now > 0) {
++		if (ev.created_at > now + 300u) return;
++		uint32_t max_age = ev.is_vote ? LT_ROAD_VOTE_LIFETIME_S : lt_road_lifetime_s(ev.type);
++		if (now > ev.created_at + max_age) return;
++	}
++	if (dedupSeenOrAdd(ev.id)) return;
++
++	char json[NOSTR_MAX_EVENT_JSON];
++	size_t jlen = lt_road_to_nostr_event_json(&ev, json, sizeof(json));
++	if (jlen > 0 && nostr_pool_publish(json, jlen)) {
++		_stats.road_rx++;
++	}
++}
++
++void BridgeMesh::handleNostrRx(Packet *pkt, const uint8_t *inner, size_t inner_len)
++{
++	ARG_UNUSED(pkt);
++	if (!_cfg) return;
++
++	char json[NOSTR_MAX_EVENT_JSON];
++	lt_nostr_frame_meta_t meta;
++	int jlen = lt_bridge_decode_nostr_frame(inner, inner_len, json, sizeof(json), &meta);
++	if (jlen <= 0) return;
++
++	if (meta.profile == LT_NP_DM4X_FULL && !_cfg->dm4x_uplink) return;
++	if (meta.profile == LT_NP_DM4_FULL && !_cfg->dm4x_uplink) return;
++	if (meta.profile == LT_NP_NOTE && !_cfg->note_uplink) return;
++
++	uint32_t now = nowUnix();
++	if (now > 0 && meta.created_at > now + 300u) return;
++	if (dedupSeenOrAdd(meta.id)) return;
++
++	if (nostr_pool_publish(json, (size_t)jlen)) {
++		_stats.nostr_rx++;
++	}
++}
++
++/* Minimal JSON string field extractor for trusted-structure Nostr EVENT frames */
++static bool json_get_str(const char *obj, const char *key, char *out, size_t cap)
++{
++	char pat[32];
++	snprintf(pat, sizeof(pat), "\"%s\":\"", key);
++	const char *p = strstr(obj, pat);
++	if (!p) return false;
++	p += strlen(pat);
++	size_t o = 0;
++	while (*p && *p != '"' && o + 1 < cap) {
++		if (*p == '\\' && p[1]) {
++			p++;
++			if (*p == 'n') out[o++] = '\n';
++			else if (*p == 't') out[o++] = '\t';
++			else out[o++] = *p;
++		} else {
++			out[o++] = *p;
++		}
++		p++;
++	}
++	if (*p != '"') return false;
++	out[o] = '\0';
++	return true;
++}
++
++static bool json_get_u32(const char *obj, const char *key, uint32_t *out)
++{
++	char pat[32];
++	snprintf(pat, sizeof(pat), "\"%s\":", key);
++	const char *p = strstr(obj, pat);
++	if (!p) return false;
++	p += strlen(pat);
++	char *end = NULL;
++	unsigned long v = strtoul(p, &end, 10);
++	if (end == p) return false;
++	*out = (uint32_t)v;
++	return true;
++}
++
++static bool json_get_tags_slice(const char *obj, char *out, size_t cap)
++{
++	const char *p = strstr(obj, "\"tags\":[");
++	if (!p) return false;
++	p += 7; /* points to '[' */
++	int depth = 0;
++	bool in_str = false;
++	size_t o = 0;
++	while (*p && o + 1 < cap) {
++		char c = *p++;
++		out[o++] = c;
++		if (c == '"' && (o < 2 || out[o - 2] != '\\')) in_str = !in_str;
++		if (!in_str) {
++			if (c == '[') depth++;
++			else if (c == ']' && --depth == 0) {
++				out[o] = '\0';
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++void BridgeMesh::onNostrMessage(const char *msg, size_t len)
++{
++	ARG_UNUSED(len);
++	if (!msg) return;
++	const char *obj = strchr(msg, '{');
++	if (!obj) return;
++
++	char id_h[68], pk_h[68], sig_h[132], tags[512], content[256];
++	uint32_t created_at = 0, kind = 0;
++	if (!json_get_str(obj, "id", id_h, sizeof(id_h)) ||
++	    !json_get_str(obj, "pubkey", pk_h, sizeof(pk_h)) ||
++	    !json_get_str(obj, "sig", sig_h, sizeof(sig_h)) ||
++	    !json_get_u32(obj, "created_at", &created_at) ||
++	    !json_get_u32(obj, "kind", &kind) ||
++	    !json_get_tags_slice(obj, tags, sizeof(tags)) ||
++	    !json_get_str(obj, "content", content, sizeof(content))) {
++		return;
++	}
++
++	uint8_t id[32], pk[32], sig[64];
++	if (strlen(id_h) != 64 || strlen(pk_h) != 64 || strlen(sig_h) != 128) return;
++	if (!lt_hex_decode(id_h, id, 32) || !lt_hex_decode(pk_h, pk, 32) ||
++	    !lt_hex_decode(sig_h, sig, 64)) {
++		return;
++	}
++
++	/* Verify BIP-340 signature before trusting any relay event */
++	if (!lt_bridge_verify_event(id, pk, created_at, (uint16_t)kind, tags,
++				    content, strlen(content), sig)) {
++		return;
++	}
++
++	if (kind == LT_KIND_LT2_MAILBOX) {
++		handleRelayMailbox4244(id, pk, created_at, tags, content, strlen(content));
++	} else if (kind == LT_KIND_DELETE) {
++		handleRelayDelete5(pk, tags);
++	} else if (kind == LT_KIND_LT2_CLAIM) {
++		handleRelayClaim24244(tags);
++	}
++}
++
++void BridgeMesh::handleRelayClaim24244(const char *tags_json)
++{
++	/* R34 (E-5): done claim cancels group fallback & remaining timed entries */
++	const char *dg = strstr(tags_json, "[\"done\",\"");
++	const char *gp = strstr(tags_json, "[\"g\",\"");
++	if (dg && gp) {
++		const char *q = strchr(gp + 6, '"');
++		if (q) {
++			size_t gl = (size_t)(q - (gp + 6));
++			if (gl > 0 && gl <= 8) {
++				cancelGroup((const uint8_t *)(gp + 6), (uint8_t)gl);
++			}
++		}
++	}
++	/* E-7c: peer bridge already sent routed ACK -> cancel our pending routed ACK for y */
++	if (strstr(tags_json, "[\"ack\",\"")) {
++		const char *yp = strstr(tags_json, "[\"y\",\"");
++		uint8_t y[4];
++		if (yp && lt_hex_decode(yp + 6, y, 4)) {
++			for (size_t i = 0; i < PACK_CAP; i++) {
++				if (_pack[i].used && memcmp(_pack[i].y, y, 4) == 0) {
++					_pack[i].used = false;
++				}
++			}
++		}
++	}
++}
++
++void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32],
++					uint32_t created_at, const char *tags_json,
++					const char *content, size_t content_len)
++{
++	/* Require ["v","2"] */
++	if (!strstr(tags_json, "[\"v\",\"2\"]")) return;
++
++	/* Dedup by event id */
++	for (size_t i = 0; i < MB_CAP; i++) {
++		if (_mb[i].used && memcmp(_mb[i].ev_id, id, 32) == 0) return;
++	}
++
++	/* Pick a free or oldest slot */
++	MailboxEntry *slot = &_mb[0];
++	for (size_t i = 0; i < MB_CAP; i++) {
++		if (!_mb[i].used) {
++			slot = &_mb[i];
++			break;
++		}
++		if (_mb[i].sent) {
++			slot = &_mb[i];
++		}
++	}
++
++	MailboxEntry e;
++	memset(&e, 0, sizeof(e));
++	e.used = true;
++	e.fb_allowed = (strstr(tags_json, "[\"fb\",\"0\"]") == NULL);
++	e.is_ack = (strstr(tags_json, "[\"a\",\"1\"]") != NULL);
++	e.route = LT_ROUTE_FLOOD;
++	if (strstr(tags_json, "[\"route\",\"near\"]")) e.route = LT_ROUTE_NEAR;
++	else if (strstr(tags_json, "[\"route\",\"direct\"]")) e.route = LT_ROUTE_DIRECT;
++	else if (strstr(tags_json, "[\"route\",\"both\"]")) e.route = LT_ROUTE_BOTH;
++
++	memcpy(e.ev_id, id, 32);
++	memcpy(e.author_pk, pk, 32);
++	e.expires_ts = created_at + 48u * 3600u;
++
++	if (content_len == 0) {
++		e.is_anchor = true;
++	} else {
++		int dlen = lt_base64_decode(content, content_len, e.payload, sizeof(e.payload));
++		if (dlen != LT_ACK_LEN && dlen != (2 * LT_ACK_LEN) && dlen != LT_CMD_P_LEN) {
++			return;
++		}
++		e.payload_len = (uint8_t)dlen;
++	}
++
++	/* Parse ["y","<8hex>"], ["via","<8hex>"], ["at","<num>"], ["p","<64hex>"], ["g","<str>"] */
++	const char *p = tags_json;
++	while ((p = strstr(p, "[\"")) != NULL) {
++		p += 2;
++		if (strncmp(p, "y\",\"", 4) == 0 && e.y_count < 5) {
++			if (lt_hex_decode(p + 4, e.y_tags[e.y_count], 4)) e.y_count++;
++		} else if (strncmp(p, "via\",\"", 6) == 0) {
++			if (lt_hex_decode(p + 6, e.via, 4)) e.has_via = true;
++		} else if (strncmp(p, "at\",\"", 5) == 0) {
++			e.at_ts = (uint32_t)strtoul(p + 5, NULL, 10);
++			e.has_at = (e.at_ts > 0);
++		} else if (strncmp(p, "p\",\"", 4) == 0) {
++			if (lt_hex_decode(p + 4, e.target_p, 32)) e.has_target_p = true;
++		} else if (strncmp(p, "g\",\"", 4) == 0) {
++			const char *q = strchr(p + 4, '"');
++			if (q) {
++				size_t gl = (size_t)(q - (p + 4));
++				if (gl > sizeof(e.group)) gl = sizeof(e.group);
++				memcpy(e.group, p + 4, gl);
++				e.group_len = (uint8_t)gl;
++			}
++		}
++	}
++
++	*slot = e;
++
++	/* Count active mailbox entries */
++	uint32_t cnt = 0;
++	for (size_t i = 0; i < MB_CAP; i++) if (_mb[i].used && !_mb[i].sent) cnt++;
++	_stats.mb_entries = cnt;
++
++	/* Late entry check: if report was heard within last 40 s and key is locked, execute now */
++	uint32_t now = nowUnix();
++	if (!e.is_anchor && !e.has_at && now > 0) {
++		for (size_t i = 0; i < LOCK_CAP; i++) {
++			if (!_locks[i].used || !_locks[i].pk_locked) continue;
++			if (now > _locks[i].heard_ts + 40u) continue;
++			if (memcmp(_locks[i].pk, e.author_pk, 32) != 0) continue;
++			for (uint8_t k = 0; k < e.y_count; k++) {
++				if (memcmp(e.y_tags[k], _locks[i].x, 4) == 0) {
++					executeMailboxEntry(*slot, _locks[i]);
++					return;
++				}
++			}
++		}
++	}
++}
++
++void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
++{
++	const char *p = strstr(tags_json, "[\"e\",\"");
++	if (!p) return;
++	uint8_t eid[32];
++	if (!lt_hex_decode(p + 6, eid, 32)) return;
++	for (size_t i = 0; i < MB_CAP; i++) {
++		if (_mb[i].used && !_mb[i].sent &&
++		    memcmp(_mb[i].ev_id, eid, 32) == 0 &&
++		    memcmp(_mb[i].author_pk, pk, 32) == 0) {
++			_mb[i].used = false;
++		}
++	}
++}
++
++void BridgeMesh::publishAnnouncement(bool radio_up)
++{
++	uint32_t now = nowUnix();
++	if (!now || !_cfg) return;
++
++	char tags[256];
++	size_t o = 0;
++	o += (size_t)snprintf(tags + o, sizeof(tags) - o, "[[\"d\",\"libretag-bridge\"]");
++	for (uint8_t i = 0; i < _cfg->region_count && i < BRIDGE_MAX_REGIONS; i++) {
++		if (_cfg->regions[i][0]) {
++			o += (size_t)snprintf(tags + o, sizeof(tags) - o,
++					      ",[\"region\",\"%s\"]", _cfg->regions[i]);
++		}
++	}
++	snprintf(tags + o, sizeof(tags) - o, ",[\"radio\",\"%s\",\"%lu\"]]",
++		 radio_up ? "up" : "down", (unsigned long)now);
++
++	char json[NOSTR_MAX_EVENT_JSON];
++	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_ANNOUNCE,
++						tags, "", 0, json, sizeof(json), NULL);
++	if (jlen > 0 && nostr_pool_publish(json, jlen)) {
++		_stats.announcements++;
++		_announced_once = true;
++		_last_announce_ms = k_uptime_get();
++	}
++}
++
++void BridgeMesh::tick()
++{
++	int64_t up_ms = k_uptime_get();
++	uint32_t now = nowUnix();
++
++	/* 0. Fire pending routed ACKs after 2 s claim round (E-7c) */
++	for (size_t i = 0; i < PACK_CAP; i++) {
++		if (!_pack[i].used || up_ms < _pack[i].due_ms) continue;
++		_pack[i].used = false;
++		uint8_t routed_buf[LT_ACK_ROUTED_MAX];
++		size_t rlen = lt_ack_routed(_pack[i].pa, _pack[i].hash_size, _pack[i].rev_path,
++					    _pack[i].hops, routed_buf);
++		if (rlen && !onairSeenOrAdd(routed_buf, rlen)) {
++			if (sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, routed_buf, rlen,
++					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
++				_stats.lt_tx_acks++;
++			}
++		}
++	}
++
++	/* 1. Fire armed 0xFF6C fallback floods */
++	for (size_t i = 0; i < FB_CAP; i++) {
++		if (!_fb[i].used || up_ms < _fb[i].due_ms) continue;
++		_fb[i].used = false;
++		uint16_t tc = _fb[i].transport_code;
++		if (!tc) {
++			uint8_t tmp[MAX_PACKET_PAYLOAD];
++			size_t tl = lt_channel_wrap(_key_libretag, LT_CHANNEL_DATA_TYPE_RETRY,
++						    _fb[i].pc, _fb[i].pc_len, tmp, sizeof(tmp));
++			if (tl) tc = primaryRegionCode(tmp, tl);
++		}
++		if (sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE_RETRY,
++				     _fb[i].pc, _fb[i].pc_len, tc)) {
++			_stats.lt_tx_fallbacks++;
++		}
++	}
++
++	/* 2. Fire due timed 4244 entries */
++	if (now > 0) {
++		for (size_t i = 0; i < MB_CAP; i++) {
++			MailboxEntry &e = _mb[i];
++			if (!e.used || e.sent || !e.has_at || e.is_anchor) continue;
++			if (now < e.at_ts) continue;
++			if (now > e.at_ts + 20u) {
++				e.sent = true; /* missed window */
++				continue;
++			}
++			if (e.has_via) {
++				for (size_t j = 0; j < LOCK_CAP; j++) {
++					if (_locks[j].used && memcmp(_locks[j].x, e.via, 4) == 0) {
++						executeMailboxEntry(e, _locks[j]);
++						break;
++					}
++				}
++			}
++		}
++	}
++
++	/* 3. Hourly kind 38244 announcement */
++	struct nostr_pool_stats ps;
++	nostr_pool_get_stats(&ps);
++	if (ps.relays_up > 0 && now > 0) {
++		if (!_announced_once || (up_ms - _last_announce_ms) >= 3600000) {
++			publishAnnouncement(true);
++		}
++	}
++}
++
++} /* namespace mesh */
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+new file mode 100644
+index 0000000..d59dd7c
+--- /dev/null
++++ b/zephcore/app/BridgeMesh.h
+@@ -0,0 +1,191 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * BridgeMesh — MeshCore <-> Nostr bridge radio & protocol engine (#libretag, #roadstr, #nostr).
++ */
++#pragma once
++
++#include <mesh/Dispatcher.h>
++#include <mesh/StaticPoolPacketManager.h>
++#include <mesh/MeshCore.h>
++#include <helpers/NodePrefs.h>
++#include <lt_bridge_core.h>
++#include <lt_road.h>
++
++#include "bridge_config.h"
++
++namespace mesh {
++
++struct BridgeStats {
++	uint32_t lt_rx_reports;
++	uint32_t lt_rx_direct;
++	uint32_t lt_rx_flood;
++	uint32_t lt_tx_acks;
++	uint32_t lt_tx_cmds;
++	uint32_t lt_tx_fallbacks;
++	uint32_t road_rx;
++	uint32_t road_tx;
++	uint32_t nostr_rx;
++	uint32_t mb_entries;
++	uint32_t mb_locks;
++	uint32_t announcements;
++};
++
++class BridgeMesh : public Dispatcher {
++	StaticPoolPacketManager _pkt_mgr;
++	struct BridgeConfig *_cfg;
++	RTCClock *_rtc;
++
++	/* Precomputed channel keys */
++	uint8_t _key_libretag[16];
++	uint8_t _key_roadstr[16];
++	uint8_t _key_nostr[16];
++
++	/* Bridge Nostr public key (derived from cfg->nsec) */
++	uint8_t _bridge_pk[32];
++	char _bridge_npub[64];
++	char _bridge_id16[17];
++
++	/* Last RX metadata */
++	float _last_snr;
++	float _last_rssi;
++
++	/* Stats & timers */
++	BridgeStats _stats;
++	int64_t _last_announce_ms;
++	bool _announced_once;
++
++#ifdef CONFIG_ESP_SPIRAM
++	static constexpr size_t DEDUP_CAP = 256;
++	static constexpr size_t ONAIR_CAP = 64;
++#else
++	static constexpr size_t DEDUP_CAP = 128;
++	static constexpr size_t ONAIR_CAP = 32;
++#endif
++	uint8_t _dedup_ids[DEDUP_CAP][32];
++	size_t _dedup_pos;
++
++	/* On-air ACK/CMD payload hash dedup ring */
++	uint8_t _onair_hashes[ONAIR_CAP][16];
++	size_t _onair_pos;
++
++	/* LT2 signed mailbox (kind 4244) */
++	struct MailboxEntry {
++		bool used;
++		bool is_ack;
++		bool is_anchor;
++		bool fb_allowed;
++		bool has_at;
++		bool has_via;
++		bool has_target_p;
++		bool sent;
++		lt_mb_route_t route;
++		uint8_t ev_id[32];
++		uint8_t author_pk[32];
++		uint8_t target_p[32];
++		uint8_t y_count;
++		uint8_t y_tags[5][4];
++		uint8_t via[4];
++		uint8_t group[8];
++		uint8_t group_len;
++		uint32_t at_ts;
++		uint32_t expires_ts;
++		uint8_t payload[32];
++		uint8_t payload_len;
++	};
++#ifdef CONFIG_ESP_SPIRAM
++	static constexpr size_t MB_CAP = 64;
++#else
++	static constexpr size_t MB_CAP = 32;
++#endif
++	MailboxEntry _mb[MB_CAP];
++
++	/* Key locks & heard report paths */
++	struct PathLock {
++		bool used;
++		uint8_t x[4];
++		uint8_t pk[32];
++		bool pk_locked;
++		bool heard_direct;
++		bool has_path;
++		uint8_t hash_size;
++		uint8_t hops;
++		uint8_t rev_path[LT_PATH_MAX * 3];
++		uint16_t transport_code;
++		uint32_t heard_ts;
++	};
++	static constexpr size_t LOCK_CAP = 32;
++	PathLock _locks[LOCK_CAP];
++
++	/* Armed 0xFF6C fallback floods */
++	struct FallbackEntry {
++		bool used;
++		int64_t due_ms;
++		uint8_t pc[29];
++		uint8_t pc_len;
++		uint8_t group[8];
++		uint8_t group_len;
++		uint16_t transport_code;
++	};
++	static constexpr size_t FB_CAP = 16;
++	FallbackEntry _fb[FB_CAP];
++
++	/* Pending routed ACKs waiting for 2 s claim round (E-7c) */
++	struct PendingAck {
++		bool used;
++		int64_t due_ms;
++		uint8_t y[4];
++		uint8_t pa[LT_ACK_LEN];
++		uint8_t hash_size;
++		uint8_t hops;
++		uint8_t rev_path[LT_PATH_MAX * 3];
++	};
++	static constexpr size_t PACK_CAP = 8;
++	PendingAck _pack[PACK_CAP];
++
++	/* Helpers */
++	bool dedupSeenOrAdd(const uint8_t id[32]);
++	bool onairSeenOrAdd(const uint8_t *data, size_t len);
++	uint32_t nowUnix() const;
++	void cancelGroup(const uint8_t *group, uint8_t group_len);
++
++	void handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype);
++	void handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
++	void handleNostrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
++
++	void handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32], uint32_t created_at,
++				    const char *tags_json, const char *content, size_t content_len);
++	void handleRelayDelete5(const uint8_t pk[32], const char *tags_json);
++	void handleRelayClaim24244(const char *tags_json);
++
++	bool sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
++				const uint8_t *inner, size_t inner_len);
++	bool sendChannelPath(const uint8_t key[16], uint16_t dtype,
++			     const uint8_t *inner, size_t inner_len,
++			     const uint8_t *path, uint8_t hops, uint8_t hash_size);
++	bool sendChannelFlood(const uint8_t key[16], uint16_t dtype,
++			      const uint8_t *inner, size_t inner_len,
++			      uint16_t transport_code);
++
++	void publishAnnouncement(bool radio_up);
++	void executeMailboxEntry(MailboxEntry &e, PathLock &lk);
++	uint16_t primaryRegionCode(const uint8_t *payload, size_t payload_len) const;
++
++protected:
++	void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
++	DispatcherAction onRecvPacket(Packet *pkt) override;
++
++public:
++	BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc);
++
++	void begin(struct BridgeConfig *cfg);
++	void applyRadioConfig();
++	void onNostrMessage(const char *msg, size_t len);
++	void tick();
++
++	const BridgeStats &stats() const { return _stats; }
++	const char *bridgeNpub() const   { return _bridge_npub; }
++	const char *bridgeId16() const   { return _bridge_id16; }
++	const uint8_t *bridgePk() const  { return _bridge_pk; }
++};
++
++} /* namespace mesh */
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+new file mode 100644
+index 0000000..e5f45a8
+--- /dev/null
++++ b/zephcore/app/NostrPool.cpp
+@@ -0,0 +1,539 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * NostrPool — multi-relay wss:// WebSocket client thread (Zephyr websocket_client + mbedTLS).
++ */
++#include "NostrPool.h"
++
++#include <ZephyrWiFiStation.h>
++#include <lt_road.h>
++
++#include <errno.h>
++#include <stdio.h>
++#include <string.h>
++#include <zephyr/kernel.h>
++#include <zephyr/logging/log.h>
++#include <zephyr/net/sntp.h>
++#include <zephyr/net/socket.h>
++#include <zephyr/net/tls_credentials.h>
++#include <zephyr/net/websocket.h>
++
++LOG_MODULE_REGISTER(zephcore_nostr_pool, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
++
++#ifdef CONFIG_ESP_SPIRAM
++#define POOL_MAX_ACTIVE   3  /* max concurrent wss:// relays (PSRAM) */
++#else
++#define POOL_MAX_ACTIVE   2  /* max concurrent wss:// relays (no-PSRAM S3) */
++#endif
++#define WS_TMP_BUF_LEN    1024
++#define WS_PING_INTERVAL  30000
++
++struct relay_conn {
++	int http_sock;
++	int ws_sock;
++	enum nostr_relay_state state;
++	int64_t next_try_ms;
++	int64_t last_ping_ms;
++	uint32_t backoff_ms;
++	uint8_t tmp_buf[WS_TMP_BUF_LEN];
++	char url[BRIDGE_RELAY_URL_LEN];
++	char last_err[32];
++};
++
++static const struct BridgeConfig *g_cfg;
++static struct k_event *g_rx_ev;
++static uint32_t g_rx_bit;
++static uint32_t (*g_now_unix_fn)(void);
++static void (*g_set_unix_fn)(uint32_t);
++static atomic_t g_reload_req = ATOMIC_INIT(0);
++
++static struct relay_conn g_conns[POOL_MAX_ACTIVE];
++static struct nostr_pool_stats g_stats;
++
++#ifdef CONFIG_ESP_SPIRAM
++#define BRIDGE_EXT_BSS __attribute__((section(".ext_ram.bss")))
++#else
++#define BRIDGE_EXT_BSS
++#endif
++
++/* Outgoing publish ring */
++static K_MUTEX_DEFINE(g_pub_lock);
++static BRIDGE_EXT_BSS char g_pub_ring[NOSTR_PUB_QUEUE_LEN][NOSTR_MAX_EVENT_JSON];
++static uint16_t g_pub_len[NOSTR_PUB_QUEUE_LEN];
++static uint8_t g_pub_head, g_pub_tail;
++
++/* Incoming RX ring */
++static K_MUTEX_DEFINE(g_rx_lock);
++static BRIDGE_EXT_BSS char g_rx_ring[NOSTR_RX_QUEUE_LEN][NOSTR_MAX_EVENT_JSON];
++static uint16_t g_rx_len[NOSTR_RX_QUEUE_LEN];
++static uint8_t g_rx_head, g_rx_tail;
++
++static K_THREAD_STACK_DEFINE(g_pool_stack, 8192);
++static struct k_thread g_pool_thread;
++
++static uint32_t now_unix_s(void)
++{
++	return g_now_unix_fn ? g_now_unix_fn() : 0u;
++}
++
++static bool parse_ws_url(const char *url, bool *is_tls, char *host, size_t host_cap,
++			 uint16_t *port, char *path, size_t path_cap)
++{
++	const char *p = url;
++	if (strncmp(p, "wss://", 6) == 0) {
++		*is_tls = true;
++		*port = 443;
++		p += 6;
++	} else if (strncmp(p, "ws://", 5) == 0) {
++		*is_tls = false;
++		*port = 80;
++		p += 5;
++	} else {
++		return false;
++	}
++
++	const char *slash = strchr(p, '/');
++	const char *colon = strchr(p, ':');
++	const char *host_end = slash ? slash : (p + strlen(p));
++	if (colon && colon < host_end) {
++		size_t hlen = (size_t)(colon - p);
++		if (hlen == 0 || hlen >= host_cap) return false;
++		memcpy(host, p, hlen);
++		host[hlen] = '\0';
++		long prt = strtol(colon + 1, NULL, 10);
++		if (prt <= 0 || prt > 65535) return false;
++		*port = (uint16_t)prt;
++	} else {
++		size_t hlen = (size_t)(host_end - p);
++		if (hlen == 0 || hlen >= host_cap) return false;
++		memcpy(host, p, hlen);
++		host[hlen] = '\0';
++	}
++
++	if (slash) {
++		strncpy(path, slash, path_cap - 1);
++		path[path_cap - 1] = '\0';
++	} else {
++		strncpy(path, "/", path_cap - 1);
++		path[path_cap - 1] = '\0';
++	}
++	return true;
++}
++
++static void close_relay(struct relay_conn *c)
++{
++	if (c->ws_sock >= 0) {
++		websocket_disconnect(c->ws_sock);
++		c->ws_sock = -1;
++	}
++	if (c->http_sock >= 0) {
++		zsock_close(c->http_sock);
++		c->http_sock = -1;
++	}
++	if (c->state == NOSTR_RELAY_UP) {
++		g_stats.reconnects++;
++	}
++	c->state = NOSTR_RELAY_DOWN;
++}
++
++static void send_subscriptions(struct relay_conn *c)
++{
++	uint32_t now = now_unix_s();
++	uint32_t since_48h = (now > 172800u) ? (now - 172800u) : 0u;
++	uint32_t since_60s = (now > 60u) ? (now - 60u) : 0u;
++
++	char req[340];
++	int n = snprintf(req, sizeof(req),
++		"[\"REQ\",\"lt2\",{\"kinds\":[4244],\"since\":%lu,\"limit\":20},"
++		"{\"kinds\":[5],\"#k\":[\"4244\"],\"since\":%lu,\"limit\":20},"
++		"{\"kinds\":[24244],\"since\":%lu,\"limit\":20}]",
++		(unsigned long)since_48h, (unsigned long)since_48h, (unsigned long)since_60s);
++	if (n > 0 && (size_t)n < sizeof(req)) {
++		websocket_send_msg(c->ws_sock, (const uint8_t *)req, (size_t)n,
++				   WEBSOCKET_OPCODE_DATA_TEXT, true, true, 3000);
++	}
++
++	if (g_cfg && g_cfg->road_downlink && g_cfg->geo_enabled) {
++		char g4[5];
++		lt_road_geohash(g_cfg->geo_lat_e6, g_cfg->geo_lon_e6, 4, g4);
++		n = snprintf(req, sizeof(req),
++			"[\"REQ\",\"road\",{\"kinds\":[1315,1316],\"#g\":[\"%s\"],\"since\":%lu}]",
++			g4, (unsigned long)now);
++		if (n > 0 && (size_t)n < sizeof(req)) {
++			websocket_send_msg(c->ws_sock, (const uint8_t *)req, (size_t)n,
++					   WEBSOCKET_OPCODE_DATA_TEXT, true, true, 3000);
++		}
++	}
++}
++
++static bool connect_relay(struct relay_conn *c)
++{
++	bool is_tls = true;
++	char host[64], path[64], port_s[8];
++	uint16_t port = 443;
++
++	if (!parse_ws_url(c->url, &is_tls, host, sizeof(host), &port, path, sizeof(path))) {
++		LOG_WRN("Bad relay URL: %s", c->url);
++		c->state = NOSTR_RELAY_DOWN;
++		return false;
++	}
++	snprintf(port_s, sizeof(port_s), "%u", (unsigned)port);
++	c->state = NOSTR_RELAY_CONNECTING;
++
++	struct zsock_addrinfo hints = { 0 };
++	struct zsock_addrinfo *res = NULL;
++	hints.ai_family = AF_INET;
++	hints.ai_socktype = SOCK_STREAM;
++
++	int rc = zsock_getaddrinfo(host, port_s, &hints, &res);
++	if (rc != 0 || !res) {
++		snprintf(c->last_err, sizeof(c->last_err), "dns:%d", rc);
++		c->state = NOSTR_RELAY_DOWN;
++		return false;
++	}
++
++	int proto = is_tls ? (int)IPPROTO_TLS_1_2 : (int)IPPROTO_TCP;
++	int sock = zsock_socket(res->ai_family, res->ai_socktype, proto);
++	if (sock < 0) {
++		snprintf(c->last_err, sizeof(c->last_err), "sock:%d", errno);
++		zsock_freeaddrinfo(res);
++		c->state = NOSTR_RELAY_DOWN;
++		return false;
++	}
++
++	struct timeval tv = { .tv_sec = 8, .tv_usec = 0 };
++	zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++	zsock_setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++
++	if (is_tls) {
++		int verify = (g_cfg && g_cfg->tls_verify) ? TLS_PEER_VERIFY_REQUIRED : TLS_PEER_VERIFY_NONE;
++		zsock_setsockopt(sock, SOL_TLS, TLS_PEER_VERIFY, &verify, sizeof(verify));
++		zsock_setsockopt(sock, SOL_TLS, TLS_HOSTNAME, host, strlen(host));
++	}
++
++	rc = zsock_connect(sock, res->ai_addr, res->ai_addrlen);
++	zsock_freeaddrinfo(res);
++	if (rc < 0) {
++		snprintf(c->last_err, sizeof(c->last_err), "tls:%d", errno);
++		zsock_close(sock);
++		c->state = NOSTR_RELAY_DOWN;
++		return false;
++	}
++
++	struct websocket_request ws_req = { 0 };
++	ws_req.host = host;
++	ws_req.url = path;
++	ws_req.tmp_buf = c->tmp_buf;
++	ws_req.tmp_buf_len = sizeof(c->tmp_buf);
++
++	int ws = websocket_connect(sock, &ws_req, 8000, NULL);
++	if (ws < 0) {
++		snprintf(c->last_err, sizeof(c->last_err), "ws:%d", ws);
++		zsock_close(sock);
++		c->state = NOSTR_RELAY_DOWN;
++		return false;
++	}
++
++	c->http_sock = sock;
++	c->ws_sock = ws;
++	c->state = NOSTR_RELAY_UP;
++	c->last_err[0] = '\0';
++	c->backoff_ms = 5000;
++	c->last_ping_ms = k_uptime_get();
++	LOG_INF("Relay UP: %s", c->url);
++
++	send_subscriptions(c);
++	return true;
++}
++
++static void push_rx_event(const char *msg, size_t len)
++{
++	if (len == 0 || len >= NOSTR_MAX_EVENT_JSON) return;
++	k_mutex_lock(&g_rx_lock, K_FOREVER);
++	uint8_t next = (uint8_t)((g_rx_head + 1) % NOSTR_RX_QUEUE_LEN);
++	if (next != g_rx_tail) {
++		memcpy(g_rx_ring[g_rx_head], msg, len);
++		g_rx_ring[g_rx_head][len] = '\0';
++		g_rx_len[g_rx_head] = (uint16_t)len;
++		g_rx_head = next;
++		g_stats.rx_events++;
++	}
++	k_mutex_unlock(&g_rx_lock);
++
++	if (g_rx_ev) {
++		k_event_post(g_rx_ev, g_rx_bit);
++	}
++}
++
++static void handle_relay_rx(struct relay_conn *c)
++{
++	static uint8_t rx_buf[NOSTR_MAX_EVENT_JSON];
++	uint32_t mtype = 0;
++	uint64_t rem = 0;
++	int n = websocket_recv_msg(c->ws_sock, rx_buf, sizeof(rx_buf) - 1, &mtype, &rem, 200);
++	if (n == -EAGAIN || n == -ETIMEDOUT) return;
++	if (n < 0) {
++		snprintf(c->last_err, sizeof(c->last_err), "rx:%d", n);
++		close_relay(c);
++		return;
++	}
++	if (mtype & WEBSOCKET_FLAG_PONG) return;
++	if (mtype & WEBSOCKET_FLAG_PING) {
++		websocket_send_msg(c->ws_sock, rx_buf, (size_t)n,
++				   WEBSOCKET_OPCODE_PONG, true, true, 1000);
++		return;
++	}
++	if (mtype & WEBSOCKET_FLAG_CLOSE) {
++		snprintf(c->last_err, sizeof(c->last_err), "closed");
++		close_relay(c);
++		return;
++	}
++	if (n == 0) return;
++
++	/* Drain any oversized remainder to keep stream framing synced */
++	if (rem > 0) {
++		uint8_t trash[128];
++		while (rem > 0) {
++			int r = websocket_recv_msg(c->ws_sock, trash, sizeof(trash), &mtype, &rem, 200);
++			if (r <= 0) break;
++		}
++		return;
++	}
++
++	rx_buf[n] = '\0';
++	if (strncmp((const char *)rx_buf, "[\"EVENT\",", 9) == 0) {
++		push_rx_event((const char *)rx_buf, (size_t)n);
++	} else if (strncmp((const char *)rx_buf, "[\"OK\",", 6) == 0) {
++		g_stats.tx_ok++;
++	}
++}
++
++static void drain_pub_queue(uint8_t active_n)
++{
++	static char msg[NOSTR_MAX_EVENT_JSON];
++	size_t len = 0;
++
++	while (true) {
++		k_mutex_lock(&g_pub_lock, K_FOREVER);
++		if (g_pub_head == g_pub_tail) {
++			k_mutex_unlock(&g_pub_lock);
++			return;
++		}
++		len = g_pub_len[g_pub_tail];
++		memcpy(msg, g_pub_ring[g_pub_tail], len + 1);
++		g_pub_tail = (uint8_t)((g_pub_tail + 1) % NOSTR_PUB_QUEUE_LEN);
++		k_mutex_unlock(&g_pub_lock);
++
++		bool any = false;
++		for (uint8_t i = 0; i < active_n; i++) {
++			if (g_conns[i].state != NOSTR_RELAY_UP) continue;
++			int rc = websocket_send_msg(g_conns[i].ws_sock, (const uint8_t *)msg, len,
++						    WEBSOCKET_OPCODE_DATA_TEXT, true, true, 3000);
++			if (rc < 0) {
++				LOG_WRN("Send failed on %s (%d)", g_conns[i].url, rc);
++				close_relay(&g_conns[i]);
++				g_stats.tx_err++;
++			} else {
++				any = true;
++			}
++		}
++		if (!any) {
++			g_stats.tx_err++;
++		}
++	}
++}
++
++static void sync_config_urls(uint8_t *active_n)
++{
++	uint8_t n = g_cfg ? g_cfg->relay_count : 0;
++	if (n > POOL_MAX_ACTIVE) n = POOL_MAX_ACTIVE;
++	for (uint8_t i = 0; i < POOL_MAX_ACTIVE; i++) {
++		close_relay(&g_conns[i]);
++		g_conns[i].state = NOSTR_RELAY_IDLE;
++		g_conns[i].backoff_ms = 5000;
++		g_conns[i].next_try_ms = 0;
++		if (i < n) {
++			strncpy(g_conns[i].url, g_cfg->relays[i], BRIDGE_RELAY_URL_LEN - 1);
++			g_conns[i].url[BRIDGE_RELAY_URL_LEN - 1] = '\0';
++		} else {
++			g_conns[i].url[0] = '\0';
++		}
++	}
++	*active_n = n;
++	g_stats.relays_total = n;
++	g_stats.relays_up = 0;
++}
++
++static void pool_thread_fn(void *p1, void *p2, void *p3)
++{
++	ARG_UNUSED(p1);
++	ARG_UNUSED(p2);
++	ARG_UNUSED(p3);
++
++	uint8_t active_n = 0;
++	for (uint8_t i = 0; i < POOL_MAX_ACTIVE; i++) {
++		g_conns[i].http_sock = -1;
++		g_conns[i].ws_sock = -1;
++		g_conns[i].state = NOSTR_RELAY_IDLE;
++	}
++	sync_config_urls(&active_n);
++
++	while (true) {
++		if (!zc_wifi_station_is_connected()) {
++			for (uint8_t i = 0; i < active_n; i++) {
++				if (g_conns[i].ws_sock >= 0) close_relay(&g_conns[i]);
++			}
++			g_stats.relays_up = 0;
++			k_event_wait(&g_wifi_events, WIFI_READY_BIT, false, K_MSEC(1000));
++			continue;
++		}
++
++		if (atomic_cas(&g_reload_req, 1, 0)) {
++			sync_config_urls(&active_n);
++		}
++
++		int64_t now = k_uptime_get();
++		static int64_t last_sntp_try_ms = -20000;
++		if (now_unix_s() == 0 && g_set_unix_fn && (now - last_sntp_try_ms) >= 15000) {
++			last_sntp_try_ms = now;
++			struct sntp_time st;
++			if (sntp_simple("pool.ntp.org", 3000, &st) == 0 && st.seconds > 1700000000ULL) {
++				g_set_unix_fn((uint32_t)st.seconds);
++			}
++		}
++		uint8_t up = 0;
++		struct zsock_pollfd pfds[POOL_MAX_ACTIVE];
++		uint8_t pmap[POOL_MAX_ACTIVE];
++		int nfds = 0;
++
++		for (uint8_t i = 0; i < active_n; i++) {
++			struct relay_conn *c = &g_conns[i];
++			if (c->url[0] == '\0') continue;
++
++			if (c->state != NOSTR_RELAY_UP) {
++				if (now >= c->next_try_ms) {
++					if (!connect_relay(c)) {
++						c->next_try_ms = k_uptime_get() + c->backoff_ms;
++						if (c->backoff_ms < 60000) c->backoff_ms *= 2;
++					}
++				}
++			}
++			if (c->state == NOSTR_RELAY_UP) {
++				up++;
++				pfds[nfds].fd = c->ws_sock;
++				pfds[nfds].events = ZSOCK_POLLIN;
++				pfds[nfds].revents = 0;
++				pmap[nfds] = i;
++				nfds++;
++
++				if (now - c->last_ping_ms >= WS_PING_INTERVAL) {
++					c->last_ping_ms = now;
++					if (websocket_send_msg(c->ws_sock, NULL, 0,
++							       WEBSOCKET_OPCODE_PING, true, true, 1000) < 0) {
++						close_relay(c);
++					}
++				}
++			}
++		}
++		g_stats.relays_up = up;
++
++		if (up > 0) {
++			drain_pub_queue(active_n);
++		}
++
++		if (nfds > 0) {
++			int prc = zsock_poll(pfds, nfds, 150);
++			if (prc > 0) {
++				for (int j = 0; j < nfds; j++) {
++					if (pfds[j].revents & (ZSOCK_POLLIN | ZSOCK_POLLERR | ZSOCK_POLLHUP)) {
++						handle_relay_rx(&g_conns[pmap[j]]);
++					}
++				}
++			}
++		} else {
++			k_msleep(250);
++		}
++	}
++}
++
++void nostr_pool_start(const struct BridgeConfig *cfg, struct k_event *ev_obj, uint32_t rx_bit,
++		      uint32_t (*now_unix_fn)(void), void (*set_unix_fn)(uint32_t))
++{
++	g_cfg = cfg;
++	g_rx_ev = ev_obj;
++	g_rx_bit = rx_bit;
++	g_now_unix_fn = now_unix_fn;
++	g_set_unix_fn = set_unix_fn;
++	uint8_t n = cfg ? cfg->relay_count : 0;
++	if (n > POOL_MAX_ACTIVE) n = POOL_MAX_ACTIVE;
++	g_stats.relays_total = n;
++	k_thread_create(&g_pool_thread, g_pool_stack, K_THREAD_STACK_SIZEOF(g_pool_stack),
++			pool_thread_fn, NULL, NULL, NULL,
++			K_PRIO_PREEMPT(8), 0, K_NO_WAIT);
++	k_thread_name_set(&g_pool_thread, "nostr_pool");
++}
++
++void nostr_pool_reload(void)
++{
++	atomic_set(&g_reload_req, 1);
++}
++
++bool nostr_pool_publish(const char *json, size_t len)
++{
++	if (!json || len == 0 || len >= NOSTR_MAX_EVENT_JSON) return false;
++	k_mutex_lock(&g_pub_lock, K_FOREVER);
++	uint8_t next = (uint8_t)((g_pub_head + 1) % NOSTR_PUB_QUEUE_LEN);
++	if (next == g_pub_tail) {
++		k_mutex_unlock(&g_pub_lock);
++		return false;
++	}
++	memcpy(g_pub_ring[g_pub_head], json, len);
++	g_pub_ring[g_pub_head][len] = '\0';
++	g_pub_len[g_pub_head] = (uint16_t)len;
++	g_pub_head = next;
++	k_mutex_unlock(&g_pub_lock);
++	return true;
++}
++
++size_t nostr_pool_pop_rx(char *out, size_t cap)
++{
++	if (!out || cap == 0) return 0;
++	k_mutex_lock(&g_rx_lock, K_FOREVER);
++	if (g_rx_head == g_rx_tail) {
++		k_mutex_unlock(&g_rx_lock);
++		return 0;
++	}
++	size_t len = g_rx_len[g_rx_tail];
++	if (len >= cap) len = cap - 1;
++	memcpy(out, g_rx_ring[g_rx_tail], len);
++	out[len] = '\0';
++	g_rx_tail = (uint8_t)((g_rx_tail + 1) % NOSTR_RX_QUEUE_LEN);
++	k_mutex_unlock(&g_rx_lock);
++	return len;
++}
++
++void nostr_pool_get_stats(struct nostr_pool_stats *out)
++{
++	if (out) *out = g_stats;
++}
++
++enum nostr_relay_state nostr_pool_relay_state(uint8_t idx)
++{
++	if (idx >= POOL_MAX_ACTIVE) return NOSTR_RELAY_IDLE;
++	return g_conns[idx].state;
++}
++
++const char *nostr_pool_relay_err(uint8_t idx)
++{
++	if (idx >= POOL_MAX_ACTIVE) return "";
++	return g_conns[idx].last_err;
++}
++
++const char *nostr_relay_state_str(enum nostr_relay_state st)
++{
++	switch (st) {
++	case NOSTR_RELAY_CONNECTING: return "connecting";
++	case NOSTR_RELAY_UP:         return "up";
++	case NOSTR_RELAY_DOWN:       return "down";
++	default:                     return "idle";
++	}
++}
+diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
+new file mode 100644
+index 0000000..3b3a2dd
+--- /dev/null
++++ b/zephcore/app/NostrPool.h
+@@ -0,0 +1,65 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * NostrPool — multi-relay wss:// WebSocket client thread for the standalone Nostr bridge.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <zephyr/kernel.h>
++
++#include "bridge_config.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#ifdef CONFIG_ESP_SPIRAM
++#define NOSTR_MAX_EVENT_JSON  1536
++#define NOSTR_PUB_QUEUE_LEN   24
++#define NOSTR_RX_QUEUE_LEN    24
++#else
++#define NOSTR_MAX_EVENT_JSON  1024
++#define NOSTR_PUB_QUEUE_LEN   8
++#define NOSTR_RX_QUEUE_LEN    8
++#endif
++
++enum nostr_relay_state {
++	NOSTR_RELAY_IDLE = 0,
++	NOSTR_RELAY_CONNECTING = 1,
++	NOSTR_RELAY_UP = 2,
++	NOSTR_RELAY_DOWN = 3,
++};
++
++struct nostr_pool_stats {
++	uint32_t tx_ok;
++	uint32_t tx_err;
++	uint32_t rx_events;
++	uint32_t reconnects;
++	uint8_t relays_up;
++	uint8_t relays_total;
++};
++
++/* Start the Nostr relay pool thread. Signals rx_bit on ev_obj when an incoming EVENT arrives. */
++void nostr_pool_start(const struct BridgeConfig *cfg, struct k_event *ev_obj, uint32_t rx_bit,
++		      uint32_t (*now_unix_fn)(void), void (*set_unix_fn)(uint32_t));
++
++/* Notify the pool that relay list / road_downlink / tls_verify changed (triggers reconnect). */
++void nostr_pool_reload(void);
++
++/* Enqueue a Nostr ["EVENT",{...}] JSON string to publish to all connected relays. Non-blocking. */
++bool nostr_pool_publish(const char *json, size_t len);
++
++/* Pop one incoming relay message (["EVENT",...]) into out. Returns length or 0 if empty. */
++size_t nostr_pool_pop_rx(char *out, size_t cap);
++
++/* Query pool stats and per-relay state. */
++void nostr_pool_get_stats(struct nostr_pool_stats *out);
++enum nostr_relay_state nostr_pool_relay_state(uint8_t idx);
++const char *nostr_pool_relay_err(uint8_t idx);
++const char *nostr_relay_state_str(enum nostr_relay_state st);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
+new file mode 100644
+index 0000000..600a6f2
+--- /dev/null
++++ b/zephcore/app/bridge_config.cpp
+@@ -0,0 +1,177 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * Persistent configuration for the standalone LibreTag Nostr bridge (LittleFS).
++ */
++#include "bridge_config.h"
++
++#include <lt_nostr.h>
++#include <zephyr/fs/fs.h>
++#include <zephyr/logging/log.h>
++#include <zephyr/random/random.h>
++#include <zephyr/sys/crc.h>
++#include <stdio.h>
++#include <string.h>
++
++LOG_MODULE_REGISTER(zephcore_bridge_cfg, CONFIG_ZEPHCORE_DATASTORE_LOG_LEVEL);
++
++static uint32_t calc_crc(const struct BridgeConfig *cfg)
++{
++	return crc32_ieee((const uint8_t *)cfg, offsetof(struct BridgeConfig, crc32));
++}
++
++static void generate_nsec(uint8_t nsec[32])
++{
++	uint8_t pk[32];
++	for (int tries = 0; tries < 16; tries++) {
++		sys_csrand_get(nsec, 32);
++		if (lt_secp_pubkey(nsec, pk)) {
++			return;
++		}
++	}
++	/* Fallback non-zero scalar if RNG somehow returned 0 */
++	memset(nsec, 0x42, 32);
++}
++
++void bridge_config_reset_relays(struct BridgeConfig *cfg)
++{
++	memset(cfg->relays, 0, sizeof(cfg->relays));
++	cfg->relay_count = 2;
++	strncpy(cfg->relays[0], "wss://nostr.cypherpunk.today", BRIDGE_RELAY_URL_LEN - 1);
++	strncpy(cfg->relays[1], "wss://relay.primal.net", BRIDGE_RELAY_URL_LEN - 1);
++}
++
++bool bridge_config_apply_preset(struct BridgeConfig *cfg, const char *name)
++{
++	if (!cfg || !name) return false;
++	if (strcmp(name, "sk") == 0 || strcmp(name, "hu") == 0) {
++		strncpy(cfg->preset, name, sizeof(cfg->preset) - 1);
++		cfg->freq_mhz = 869.618f;
++		cfg->bw_khz = 62.5f;
++		cfg->sf = 7;
++		cfg->cr = 5;
++		cfg->path_hash_size = 2;
++		return true;
++	}
++	if (strcmp(name, "cz") == 0) {
++		strncpy(cfg->preset, "cz", sizeof(cfg->preset) - 1);
++		cfg->freq_mhz = 869.432f;
++		cfg->bw_khz = 62.5f;
++		cfg->sf = 7;
++		cfg->cr = 5;
++		cfg->path_hash_size = 2;
++		return true;
++	}
++	if (strcmp(name, "eu") == 0 || strcmp(name, "de") == 0 || strcmp(name, "pl") == 0 ||
++	    strcmp(name, "ch") == 0) {
++		strncpy(cfg->preset, name, sizeof(cfg->preset) - 1);
++		cfg->freq_mhz = 869.618f;
++		cfg->bw_khz = 62.5f;
++		cfg->sf = 8;
++		cfg->cr = 8;
++		cfg->path_hash_size = (strcmp(name, "ch") == 0) ? 1 : 2;
++		return true;
++	}
++	if (strcmp(name, "nl") == 0) {
++		strncpy(cfg->preset, "nl", sizeof(cfg->preset) - 1);
++		cfg->freq_mhz = 869.618f;
++		cfg->bw_khz = 62.5f;
++		cfg->sf = 7;
++		cfg->cr = 5;
++		cfg->path_hash_size = 2;
++		return true;
++	}
++	return false;
++}
++
++void bridge_config_defaults(struct BridgeConfig *cfg)
++{
++	memset(cfg, 0, sizeof(*cfg));
++	cfg->magic = BRIDGE_CFG_MAGIC;
++	cfg->version = 1;
++	generate_nsec(cfg->nsec);
++	bridge_config_reset_relays(cfg);
++	bridge_config_apply_preset(cfg, "sk");
++#ifdef CONFIG_ZEPHCORE_DEFAULT_TX_POWER_DBM
++	cfg->tx_power_dbm = CONFIG_ZEPHCORE_DEFAULT_TX_POWER_DBM;
++#else
++	cfg->tx_power_dbm = 12;
++#endif
++	cfg->region_count = 1;
++	strncpy(cfg->regions[0], "sk", BRIDGE_REGION_NAME_LEN - 1);
++	cfg->road_uplink = true;
++	cfg->road_downlink = false;
++	cfg->lt2_open = true;
++	cfg->dm4x_uplink = true;
++	cfg->note_uplink = false;
++	cfg->tls_verify = false;
++	cfg->geo_enabled = false;
++	cfg->geo_radius_km = 40;
++	cfg->crc32 = calc_crc(cfg);
++}
++
++bool bridge_config_load(struct BridgeConfig *cfg, const char *base_path)
++{
++	char path[96];
++	snprintf(path, sizeof(path), "%s/bridge_cfg", base_path);
++
++	struct fs_file_t f;
++	fs_file_t_init(&f);
++	if (fs_open(&f, path, FS_O_READ) < 0) {
++		LOG_INF("No saved bridge_cfg, initializing defaults");
++		bridge_config_defaults(cfg);
++		bridge_config_save(cfg, base_path);
++		return false;
++	}
++
++	ssize_t n = fs_read(&f, cfg, sizeof(*cfg));
++	fs_close(&f);
++
++	if (n != (ssize_t)sizeof(*cfg) || cfg->magic != BRIDGE_CFG_MAGIC ||
++	    cfg->crc32 != calc_crc(cfg)) {
++		LOG_WRN("bridge_cfg invalid/corrupt, resetting to defaults");
++		bridge_config_defaults(cfg);
++		bridge_config_save(cfg, base_path);
++		return false;
++	}
++	return true;
++}
++
++bool bridge_config_save(const struct BridgeConfig *cfg_in, const char *base_path)
++{
++	struct BridgeConfig copy = *cfg_in;
++	copy.magic = BRIDGE_CFG_MAGIC;
++	copy.version = 1;
++	copy.crc32 = calc_crc(&copy);
++
++	char tmp[96], dst[96];
++	snprintf(tmp, sizeof(tmp), "%s/bridge_cfg.tmp", base_path);
++	snprintf(dst, sizeof(dst), "%s/bridge_cfg", base_path);
++
++	struct fs_file_t f;
++	fs_file_t_init(&f);
++	if (fs_open(&f, tmp, FS_O_CREATE | FS_O_TRUNC | FS_O_WRITE) < 0) {
++		LOG_ERR("Failed to open %s", tmp);
++		return false;
++	}
++	ssize_t n = fs_write(&f, &copy, sizeof(copy));
++	fs_sync(&f);
++	fs_close(&f);
++
++	if (n != (ssize_t)sizeof(copy)) {
++		fs_unlink(tmp);
++		return false;
++	}
++	fs_unlink(dst);
++	if (fs_rename(tmp, dst) < 0) {
++		LOG_ERR("Failed to rename %s -> %s", tmp, dst);
++		return false;
++	}
++	return true;
++}
++
++void bridge_config_wipe(const char *base_path)
++{
++	char path[96];
++	snprintf(path, sizeof(path), "%s/bridge_cfg", base_path);
++	fs_unlink(path);
++}
+diff --git a/zephcore/app/bridge_config.h b/zephcore/app/bridge_config.h
+new file mode 100644
+index 0000000..281f254
+--- /dev/null
++++ b/zephcore/app/bridge_config.h
+@@ -0,0 +1,73 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * Persistent configuration for the standalone LibreTag Nostr bridge (LittleFS).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define BRIDGE_CFG_MAGIC        0x4C544231u /* "LTB1" */
++#define BRIDGE_MAX_RELAYS       4
++#define BRIDGE_RELAY_URL_LEN    96
++#define BRIDGE_MAX_REGIONS      4
++#define BRIDGE_REGION_NAME_LEN  16
++
++struct BridgeConfig {
++	uint32_t magic;
++	uint32_t version;
++
++	/* Wi-Fi STA credentials (PSK is write-only on CLI) */
++	char wifi_ssid[33];
++	char wifi_psk[65];
++
++	/* Persistent bridge Nostr key (generated on first boot, never exported) */
++	uint8_t nsec[32];
++
++	/* Nostr relays (wss:// or ws://) */
++	uint8_t relay_count;
++	char relays[BRIDGE_MAX_RELAYS][BRIDGE_RELAY_URL_LEN];
++
++	/* MeshCore radio & flood scopes */
++	char preset[8];         /* e.g. "sk", "cz", "eu" */
++	float freq_mhz;
++	float bw_khz;
++	uint8_t sf;
++	uint8_t cr;
++	int8_t tx_power_dbm;    /* SX1262 drive dBm (Heltec V4.3: 12 ~= 22 dBm radiated, max 18) */
++	uint8_t path_hash_size; /* 1..3 (SK/HU/CZ = 2) */
++
++	uint8_t region_count;
++	char regions[BRIDGE_MAX_REGIONS][BRIDGE_REGION_NAME_LEN];
++
++	/* Feature switches */
++	bool road_uplink;       /* #roadstr 0x0150 mesh -> relays (default true) */
++	bool road_downlink;     /* #roadstr relays -> mesh (default false, requires geofence) */
++	bool lt2_open;          /* accept open (non-ACK) #libretag 4244 commands (default true) */
++	bool dm4x_uplink;       /* #nostr 0xFF4E dm4x.full -> relays (default true) */
++	bool note_uplink;       /* #nostr 0xFF4E note -> relays (default false) */
++	bool tls_verify;        /* TLS peer cert check (default false until CA bundle installed) */
++
++	/* Geofence for #roadstr downlink */
++	bool geo_enabled;
++	int32_t geo_lat_e6;
++	int32_t geo_lon_e6;
++	uint16_t geo_radius_km;
++
++	uint32_t crc32;
++};
++
++void bridge_config_defaults(struct BridgeConfig *cfg);
++void bridge_config_reset_relays(struct BridgeConfig *cfg);
++bool bridge_config_apply_preset(struct BridgeConfig *cfg, const char *name);
++bool bridge_config_load(struct BridgeConfig *cfg, const char *base_path);
++bool bridge_config_save(const struct BridgeConfig *cfg, const char *base_path);
++void bridge_config_wipe(const char *base_path);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+new file mode 100644
+index 0000000..8d3ffa9
+--- /dev/null
++++ b/zephcore/app/main_bridge.cpp
+@@ -0,0 +1,669 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * ZephCore Standalone LibreTag Nostr Bridge (Heltec WiFi LoRa 32 V4.3, ESP32-S3).
++ *
++ * Bridges #libretag (LT2 Quiet Mesh), #roadstr (0x0150), and #nostr (0xFF4E) directly
++ * over Wi-Fi + wss:// Nostr relays with no companion host.
++ * Configured over USB serial CLI (LibreTag Android app via USB-OTG or host CLI).
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <zephyr/drivers/uart.h>
++#include <zephyr/kernel.h>
++#include <zephyr/logging/log.h>
++#include <zephyr/net/net_if.h>
++#include <zephyr/net/net_mgmt.h>
++#include <zephyr/net/wifi_mgmt.h>
++#include <zephyr/sys/ring_buffer.h>
++
++#include <ZephyrWiFiStation.h>
++#include <adapters/clock/ZephyrRTCClock.h>
++#include <app/RepeaterDataStore.h>
++#include <helpers/NodePrefs.h>
++#include <src/RadioIncludes.h>
++#include <src/mesh_events.h>
++#include "../adapters/datastore/ZephyrFsFormat.h"
++
++#include "BridgeMesh.h"
++#include "NostrPool.h"
++#include "bridge_config.h"
++
++#define ZEPHCORE_USB_STACK \
++	(IS_ENABLED(CONFIG_USB_CDC_ACM) || IS_ENABLED(CONFIG_USBD_CDC_ACM_CLASS))
++
++LOG_MODULE_REGISTER(zephcore_bridge_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
++
++#define MESH_EVENT_NOSTR_RX  BIT(MESH_EVENT_ROLE_BASE)
++#define MESH_EVENT_TICK      BIT(MESH_EVENT_ROLE_BASE + 1)
++#define MESH_EVENT_ALL       (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | \
++			      MESH_EVENT_CLI_RX | MESH_EVENT_NOSTR_RX | MESH_EVENT_TICK)
++
++static struct k_event mesh_events;
++
++/* ========== USB serial CLI ========== */
++
++#define USB_RING_BUF_SIZE 512
++#define CLI_LINE_BUF_SIZE 256
++
++static const struct device *usb_dev;
++static uint8_t usb_ring_data[USB_RING_BUF_SIZE];
++static struct ring_buf usb_ring_buf;
++static char cli_line[CLI_LINE_BUF_SIZE];
++static uint16_t cli_line_idx;
++
++static void cli_print(const char *s)
++{
++	if (!usb_dev || !s) return;
++	while (*s) uart_poll_out(usb_dev, *s++);
++}
++
++static void cli_println(const char *s)
++{
++	cli_print(s);
++	cli_print("\r\n");
++}
++
++static void cli_uart_isr(const struct device *dev, void *user_data)
++{
++	ARG_UNUSED(user_data);
++	for (;;) {
++		uart_irq_update(dev);
++		if (uart_irq_is_pending(dev) <= 0) break;
++		if (uart_irq_rx_ready(dev)) {
++			uint8_t buf[64];
++			int n = uart_fifo_read(dev, buf, sizeof(buf));
++			if (n > 0) {
++				ring_buf_put(&usb_ring_buf, buf, n);
++				k_event_post(&mesh_events, MESH_EVENT_CLI_RX);
++			}
++		}
++	}
++}
++
++/* ========== Global instances ========== */
++
++static mesh::ZephyrBoard s_board;
++static mesh::ZephyrMillisecondClock s_ms_clock;
++static mesh::ZephyrRTCClock s_rtc_clock;
++
++static const struct device *const lora_dev = DEVICE_DT_GET(DT_ALIAS(lora0));
++static mesh::LoRaRadio lora_radio(lora_dev, s_board);
++static mesh::BridgeMesh bridge_mesh(lora_radio, s_ms_clock, s_rtc_clock);
++static RepeaterDataStore data_store;
++static NodePrefs s_prefs;
++static struct BridgeConfig s_cfg;
++static atomic_t s_clock_synced = ATOMIC_INIT(0);
++
++static void sync_prefs_from_cfg(void)
++{
++	s_prefs.freq = s_cfg.freq_mhz;
++	s_prefs.bw = s_cfg.bw_khz;
++	s_prefs.sf = s_cfg.sf;
++	s_prefs.cr = s_cfg.cr;
++	s_prefs.tx_power_dbm = s_cfg.tx_power_dbm;
++}
++
++static void lora_rx_callback(void *user_data)
++{
++	ARG_UNUSED(user_data);
++	k_event_post(&mesh_events, MESH_EVENT_LORA_RX);
++}
++
++static void lora_tx_callback(void *user_data)
++{
++	ARG_UNUSED(user_data);
++	k_event_post(&mesh_events, MESH_EVENT_LORA_TX_DONE);
++}
++
++static void tick_timer_fn(struct k_timer *timer)
++{
++	ARG_UNUSED(timer);
++	k_event_post(&mesh_events, MESH_EVENT_TICK);
++}
++
++K_TIMER_DEFINE(tick_timer, tick_timer_fn, NULL);
++
++static uint32_t bridge_now_unix(void)
++{
++	uint32_t t = s_rtc_clock.getCurrentTime();
++	return (t > 1700000000u) ? t : 0u;
++}
++
++static void time_sync_cb(uint32_t unix_ts)
++{
++	s_rtc_clock.setCurrentTime(unix_ts);
++	atomic_set(&s_clock_synced, 1);
++	LOG_INF("Clock synced via SNTP: %u", unix_ts);
++}
++
++static void cli_reboot_work_fn(struct k_work *work)
++{
++	ARG_UNUSED(work);
++	s_board.reboot();
++}
++
++static K_WORK_DELAYABLE_DEFINE(cli_reboot_work, cli_reboot_work_fn);
++
++/* ========== Wi-Fi scan (for LibreTag Android app Wi-Fi picker) ========== */
++
++static struct net_mgmt_event_callback s_scan_cb;
++static K_SEM_DEFINE(s_scan_sem, 0, 1);
++static uint16_t s_scan_count;
++
++static void wifi_scan_handler(struct net_mgmt_event_callback *cb,
++			      uint64_t mgmt_event, struct net_if *iface)
++{
++	ARG_UNUSED(iface);
++	if (mgmt_event == NET_EVENT_WIFI_SCAN_RESULT) {
++		const struct wifi_scan_result *r = (const struct wifi_scan_result *)cb->info;
++		if (r && r->ssid_length > 0) {
++			char ssid[33];
++			size_t sl = r->ssid_length < 32 ? r->ssid_length : 32;
++			memcpy(ssid, r->ssid, sl);
++			ssid[sl] = '\0';
++			const char *sec = (r->security == WIFI_SECURITY_TYPE_NONE) ? "open" : "wpa";
++			char line[96];
++			snprintf(line, sizeof(line), "AP %d %s %s", (int)r->rssi, sec, ssid);
++			cli_println(line);
++			s_scan_count++;
++		}
++	} else if (mgmt_event == NET_EVENT_WIFI_SCAN_DONE) {
++		k_sem_give(&s_scan_sem);
++	}
++}
++
++static void do_wifi_scan(void)
++{
++	struct net_if *iface = net_if_get_default();
++	if (!iface) {
++		cli_println("ERR no wifi interface");
++		return;
++	}
++	s_scan_count = 0;
++	k_sem_reset(&s_scan_sem);
++	net_mgmt_init_event_callback(&s_scan_cb, wifi_scan_handler,
++				     NET_EVENT_WIFI_SCAN_RESULT | NET_EVENT_WIFI_SCAN_DONE);
++	net_mgmt_add_event_callback(&s_scan_cb);
++	int rc = net_mgmt(NET_REQUEST_WIFI_SCAN, iface, NULL, 0);
++	if (rc != 0) {
++		net_mgmt_del_event_callback(&s_scan_cb);
++		cli_println("ERR wifi scan failed");
++		return;
++	}
++	k_sem_take(&s_scan_sem, K_SECONDS(8));
++	net_mgmt_del_event_callback(&s_scan_cb);
++	char end_line[32];
++	snprintf(end_line, sizeof(end_line), "END %u", (unsigned)s_scan_count);
++	cli_println(end_line);
++}
++
++/* ========== CLI command parser ========== */
++
++static void cmd_status(void)
++{
++	char line[192], ip[32];
++	if (!zc_wifi_station_ip(ip, sizeof(ip))) strcpy(ip, "none");
++
++	const char *wstate = "unconfigured";
++	if (s_cfg.wifi_ssid[0]) {
++		wstate = zc_wifi_station_is_connected() ? "connected" : "disconnected";
++	}
++
++	struct nostr_pool_stats ps;
++	nostr_pool_get_stats(&ps);
++
++	uint32_t now = bridge_now_unix();
++
++	snprintf(line, sizeof(line), "LIBRETAG BRIDGE %s", bridge_mesh.bridgeId16());
++	cli_println(line);
++	snprintf(line, sizeof(line), "npub %s", bridge_mesh.bridgeNpub());
++	cli_println(line);
++	snprintf(line, sizeof(line), "wifi %s ssid=%s ip=%s",
++		 wstate, s_cfg.wifi_ssid[0] ? s_cfg.wifi_ssid : "-", ip);
++	cli_println(line);
++	snprintf(line, sizeof(line), "clock %s %lu",
++		 now ? "synced" : "unsynced", (unsigned long)now);
++	cli_println(line);
++	snprintf(line, sizeof(line), "relays %u/%u",
++		 (unsigned)ps.relays_up, (unsigned)ps.relays_total);
++	cli_println(line);
++	snprintf(line, sizeof(line), "radio %s %.3f %.1f %u %u tx=%d",
++		 s_cfg.preset, (double)s_cfg.freq_mhz, (double)s_cfg.bw_khz,
++		 (unsigned)s_cfg.sf, (unsigned)s_cfg.cr, (int)s_cfg.tx_power_dbm);
++	cli_println(line);
++
++	size_t o = (size_t)snprintf(line, sizeof(line), "regions ");
++	for (uint8_t i = 0; i < s_cfg.region_count && i < BRIDGE_MAX_REGIONS; i++) {
++		o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s",
++				      i ? "," : "", s_cfg.regions[i]);
++	}
++	cli_println(line);
++
++	snprintf(line, sizeof(line), "road uplink=%s downlink=%s lt2_open=%s dm4x=%s note=%s tls=%s",
++		 s_cfg.road_uplink ? "on" : "off",
++		 s_cfg.road_downlink ? "on" : "off",
++		 s_cfg.lt2_open ? "on" : "off",
++		 s_cfg.dm4x_uplink ? "on" : "off",
++		 s_cfg.note_uplink ? "on" : "off",
++		 s_cfg.tls_verify ? "on" : "off");
++	cli_println(line);
++
++	if (s_cfg.geo_enabled) {
++		snprintf(line, sizeof(line), "geo %.6f,%.6f,%u",
++			 (double)s_cfg.geo_lat_e6 / 1e6,
++			 (double)s_cfg.geo_lon_e6 / 1e6,
++			 (unsigned)s_cfg.geo_radius_km);
++	} else {
++		strcpy(line, "geo off");
++	}
++	cli_println(line);
++
++	snprintf(line, sizeof(line), "uptime %lu", (unsigned long)(k_uptime_get() / 1000));
++	cli_println(line);
++}
++
++static void cmd_stats(void)
++{
++	char line[192];
++	const mesh::BridgeStats &st = bridge_mesh.stats();
++	struct nostr_pool_stats ps;
++	nostr_pool_get_stats(&ps);
++
++	snprintf(line, sizeof(line), "lt_rx reports=%lu direct=%lu flood=%lu",
++		 (unsigned long)st.lt_rx_reports, (unsigned long)st.lt_rx_direct,
++		 (unsigned long)st.lt_rx_flood);
++	cli_println(line);
++	snprintf(line, sizeof(line), "lt_tx acks=%lu cmds=%lu fallbacks=%lu",
++		 (unsigned long)st.lt_tx_acks, (unsigned long)st.lt_tx_cmds,
++		 (unsigned long)st.lt_tx_fallbacks);
++	cli_println(line);
++	snprintf(line, sizeof(line), "road rx=%lu tx=%lu nostr_rx=%lu",
++		 (unsigned long)st.road_rx, (unsigned long)st.road_tx,
++		 (unsigned long)st.nostr_rx);
++	cli_println(line);
++	snprintf(line, sizeof(line), "mailbox=%lu locks=%lu announce=%lu",
++		 (unsigned long)st.mb_entries, (unsigned long)st.mb_locks,
++		 (unsigned long)st.announcements);
++	cli_println(line);
++	snprintf(line, sizeof(line), "pool ok=%lu err=%lu rx=%lu reconnects=%lu",
++		 (unsigned long)ps.tx_ok, (unsigned long)ps.tx_err,
++		 (unsigned long)ps.rx_events, (unsigned long)ps.reconnects);
++	cli_println(line);
++}
++
++/* Parse optional quoted token from *p; returns token length. */
++static size_t next_token(const char **p, char *out, size_t cap)
++{
++	const char *s = *p;
++	while (*s == ' ' || *s == '\t') s++;
++	if (!*s) {
++		*p = s;
++		out[0] = '\0';
++		return 0;
++	}
++	size_t o = 0;
++	if (*s == '"') {
++		s++;
++		while (*s && *s != '"' && o + 1 < cap) {
++			if (*s == '\\' && s[1]) s++;
++			out[o++] = *s++;
++		}
++		if (*s == '"') s++;
++	} else {
++		while (*s && *s != ' ' && *s != '\t' && o + 1 < cap) {
++			out[o++] = *s++;
++		}
++	}
++	out[o] = '\0';
++	*p = s;
++	return o;
++}
++
++static void handle_cli_line(const char *cmd)
++{
++	while (*cmd == ' ' || *cmd == '\t') cmd++;
++	if (!*cmd) return;
++
++	if (strcmp(cmd, "help") == 0) {
++		cli_println("status | version | stats | reboot | factory-reset");
++		cli_println("wifi scan | wifi set <ssid> [psk] | wifi clear");
++		cli_println("relay list | relay add <wss://...> | relay del <idx> | relay reset");
++		cli_println("radio preset <sk|cz|eu|hu|de|pl|ch|nl> | radio txpower <2..18>");
++		cli_println("region set <r1> [r2 ...]");
++		cli_println("road uplink <on|off> | road downlink <on|off> | geo set <lat> <lon> [km] | geo clear");
++		cli_println("lt2 open <on|off> | dm4x <on|off> | note <on|off> | tls verify <on|off>");
++		return;
++	}
++	if (strcmp(cmd, "status") == 0) {
++		cmd_status();
++		return;
++	}
++	if (strcmp(cmd, "version") == 0) {
++		char line[128];
++		snprintf(line, sizeof(line), "LibreTag Bridge fw=%s board=%s",
++			 FIRMWARE_VERSION,
++#ifdef CONFIG_ZEPHCORE_BOARD_NAME
++			 CONFIG_ZEPHCORE_BOARD_NAME
++#else
++			 "esp32s3"
++#endif
++		);
++		cli_println(line);
++		return;
++	}
++	if (strcmp(cmd, "stats") == 0) {
++		cmd_stats();
++		return;
++	}
++	if (strcmp(cmd, "wifi scan") == 0) {
++		do_wifi_scan();
++		return;
++	}
++	if (strncmp(cmd, "wifi set ", 9) == 0) {
++		const char *p = cmd + 9;
++		char ssid[33], psk[65];
++		if (!next_token(&p, ssid, sizeof(ssid))) {
++			cli_println("ERR usage: wifi set <ssid> [psk]");
++			return;
++		}
++		next_token(&p, psk, sizeof(psk));
++		strncpy(s_cfg.wifi_ssid, ssid, sizeof(s_cfg.wifi_ssid) - 1);
++		s_cfg.wifi_ssid[sizeof(s_cfg.wifi_ssid) - 1] = '\0';
++		strncpy(s_cfg.wifi_psk, psk, sizeof(s_cfg.wifi_psk) - 1);
++		s_cfg.wifi_psk[sizeof(s_cfg.wifi_psk) - 1] = '\0';
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		zc_wifi_station_reconnect();
++		cli_println("OK wifi saved");
++		return;
++	}
++	if (strcmp(cmd, "wifi clear") == 0) {
++		s_cfg.wifi_ssid[0] = '\0';
++		s_cfg.wifi_psk[0] = '\0';
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		zc_wifi_station_reconnect();
++		cli_println("OK wifi cleared");
++		return;
++	}
++	if (strcmp(cmd, "relay list") == 0) {
++		for (uint8_t i = 0; i < s_cfg.relay_count && i < BRIDGE_MAX_RELAYS; i++) {
++			char line[180];
++			const char *err = nostr_pool_relay_err(i);
++			if (err && err[0]) {
++				snprintf(line, sizeof(line), "RELAY %u %s %s (%s)", (unsigned)i,
++					 nostr_relay_state_str(nostr_pool_relay_state(i)),
++					 s_cfg.relays[i], err);
++			} else {
++				snprintf(line, sizeof(line), "RELAY %u %s %s", (unsigned)i,
++					 nostr_relay_state_str(nostr_pool_relay_state(i)),
++					 s_cfg.relays[i]);
++			}
++			cli_println(line);
++		}
++		char end_line[24];
++		snprintf(end_line, sizeof(end_line), "END %u", (unsigned)s_cfg.relay_count);
++		cli_println(end_line);
++		return;
++	}
++	if (strncmp(cmd, "relay add ", 10) == 0) {
++		const char *url = cmd + 10;
++		if (s_cfg.relay_count >= BRIDGE_MAX_RELAYS) {
++			cli_println("ERR relay list full");
++			return;
++		}
++		if (strncmp(url, "wss://", 6) != 0 && strncmp(url, "ws://", 5) != 0) {
++			cli_println("ERR url must start with wss:// or ws://");
++			return;
++		}
++		strncpy(s_cfg.relays[s_cfg.relay_count], url, BRIDGE_RELAY_URL_LEN - 1);
++		s_cfg.relay_count++;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK relay added");
++		return;
++	}
++	if (strncmp(cmd, "relay del ", 10) == 0) {
++		long idx = strtol(cmd + 10, NULL, 10);
++		if (idx < 0 || idx >= s_cfg.relay_count) {
++			cli_println("ERR bad index");
++			return;
++		}
++		for (uint8_t i = (uint8_t)idx; i + 1 < s_cfg.relay_count; i++) {
++			memcpy(s_cfg.relays[i], s_cfg.relays[i + 1], BRIDGE_RELAY_URL_LEN);
++		}
++		s_cfg.relay_count--;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK relay removed");
++		return;
++	}
++	if (strcmp(cmd, "relay reset") == 0) {
++		bridge_config_reset_relays(&s_cfg);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK relays reset");
++		return;
++	}
++	if (strncmp(cmd, "radio preset ", 13) == 0) {
++		if (!bridge_config_apply_preset(&s_cfg, cmd + 13)) {
++			cli_println("ERR unknown preset");
++			return;
++		}
++		sync_prefs_from_cfg();
++		bridge_mesh.applyRadioConfig();
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK radio preset applied");
++		return;
++	}
++	if (strncmp(cmd, "radio txpower ", 14) == 0) {
++		long pwr = strtol(cmd + 14, NULL, 10);
++		if (pwr < 2 || pwr > 18) {
++			cli_println("ERR txpower range 2..18");
++			return;
++		}
++		s_cfg.tx_power_dbm = (int8_t)pwr;
++		sync_prefs_from_cfg();
++		bridge_mesh.applyRadioConfig();
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK txpower set");
++		return;
++	}
++	if (strncmp(cmd, "region set ", 11) == 0) {
++		const char *p = cmd + 11;
++		char tok[BRIDGE_REGION_NAME_LEN];
++		uint8_t n = 0;
++		while (n < BRIDGE_MAX_REGIONS && next_token(&p, tok, sizeof(tok))) {
++			strncpy(s_cfg.regions[n], tok, BRIDGE_REGION_NAME_LEN - 1);
++			s_cfg.regions[n][BRIDGE_REGION_NAME_LEN - 1] = '\0';
++			n++;
++		}
++		if (n == 0) {
++			cli_println("ERR usage: region set <r1> [r2 ...]");
++			return;
++		}
++		s_cfg.region_count = n;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK regions saved");
++		return;
++	}
++	if (strncmp(cmd, "road uplink ", 12) == 0) {
++		s_cfg.road_uplink = (strcmp(cmd + 12, "on") == 0);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK");
++		return;
++	}
++	if (strncmp(cmd, "road downlink ", 14) == 0) {
++		bool en = (strcmp(cmd + 14, "on") == 0);
++		if (en && !s_cfg.geo_enabled) {
++			cli_println("ERR set geofence first (geo set <lat> <lon> [km])");
++			return;
++		}
++		s_cfg.road_downlink = en;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK");
++		return;
++	}
++	if (strncmp(cmd, "geo set ", 8) == 0) {
++		double lat = 0.0, lon = 0.0;
++		unsigned km = 40;
++		int m = sscanf(cmd + 8, "%lf %lf %u", &lat, &lon, &km);
++		if (m < 2 || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 || km == 0 || km > 200) {
++			cli_println("ERR usage: geo set <lat> <lon> [km]");
++			return;
++		}
++		s_cfg.geo_lat_e6 = (int32_t)(lat * 1e6);
++		s_cfg.geo_lon_e6 = (int32_t)(lon * 1e6);
++		s_cfg.geo_radius_km = (uint16_t)km;
++		s_cfg.geo_enabled = true;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		if (s_cfg.road_downlink) nostr_pool_reload();
++		cli_println("OK geo saved");
++		return;
++	}
++	if (strcmp(cmd, "geo clear") == 0) {
++		s_cfg.geo_enabled = false;
++		s_cfg.road_downlink = false;
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK geo cleared");
++		return;
++	}
++	if (strncmp(cmd, "lt2 open ", 9) == 0) {
++		s_cfg.lt2_open = (strcmp(cmd + 9, "on") == 0);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK");
++		return;
++	}
++	if (strncmp(cmd, "dm4x ", 5) == 0) {
++		s_cfg.dm4x_uplink = (strcmp(cmd + 5, "on") == 0);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK");
++		return;
++	}
++	if (strncmp(cmd, "note ", 5) == 0) {
++		s_cfg.note_uplink = (strcmp(cmd + 5, "on") == 0);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		cli_println("OK");
++		return;
++	}
++	if (strncmp(cmd, "tls verify ", 11) == 0) {
++		s_cfg.tls_verify = (strcmp(cmd + 11, "on") == 0);
++		bridge_config_save(&s_cfg, data_store.getBasePath());
++		nostr_pool_reload();
++		cli_println("OK");
++		return;
++	}
++	if (strcmp(cmd, "reboot") == 0) {
++		cli_println("OK rebooting");
++		k_work_schedule(&cli_reboot_work, K_MSEC(400));
++		return;
++	}
++	if (strcmp(cmd, "factory-reset") == 0) {
++		bridge_config_wipe(data_store.getBasePath());
++		cli_println("OK wiped, rebooting");
++		k_work_schedule(&cli_reboot_work, K_MSEC(400));
++		return;
++	}
++
++	cli_println("ERR unknown command (try help)");
++}
++
++static void process_cli_rx(void)
++{
++	uint8_t byte;
++	while (ring_buf_get(&usb_ring_buf, &byte, 1) == 1) {
++		if (byte == '\r' || byte == '\n') {
++			if (cli_line_idx > 0) {
++				cli_line[cli_line_idx] = '\0';
++				cli_print("\r\n");
++				handle_cli_line(cli_line);
++				cli_line_idx = 0;
++			}
++		} else if (byte == '\b' || byte == 0x7F) {
++			if (cli_line_idx > 0) {
++				cli_line_idx--;
++				cli_print("\b \b");
++			}
++		} else if (byte >= 0x20 && byte < 0x7F && cli_line_idx < CLI_LINE_BUF_SIZE - 1) {
++			cli_line[cli_line_idx++] = (char)byte;
++			if (usb_dev) uart_poll_out(usb_dev, byte);
++		}
++	}
++}
++
++/* ========== main() ========== */
++
++int main(void)
++{
++	k_sleep(K_MSEC(1500));
++	LOG_INF("=== LibreTag Standalone Nostr Bridge starting ===");
++
++	if (!data_store.begin()) {
++		LOG_WRN("LittleFS mount failed — formatting");
++		zephcore_fs_format_all(nullptr);
++		data_store.begin();
++	}
++
++	bridge_config_load(&s_cfg, data_store.getBasePath());
++	initNodePrefs(&s_prefs);
++	sync_prefs_from_cfg();
++	if (!data_store.hasRoleData()) {
++		data_store.savePrefs(s_prefs);
++	}
++
++	k_event_init(&mesh_events);
++	lora_radio.setRxCallback(lora_rx_callback, nullptr);
++	lora_radio.setTxDoneCallback(lora_tx_callback, nullptr);
++	lora_radio.setPrefs(&s_prefs);
++
++	bridge_mesh.begin(&s_cfg);
++
++#if ZEPHCORE_USB_STACK && DT_HAS_COMPAT_STATUS_OKAY(zephyr_cdc_acm_uart)
++	usb_dev = DEVICE_DT_GET_ONE(zephyr_cdc_acm_uart);
++#else
++	usb_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
++#endif
++	if (device_is_ready(usb_dev)) {
++		ring_buf_init(&usb_ring_buf, sizeof(usb_ring_data), usb_ring_data);
++		uart_irq_callback_set(usb_dev, cli_uart_isr);
++		uart_irq_rx_enable(usb_dev);
++		LOG_INF("USB CLI ready: %s", usb_dev->name);
++	} else {
++		usb_dev = nullptr;
++	}
++
++	/* Start Wi-Fi STA + SNTP (non-blocking) */
++	zc_wifi_station_start(s_cfg.wifi_ssid, s_cfg.wifi_psk, time_sync_cb, false);
++
++	/* Start Nostr wss:// relay pool */
++	nostr_pool_start(&s_cfg, &mesh_events, MESH_EVENT_NOSTR_RX, bridge_now_unix, time_sync_cb);
++
++	k_timer_start(&tick_timer, K_MSEC(250), K_MSEC(250));
++
++	static char rx_json[NOSTR_MAX_EVENT_JSON];
++	for (;;) {
++		uint32_t ev = k_event_wait(&mesh_events, MESH_EVENT_ALL, false, K_FOREVER);
++		k_event_clear(&mesh_events, ev);
++
++		if (ev & (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE)) {
++			bridge_mesh.loop();
++		}
++		if (ev & MESH_EVENT_NOSTR_RX) {
++			size_t n;
++			while ((n = nostr_pool_pop_rx(rx_json, sizeof(rx_json))) > 0) {
++				bridge_mesh.onNostrMessage(rx_json, n);
++			}
++			bridge_mesh.loop();
++		}
++		if (ev & MESH_EVENT_CLI_RX) {
++			process_cli_rx();
++		}
++		if (ev & MESH_EVENT_TICK) {
++			bridge_mesh.tick();
++			bridge_mesh.loop();
++		}
++	}
++	return 0;
++}
+diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
+new file mode 100644
+index 0000000..d1e04d5
+--- /dev/null
++++ b/zephcore/boards/common/nostr_bridge.conf
+@@ -0,0 +1,78 @@
++# SPDX-License-Identifier: MIT
++# Standalone MeshCore <-> Nostr bridge role (Heltec WiFi LoRa 32 V4.3, ESP32-S3 + PSRAM).
++# Bridges #libretag (LT2 Quiet Mesh), #roadstr (0x0150), and #nostr (dm4x.full / dm4.full / note).
++# Configured over USB serial CLI (LibreTag Android app via USB-OTG or host CLI) and stored in LittleFS.
++#
++# Build example:
++#   west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- \
++#     -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
++
++CONFIG_ZEPHCORE_ROLE_NOSTR_BRIDGE=y
++CONFIG_LIBRETAG_NOSTR=y
++
++# No BLE — keeps RAM and 2.4 GHz radio free for Wi-Fi + TLS
++CONFIG_BT=n
++CONFIG_ENTROPY_GENERATOR=y
++
++# =========================================================
++# IPv4 networking stack (WiFi STA client mode)
++# =========================================================
++CONFIG_NETWORKING=y
++CONFIG_NET_IPV4=y
++CONFIG_NET_IPV6=n
++CONFIG_NET_TCP=y
++CONFIG_NET_UDP=y
++CONFIG_NET_SOCKETS=y
++CONFIG_NET_SOCKETS_SOCKOPT_TLS=y
++CONFIG_NET_SOCKETS_TLS_MAX_CONTEXTS=4
++CONFIG_NET_MAX_CONTEXTS=10
++CONFIG_NET_MGMT=y
++CONFIG_NET_MGMT_EVENT=y
++CONFIG_NET_MGMT_EVENT_INFO=y
++CONFIG_NET_MGMT_EVENT_STACK_SIZE=4096
++CONFIG_DNS_RESOLVER=y
++CONFIG_DNS_SERVER_IP_ADDRESSES=y
++
++# WiFi STA (client)
++CONFIG_WIFI=y
++CONFIG_NET_L2_WIFI_MGMT=y
++CONFIG_NET_L2_ETHERNET=y
++CONFIG_NET_DHCPV4=y
++
++# WebSocket client (for wss:// Nostr relays)
++CONFIG_HTTP_CLIENT=y
++CONFIG_WEBSOCKET_CLIENT=y
++CONFIG_WEBSOCKET_MAX_CONTEXTS=4
++
++# =========================================================
++# mbedTLS (up to 3 concurrent wss:// Nostr relays)
++# =========================================================
++CONFIG_MBEDTLS=y
++CONFIG_MBEDTLS_BUILTIN=y
++CONFIG_MBEDTLS_ENABLE_HEAP=y
++CONFIG_MBEDTLS_HEAP_SIZE=98304
++CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
++CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048
++CONFIG_MBEDTLS_SSL_SERVER_NAME_INDICATION=y
++CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256=y
++CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256=y
++CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384=y
++CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384=y
++CONFIG_PSA_WANT_ALG_SHA_384=y
++CONFIG_PSA_WANT_ECC_SECP_R1_384=y
++
++# =========================================================
++# SNTP time synchronization after WiFi connect
++# =========================================================
++CONFIG_SNTP=y
++
++# =========================================================
++# Stack / heap sizing
++# =========================================================
++CONFIG_MAIN_STACK_SIZE=8192
++CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096
++CONFIG_NET_RX_STACK_SIZE=2048
++CONFIG_HEAP_MEM_POOL_SIZE=65536
++
++# USB serial for CLI (ESP32-S3 uses native USB-Serial/JTAG, not CDC ACM)
++CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT=n

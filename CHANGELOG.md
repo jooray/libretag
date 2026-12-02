@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.14.6: interface and web app fixes
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.4 (unchanged) |
+| Android app | 0.14.6 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.1 |
+
+Guard alarms put Lost and Open in map first; replacing a waiting command and stopping Lost mode now ask first; already-sent commands can be cancelled to stop retries; Bluetooth scan is reachable from the tag menu and during Lost mode; Why card findings carry their action buttons; calm diagnoses suppress contradictory "reports missed" / "Overdue" lines and map warning rings; scanning a shared tag is reachable from the app menu and Add tag; notifications use full position summaries (including Wi-Fi fixes and repeater estimates); Connections updates reactively instead of rebuilding every 2 seconds. The web app (`pwa/` 0.5.1) catches up on both-form flood ACKs for moved tags (0.14.3), deliberate-boot filtering in restart detection (0.14.4), inferred Track intervals (0.14.5), and the command and guard-alarm fixes above. Release notes: `docs/release-notes/app-0.14.6.md`.
+
 ## 0.14.5: Czech kraje
 
 | Part | Version |

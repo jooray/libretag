@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 27 Nov 2026 17:33:02 +0100
-Subject: [PATCH 49/53] tracker 0.10.1: field test 2026-11-27. Console track
+Subject: [PATCH 49/55] tracker 0.10.1: field test 2026-11-27. Console track
  reports at once; a Track or Lost that ran out ends before the report is built
  (the report says IDLE with the IDLE next_in); the TRACK/LOST interval runs
  wake-up to wake-up

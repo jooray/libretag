@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 2 Dec 2026 23:17:02 +0100
+Subject: [PATCH 55/55] Raise 4244 REQ limit to 120, MB_CAP 64/128, add 38244
+ expiration
+
+---
+ zephcore/app/BridgeMesh.cpp | 4 ++--
+ zephcore/app/BridgeMesh.h   | 4 ++--
+ zephcore/app/NostrPool.cpp  | 6 +++---
+ 3 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 72d9fd6..9643a94 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -742,8 +742,8 @@ void BridgeMesh::publishAnnouncement(bool radio_up)
+ 					      ",[\"region\",\"%s\"]", _cfg->regions[i]);
+ 		}
+ 	}
+-	snprintf(tags + o, sizeof(tags) - o, ",[\"radio\",\"%s\",\"%lu\"]]",
+-		 radio_up ? "up" : "down", (unsigned long)now);
++	snprintf(tags + o, sizeof(tags) - o, ",[\"radio\",\"%s\",\"%lu\"],[\"expiration\",\"%lu\"]]",
++		 radio_up ? "up" : "down", (unsigned long)now, (unsigned long)(now + 7u * 86400u));
+ 
+ 	char json[NOSTR_MAX_EVENT_JSON];
+ 	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_ANNOUNCE,
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index d59dd7c..00d8c8d 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -93,9 +93,9 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t payload_len;
+ 	};
+ #ifdef CONFIG_ESP_SPIRAM
+-	static constexpr size_t MB_CAP = 64;
++	static constexpr size_t MB_CAP = 128;
+ #else
+-	static constexpr size_t MB_CAP = 32;
++	static constexpr size_t MB_CAP = 64;
+ #endif
+ 	MailboxEntry _mb[MB_CAP];
+ 
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index e5f45a8..995286e 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -143,9 +143,9 @@ static void send_subscriptions(struct relay_conn *c)
+ 
+ 	char req[340];
+ 	int n = snprintf(req, sizeof(req),
+-		"[\"REQ\",\"lt2\",{\"kinds\":[4244],\"since\":%lu,\"limit\":20},"
+-		"{\"kinds\":[5],\"#k\":[\"4244\"],\"since\":%lu,\"limit\":20},"
+-		"{\"kinds\":[24244],\"since\":%lu,\"limit\":20}]",
++		"[\"REQ\",\"lt2\",{\"kinds\":[4244],\"since\":%lu,\"limit\":120},"
++		"{\"kinds\":[5],\"#k\":[\"4244\"],\"since\":%lu,\"limit\":50},"
++		"{\"kinds\":[24244],\"since\":%lu,\"limit\":30}]",
+ 		(unsigned long)since_48h, (unsigned long)since_48h, (unsigned long)since_60s);
+ 	if (n > 0 && (size_t)n < sizeof(req)) {
+ 		websocket_send_msg(c->ws_sock, (const uint8_t *)req, (size_t)n,

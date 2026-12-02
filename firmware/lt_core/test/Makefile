@@ -7,7 +7,7 @@ SECP_DEFS = -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_S
             -DECMULT_WINDOW_SIZE=8 -DCOMB_BLOCKS=11 -DCOMB_TEETH=6
 SECP_SRC = $(SECP)/src/secp256k1.c $(SECP)/src/precomputed_ecmult.c $(SECP)/src/precomputed_ecmult_gen.c
 
-all: host_test nostr_test region_test qm_test link_test
+all: host_test nostr_test region_test qm_test link_test bridge_test
 
 host_test: host_test.c openssl_hooks.c ../lt_core.c ../lt_core.h lt2_vectors.h
 	$(CC) $(CFLAGS) -o $@ host_test.c openssl_hooks.c ../lt_core.c $(LDFLAGS) -lm
@@ -34,14 +34,19 @@ qm_test: qm_test.c openssl_hooks.c ../lt_core.c ../lt_core.h ../lt_region.c ../l
 link_test: link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c ../lt_core.h
 	$(CC) $(CFLAGS) -o $@ link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c $(LDFLAGS) -lm
 
+bridge_test: bridge_test.c openssl_hooks.c ../lt_bridge_core.c ../lt_bridge_core.h ../lt_road.c ../lt_road.h ../lt_nostr.c ../lt_core.c ../lt_secp_libsecp256k1.c secp256k1.o
+	$(CC) $(CFLAGS) -I$(SECP)/include -lm -o $@ bridge_test.c openssl_hooks.c ../lt_bridge_core.c ../lt_road.c ../lt_nostr.c ../lt_core.c \
+	    ../lt_secp_libsecp256k1.c secp256k1.o $(LDFLAGS)
+
 test: all
 	./host_test
 	./qm_test
 	./link_test
 	./nostr_test
 	./region_test
+	./bridge_test
 
 clean:
-	rm -f host_test nostr_test region_test qm_test link_test *.o
+	rm -f host_test nostr_test region_test qm_test link_test bridge_test *.o
 
 .PHONY: all test clean

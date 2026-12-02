@@ -66,10 +66,13 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
     private val bigPlate = PlateDrawable(ctx, ctx.col(R.color.plate_bg), ctx.col(R.color.plate))
     private val bigText = ctx.text(R.style.TextAppearance_LibreTag_BigStatus).apply { compoundDrawablePadding = dp(10) }
     private val bigSub = ctx.text(R.style.TextAppearance_LibreTag_Status)
-    /** a guard alarm: re-arm at the newest fix, or stop guarding (both end the alarm) */
+    /** a guard alarm: Lost and Open in map first; Stop guarding and Guard new spot quieter */
+    private val guardLost = ctx.button(ctx.getString(R.string.cmd_lost), Btn.CRIT, R.drawable.ic_lost) { t?.let { host.command(it, CommandKind.LOST) } }.small()
+    private val guardMap = ctx.button(ctx.getString(R.string.open_in_map), Btn.OUTLINED, R.drawable.ic_open) { t?.let { tag -> tag.last?.let { p -> host.openInMap(tag, p) } } }.small()
+    private val guardStop = ctx.button(ctx.getString(R.string.guard_stop), Btn.TEXT) { t?.let { host.guard(it, false) } }.small()
+    private val guardRearm = ctx.button(ctx.getString(R.string.guard_new_spot), Btn.TEXT, R.drawable.ic_lock) { t?.let { host.rearmGuard(it) } }.small()
     private val guardActs = FlowRow(ctx).apply {
-        addView(ctx.button(ctx.getString(R.string.guard_new_spot), Btn.FILLED, R.drawable.ic_lock) { t?.let { host.rearmGuard(it) } }.small())
-        addView(ctx.button(ctx.getString(R.string.guard_stop), Btn.OUTLINED) { t?.let { host.guard(it, false) } }.small())
+        addView(guardLost); addView(guardMap); addView(guardStop); addView(guardRearm)
     }
     private val histBar = ctx.hbox {
         background = ctx.rounded(ctx.col(R.color.surf3), 8f)
@@ -165,18 +168,22 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         bigPlate.fillColor = ctx.col(fill); bigPlate.strokeColor = ctx.col(stroke); bigPlate.invalidateSelf()
         bigText.text = DiagText.status(ctx, tag, s, d, now, compact = false)
         bigText.setTextColor(ctx.col(fg))
-        val ic = TagRowView.statusIcon(s.kind)
+        val ic = DiagText.icon(s, d)
         bigText.setCompoundDrawablesRelative(ic?.let { ctx.tinted(it, ctx.col(fg), 24) }, null, null, null)
-        val sub = TagText.statusSub(ctx, tag, s, now)
+        val sub = TagText.statusSub(ctx, tag, s, now, d)
         bigSub.text = sub ?: ""
         bigSub.visibility = if (sub == null) GONE else VISIBLE
         bigSub.setTextColor(ctx.col(if (lvl == TagStatus.Level.NONE) R.color.ink2 else fg))
         bigSub.setPaddingRelative(if (lvl != TagStatus.Level.NONE && ic != null) dp(34) else 0, 0, 0, 0)
         (bigText.parent.parent as View).contentDescription = bigText.text.toString() + (sub?.let { ". $it" } ?: "")
         guardActs.visibility = if (s.kind == StatusKind.ALARM) VISIBLE else GONE
+        if (s.kind == StatusKind.ALARM) {
+            guardLost.visibility = if (tag.canCommand && Status.modeNow(tag, now) != "LOST") VISIBLE else GONE
+            guardMap.visibility = if (TagText.target(tag, tag.last) != null) VISIBLE else GONE
+        }
 
         dayList = Timeline.days(tag, now = now)
-        bindRows(tag, s, now)
+        bindRows(tag, s, d, now)
         bindCommands(tag, s, now)
         bindTimeline(tag, now)
     }
@@ -184,7 +191,8 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
     /** Scrubbing: only the rows and the timeline highlight change (the map is updated by the host). */
     fun bindSelection(now: Long = System.currentTimeMillis()) {
         val tag = t ?: return
-        bindRows(tag, Status.of(tag, now, lowBattery = false), now)
+        val d = app.libretag.LibreTagApp.instance.diag.value[tag.id]
+        bindRows(tag, Status.of(tag, now, lowBattery = false), d, now)
         bindTimeline(tag, now)
     }
 
@@ -198,7 +206,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         return Triple(p, latest, i)
     }
 
-    private fun bindRows(tag: Tracker, s: TagStatus, now: Long) {
+    private fun bindRows(tag: Tracker, s: TagStatus, d: app.libretag.data.Diagnosis.Result?, now: Long) {
         val ctx = context
         val (p, latest, _) = selected(tag)
         histBar.visibility = if (latest || p == null) GONE else VISIBLE
@@ -253,7 +261,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
             whenBox.addView(ctx.text(R.style.TextAppearance_LibreTag_RowValue,
                 ctx.getString(R.string.when_heard, Format.agoLong(ctx, p.receivedAt, now), (if (p.approx) "~" else "") + Format.at(ctx, p.receivedAt, now))))
             // exactly one "next report" line; listen times live only in the command block
-            TagText.nextLine(ctx, tag, s, now)?.let { whenBox.addView(ctx.text(R.style.TextAppearance_LibreTag_BodySmall, it)) }
+            TagText.nextLine(ctx, tag, s, now, d)?.let { whenBox.addView(ctx.text(R.style.TextAppearance_LibreTag_BodySmall, it)) }
         } else {
             whenBox.addView(ctx.text(R.style.TextAppearance_LibreTag_RowValue,
                 ctx.getString(R.string.when_report_at, Format.agoAt(ctx, p.receivedAt, now))))
@@ -271,7 +279,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         val b = p?.battery
         bat.addView(ctx.text(R.style.TextAppearance_LibreTag_RowValue, when {
             b == null -> ctx.getString(R.string.batt_unknown)
-            b < 20 -> ctx.getString(R.string.batt_value_low, b)
+            b <= Status.LOW_BATTERY_PCT -> ctx.getString(R.string.batt_value_low, b)
             else -> ctx.getString(R.string.batt_value, b)
         }))
         bat.addView(ctx.text(R.style.TextAppearance_LibreTag_BodySmall, host.batteryEstimate(tag)))
@@ -310,7 +318,10 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
             return TagText.atPlace(ctx, place) to sub
         }
         if (p.hasFix) {
-            val main = p.haccM?.let { ctx.getString(R.string.where_gps, Format.distance(ctx, it.toDouble())) } ?: ctx.getString(R.string.where_gps_noacc)
+            val base = p.haccM?.let { ctx.getString(R.string.where_gps, Format.distance(ctx, it.toDouble())) } ?: ctx.getString(R.string.where_gps_noacc)
+            val fixMs = if (p.fixTime > 0) p.fixTime * 1000 else 0L
+            val staleFix = fixMs > 0 && (p.receivedAt - fixMs > 5 * 60_000L || now - fixMs > 90 * 60_000L)
+            val main = if (staleFix) "$base · ${Format.at(ctx, fixMs, now)}" else base
             return main to Format.coord(p.lat, p.lon)
         }
         tag.wifiFixes[p.n]?.let { w ->
@@ -410,6 +421,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         cmdGrid.addView(CommandRow(ctx).apply {
             listOf(CommandKind.LOST, CommandKind.TRACK, CommandKind.BEEP).forEach { k -> addView(btn(k)) }
         }, lp())
+        if (mode == "LOST") cmdGrid.addView(btn(CommandKind.BLE_SCAN), lp().margins(t = dp(8)))
         cmdNotes.removeAllViews()
         slipBox.removeAllViews()
         val slip = TagText.slip(ctx, tag, s, now)
@@ -421,13 +433,18 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 setCompoundDrawablesRelative(ctx.tinted(R.drawable.ic_clock, ctx.col(R.color.ink2), 16), null, null, null)
                 compoundDrawablePadding = dp(6)
             }, lp().margins(t = dp(10)))
+        } else if (LibreTagApp.instance.reach.value == Reach.OFFLINE) {
+            cmdNotes.addView(ctx.text(R.style.TextAppearance_LibreTag_Status, ctx.getString(R.string.cmd_offline), R.color.ink2).apply {
+                setCompoundDrawablesRelative(ctx.tinted(R.drawable.ic_wifioff, ctx.col(R.color.ink2), 16), null, null, null)
+                compoundDrawablePadding = dp(6)
+            }, lp().margins(t = dp(10)))
         }
         slip?.let { sl ->
             val v = SlipView(ctx).apply { bind(sl); textSize = 14f; setPadding(dp(10), dp(6), dp(10), dp(6)) }
             slipBox.addView(ctx.hbox {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(v, LinearLayout.LayoutParams(0, WRAP, 1f).apply { gravity = Gravity.START })
-                if (tag.pending != null && tag.pending.sentAt == null && enabled) {
+                if (tag.pending != null && enabled) {
                     addView(ctx.button(ctx.getString(R.string.slip_cancel), Btn.TEXT) { host.cancelCommand(tag) })
                 }
             }, flp())

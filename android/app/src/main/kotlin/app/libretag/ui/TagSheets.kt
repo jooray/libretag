@@ -275,7 +275,8 @@ object TagSheets {
             rows += a.getString(R.string.diag_epoch) to LibreTag.epoch(p.n).toString()
         }
         rows += a.getString(R.string.diag_stored) to t.positions.size.toString()
-        rows += a.getString(R.string.diag_interval) to Format.every(a, t.intervalMin * 60)
+        rows += a.getString(R.string.diag_interval) to Format.every(a, t.reportPeriodMin * 60) +
+            if (t.reportEvery > 1) " · ${Format.every(a, t.intervalMin * 60)}" else ""
         rows += a.getString(R.string.diag_firmware) to (t.firmware?.let { fw ->
             if (ConsoleParsers.isOlder(fw, BuildConfig.FIRMWARE_LATEST))
                 a.getString(R.string.fw_available_short, fw, BuildConfig.FIRMWARE_LATEST) else fw
@@ -360,9 +361,20 @@ object TagSheets {
             for (r in t.shares) s.body.addView(a.listItem(R.drawable.ic_person, r.who,
                 a.getString(levelName(r.level())) + " · " + a.getString(R.string.share_since, Format.date(r.since)),
                 a.button(a.getString(R.string.share_stop), Btn.TEXT) {
-                    app.store.updateTracker(t.id) { it.copy(shares = it.shares - r) }
-                    s.dialog.dismiss()
-                    a.findViewById<View>(android.R.id.content).snack(a.getString(R.string.share_stopped, r.who))
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(a)
+                        .setTitle(a.getString(R.string.share_stop_title, r.who))
+                        .setMessage(a.getString(R.string.share_stop_text, r.who))
+                        .setNegativeButton(R.string.cancel, null)
+                        .setNeutralButton(R.string.menu_service) { _, _ ->
+                            s.dialog.dismiss()
+                            a.startActivity(Intent(a, ServiceActivity::class.java).putExtra(MainActivity.EXTRA_TAG, t.id))
+                        }
+                        .setPositiveButton(R.string.share_stop_remove) { _, _ ->
+                            app.store.updateTracker(t.id) { it.copy(shares = it.shares - r) }
+                            s.dialog.dismiss()
+                            a.findViewById<View>(android.R.id.content).snack(a.getString(R.string.share_stopped, r.who))
+                        }
+                        .show()
                 }))
         }
         render(a, t, s, dynamic, level, method, chain, console, epoch)
@@ -390,7 +402,6 @@ object TagSheets {
                 a.findViewById<View>(android.R.id.content).snack(a.getString(R.string.share_link_copied))
             })
             s.foot(a.button(a.getString(R.string.done)) {
-                app.store.updateTracker(t.id) { it.copy(shares = it.shares + rec(a.getString(R.string.share_someone_qr))) }
                 s.dialog.dismiss()
             })
         } else {

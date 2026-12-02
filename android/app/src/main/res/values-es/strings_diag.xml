@@ -43,7 +43,10 @@
 
     <!-- the Why card -->
     <string name="dg_why">Por qué</string>
-    <string name="dg_card_missed">Un informe no llegó. En una malla compartida pasa. El próximo debería llegar hacia %1$s.</string>
+    <plurals name="dg_card_missed">
+        <item quantity="one">Un informe no llegó. En una malla compartida pasa. El próximo debería llegar hacia %2$s.</item>
+        <item quantity="other">%1$d informes no llegaron. En una malla compartida pasa. El próximo debería llegar hacia %2$s.</item>
+    </plurals>
     <string name="dg_card_bootloader">El localizador conectado por cable espera firmware y no informa hasta que se reinicie. Si no querías actualizarlo, pulsa una vez su botón de reinicio.</string>
     <string name="dg_card_esp_download">El localizador conectado por cable está en modo descarga, así que su firmware no se ejecuta.</string>
     <string name="dg_card_tx_floor">La batería está por debajo de 3,25 V, así que el localizador calla para no reiniciarse. Vuelve a informar solo por encima de 3,35 V o con un cargador.</string>
@@ -172,6 +175,7 @@
         <item quantity="other">unos %1$d min de desfase</item>
     </plurals>
     <string name="dg_hops">%1$s saltos</string>
+    <string name="dg_hops_one">1 salto</string>
     <string name="dg_hops_direct">directo</string>
 
     <!-- notifications -->

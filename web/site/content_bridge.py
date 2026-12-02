@@ -62,6 +62,18 @@ bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)""",
     "code_status": """uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml""",
+    "code_esp_flash": """# Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
+west flash -d build-esp-bridge
+
+# Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
+west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
+west flash -d build-esp-bridge""",
+    "code_esp_hw": """cd ~/libre-tag/host
+uv run nostrmesh hw scan
+uv run nostrmesh hw wifi
+uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk
+uv run nostrmesh hw status""",
 }
 
 PROMPT = """Set up a LibreTag bridge (the "nostrmesh" Python bridge) on this computer. A MeshCore companion node with USB companion firmware is plugged in. Work step by step, show me each command before you run it, and stop and ask when something is unclear.
@@ -109,20 +121,21 @@ B = {}
 
 B["en"] = {
     "b_title": "Run your own LibreTag bridge",
-    "b_desc": "A LibreTag bridge passes encrypted tag reports from the MeshCore mesh to Nostr relays and sends the owner's answers back to the tag. Set one up on an Android phone or a small computer.",
+    "b_desc": "A LibreTag bridge passes encrypted tag reports from the MeshCore mesh to Nostr relays and sends the owner's answers back to the tag. Set one up on an Android phone, a small computer or a standalone ESP32-S3 board.",
     "b_og_alt": "Run your own LibreTag bridge: a MeshCore node and a small program.",
     "b_canonical": "https://cypherpunk.today/libretag/bridge/",
     "b_lang_switch": '<span aria-current="true" lang="en">EN</span><a href="../sk/bridge/" hreflang="sk" lang="sk">SK</a>',
     "b_other_url": "../sk/bridge/", "b_home": "../",
-    "b_nav_what": "What it does", "b_nav_why": "Why", "b_nav_phone": "Phone", "b_nav_pc": "Computer",
+    "b_nav_what": "What it does", "b_nav_why": "Why", "b_nav_phone": "Phone", "b_nav_pc": "Computer", "b_nav_esp": "ESP32-S3",
     "b_nav_check": "Check it", "b_nav_tell": "Tell us", "b_nav_agents": "AI agents",
     "b_back": "Back to LibreTag",
 
     "b_h1": "Run your own bridge",
-    "b_lede": "A bridge is a MeshCore radio node and a small program. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, on an Android phone or a computer that stays on, and each new bridge means fewer floods on the community mesh.",
+    "b_lede": "A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and each new bridge means fewer floods on the community mesh.",
     "b_cta_phone": "Set up on a phone",
     "b_cta_pc": "Set up on a computer",
-    "b_status": "Current versions: Android bridge 0.6.0, Python bridge 0.7.0. Both are previews.",
+    "b_cta_esp": "Standalone ESP32-S3",
+    "b_status": "Current versions: Android bridge 0.6.0, Python bridge 0.7.0 (both previews), and an experimental standalone ESP32-S3 firmware.",
 
     "b_what_h": "What a bridge does",
     "b_what_p": "It sits between the MeshCore LoRa mesh and the Nostr relays on the internet, and it passes traffic both ways.",
@@ -143,17 +156,20 @@ B["en"] = {
     ],
 
     "b_need_h": "Pick a setup",
-    "b_need_p": "Both follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service, watches the radio and restarts after a failure.",
+    "b_need_p": "All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service, watches the radio and restarts after a failure. A standalone ESP32-S3 board needs no host computer or phone, and is currently experimental.",
     "b_need_phone_role": "Option A",
     "b_need_phone_h": "Android phone",
     "b_need_phone_p": "A MeshCore companion node over Bluetooth, an Android phone that stays on near it, MeshCore Hub and the Nostr bridge app. The radio stays in MeshCore Hub, so you can keep chatting.",
     "b_need_pc_role": "Option B",
     "b_need_pc_h": "Computer",
     "b_need_pc_p": "A MeshCore companion node on USB and a computer that stays on: a Raspberry Pi, a home server or a Mac. The Python bridge runs as a service that restarts itself.",
+    "b_need_esp_role": "Option C · Experimental",
+    "b_need_esp_h": "Standalone ESP32-S3",
+    "b_need_esp_p": "A single Heltec ESP32-S3 LoRa board (V4.3 or V3 / Wireless Stick Lite V3) running ZephCore directly on Wi-Fi. No Raspberry Pi or phone needed.",
     "b_need_btn": "Steps",
 
     "b_fw_h": "First: the companion node",
-    "b_fw_p": "A bridge needs a MeshCore node with <b>companion</b> firmware, not repeater firmware. For a phone, flash the Bluetooth (BLE) companion build for your board. For a computer, flash the USB companion build. You can also use the companion role of <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore on Zephyr), which LibreTag itself is built on.",
+    "b_fw_p": "Options A and B need a MeshCore node with <b>companion</b> firmware, not repeater firmware. For a phone, flash the Bluetooth (BLE) companion build for your board. For a computer, flash the USB companion build. You can also use the companion role of <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore on Zephyr), which LibreTag itself is built on. Option C skips this step and flashes its own ZephCore bridge firmware directly.",
     "b_fw_list": "<li>The easiest way to flash MeshCore is the <a href=\"https://meshcore.io/flasher\" " + A + ">MeshCore web flasher</a>, in a browser that supports Web Serial, such as Chrome. Pick your board and the companion firmware (USB or BLE).</li>"
                  "<li>Set the node's radio to the preset your local network uses. In Slovakia and Hungary that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia uses 869.432&nbsp;MHz with the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li>"
                  "<li>Give the bridge a node of its own. The Python bridge reads the node's whole message queue, so it can't share a node with the phone you chat on.</li>",
@@ -192,6 +208,17 @@ B["en"] = {
     "b_pc_adb_h": "Through MeshCore Hub on a phone",
     "b_pc_adb_p": "Plug the phone into the computer and forward the Local API port. MeshCore Hub asks whether to allow the bridge and shows a fingerprint; <code>nostrmesh pairing</code> prints the same one.",
 
+    "b_esp_h": "Option C: standalone ESP32-S3 board (Experimental)",
+    "b_esp_p": "This experimental option runs the bridge directly on an ESP32-S3 + SX1262 LoRa board using the <code>nostr_bridge</code> role in <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a>. No Raspberry Pi, server or phone is needed: power the board over USB and give it Wi-Fi.",
+    "b_esp_facts": "<li><b>Supported boards.</b> Heltec WiFi LoRa 32 V4.3 (with 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 and Heltec Wireless Stick Lite V3.</li>"
+                   "<li><b>Direct Wi-Fi and Nostr.</b> Connects straight to your Wi-Fi and to Nostr relays over <code>wss://</code>, with no companion host or phone in between.</li>"
+                   "<li><b>What it bridges.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) and <code>#nostr</code> (<code>dm4x.full</code>).</li>",
+    "b_esp_s1_h": "Build and flash the firmware",
+    "b_esp_s1_p": "Build the ZephCore <code>nostr_bridge</code> image with <code>west</code> and flash it over USB. Use the V4.3 target for the 2&nbsp;MB PSRAM board, or the V3 target for Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3.",
+    "b_esp_s2_h": "Configure Wi-Fi, preset and regions over USB",
+    "b_esp_s2_p": "Configure the board once over USB serial with <code>nostrmesh hw</code> from <code>~/libre-tag/host</code>: scan for Wi-Fi networks, save your Wi-Fi credentials, set the radio preset and flood regions, then check the live status. After that, unplug it and power it from any USB charger.",
+    "b_esp_note": "Status: experimental. Expect rougher edges and firmware updates while this role matures. USB-OTG setup directly from the LibreTag Android app is planned, so you won't need a computer for initial setup either.",
+
     "b_check_h": "Check that it works",
     "b_check_p": "When the bridge starts, its log should show the node, the relays and the announcement:",
     "b_check_list": "<li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li>"
@@ -199,7 +226,7 @@ B["en"] = {
                     "<li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, every hour and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li>"
                     "<li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li>",
     "b_check_status": "Every hour the bridge writes a heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is more than two hours old, so a cron job can alert you:",
-    "b_check_android": "On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list.",
+    "b_check_android": "On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list. On a standalone ESP32-S3 board, plug it into USB and run <code>uv run nostrmesh hw status</code>.",
 
     "b_tell_h": "Tell us you run one",
     "b_tell_p": "Once your bridge runs, let us know. We want to know which areas a bridge covers and where one is still missing, so we can tell people what to expect and ask for help where coverage is thin. Send the bridge's npub and the region scope it serves. The region is enough; don't send an exact address.",
@@ -216,20 +243,21 @@ B["en"] = {
 
 B["sk"] = {
     "b_title": "Prevádzkuj vlastný most LibreTag",
-    "b_desc": "Most LibreTag posiela šifrované hlásenia tagov z mesh siete MeshCore na relaye Nostru a odpovede majiteľa vracia tagu. Spusti ho na telefóne s Androidom alebo na malom počítači.",
+    "b_desc": "Most LibreTag posiela šifrované hlásenia tagov z mesh siete MeshCore na relaye Nostru a odpovede majiteľa vracia tagu. Spusti ho na telefóne s Androidom, na malom počítači alebo na samostatnej doske ESP32-S3.",
     "b_og_alt": "Prevádzkuj vlastný most LibreTag: uzol MeshCore a malý program.",
     "b_canonical": "https://cypherpunk.today/libretag/sk/bridge/",
     "b_lang_switch": '<a href="../../bridge/" hreflang="en" lang="en">EN</a><span aria-current="true" lang="sk">SK</span>',
     "b_other_url": "../../bridge/", "b_home": "../",
-    "b_nav_what": "Čo robí", "b_nav_why": "Prečo", "b_nav_phone": "Telefón", "b_nav_pc": "Počítač",
+    "b_nav_what": "Čo robí", "b_nav_why": "Prečo", "b_nav_phone": "Telefón", "b_nav_pc": "Počítač", "b_nav_esp": "ESP32-S3",
     "b_nav_check": "Overenie", "b_nav_tell": "Daj vedieť", "b_nav_agents": "AI agenti",
     "b_back": "Späť na LibreTag",
 
     "b_h1": "Prevádzkuj vlastný most",
-    "b_lede": "Most je rádiový uzol MeshCore a malý program. Prenáša hlásenia LibreTagu z mesh siete na relaye Nostru a potvrdenia a príkazy majiteľa vracia tagu. Môže ho prevádzkovať ktokoľvek, na telefóne s Androidom alebo na počítači, ktorý zostáva zapnutý, a každý ďalší most znamená menej zaplavení komunitnej siete.",
+    "b_lede": "Most je rádiový uzol MeshCore a malý program, alebo samostatná doska ESP32-S3, ktorá zvládne oboje. Prenáša hlásenia LibreTagu z mesh siete na relaye Nostru a potvrdenia a príkazy majiteľa vracia tagu. Môže ho prevádzkovať ktokoľvek a každý ďalší most znamená menej zaplavení komunitnej siete.",
     "b_cta_phone": "Nastaviť na telefóne",
     "b_cta_pc": "Nastaviť na počítači",
-    "b_status": "Aktuálne verzie: most pre Android 0.6.0, most v Pythone 0.7.0. Obe sú zatiaľ ukážkové.",
+    "b_cta_esp": "Samostatné ESP32-S3",
+    "b_status": "Aktuálne verzie: most pre Android 0.6.0, most v Pythone 0.7.0 (obe zatiaľ ukážkové) a experimentálny firmvér pre samostatné ESP32-S3.",
 
     "b_what_h": "Čo most robí",
     "b_what_p": "Stojí medzi LoRa mesh sieťou MeshCore a relayami Nostru na internete a premáva medzi nimi oboma smermi.",
@@ -250,17 +278,20 @@ B["sk"] = {
     ],
 
     "b_need_h": "Vyber si spôsob",
-    "b_need_p": "Oba fungujú podľa rovnakých pravidiel mosta. Telefón sa nastaví rýchlejšie. Na počítači beží most ako služba, sleduje rádio a po poruche sa sám reštartuje.",
+    "b_need_p": "Všetky tri fungujú podľa rovnakých pravidiel mosta. Telefón sa nastaví rýchlejšie. Na počítači beží most ako služba, sleduje rádio a po poruche sa sám reštartuje. Samostatná doska ESP32-S3 nepotrebuje počítač ani telefón a zatiaľ je experimentálna.",
     "b_need_phone_role": "Možnosť A",
     "b_need_phone_h": "Telefón s Androidom",
     "b_need_phone_p": "Uzol MeshCore (companion) cez Bluetooth, telefón s Androidom, ktorý zostáva zapnutý nablízku, MeshCore Hub a aplikácia Nostr most. Rádio zostáva v MeshCore Hub, takže môžeš ďalej chatovať.",
     "b_need_pc_role": "Možnosť B",
     "b_need_pc_h": "Počítač",
     "b_need_pc_p": "Uzol MeshCore (companion) na USB a počítač, ktorý zostáva zapnutý: Raspberry Pi, domáci server alebo Mac. Most v Pythone beží ako služba, ktorá sa sama reštartuje.",
+    "b_need_esp_role": "Možnosť C · Experimentálne",
+    "b_need_esp_h": "Samostatné ESP32-S3",
+    "b_need_esp_p": "Jediná LoRa doska Heltec ESP32-S3 (V4.3 alebo V3 / Wireless Stick Lite V3) so ZephCore priamo na Wi-Fi. Netreba Raspberry Pi ani telefón.",
     "b_need_btn": "Postup",
 
     "b_fw_h": "Najprv: uzol companion",
-    "b_fw_p": "Most potrebuje uzol MeshCore s firmvérom <b>companion</b>, nie s firmvérom opakovača. Pre telefón nahraj build companion pre Bluetooth (BLE) pre svoju dosku. Pre počítač nahraj build companion pre USB. Môžeš použiť aj rolu companion z <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore na Zephyri), na ktorom stojí aj samotný LibreTag.",
+    "b_fw_p": "Možnosti A a B potrebujú uzol MeshCore s firmvérom <b>companion</b>, nie s firmvérom opakovača. Pre telefón nahraj build companion pre Bluetooth (BLE) pre svoju dosku. Pre počítač nahraj build companion pre USB. Môžeš použiť aj rolu companion z <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a> (MeshCore na Zephyri), na ktorom stojí aj samotný LibreTag. Možnosť C tento krok preskočí a nahrá priamo vlastný firmvér mosta zo ZephCore.",
     "b_fw_list": "<li>MeshCore sa najľahšie nahráva cez <a href=\"https://meshcore.io/flasher\" " + A + ">webový flasher MeshCore</a> v prehliadači s podporou Web Serial, napríklad v Chrome. Vyber svoju dosku a firmvér companion (USB alebo BLE).</li>"
                  "<li>Nastav rádio uzla na preset, ktorý používa miestna sieť. Na Slovensku a v Maďarsku je to 869,618&nbsp;MHz, 62,5&nbsp;kHz, SF7, CR5. Česko používa 869,432&nbsp;MHz a rovnaké SF7 / 62,5&nbsp;kHz / CR5. Inde sa opýtaj miestnej komunity MeshCore.</li>"
                  "<li>Most potrebuje vlastný uzol. Most v Pythone číta celú frontu správ uzla, takže sa o uzol nemôže deliť s telefónom, na ktorom chatuješ.</li>",
@@ -299,6 +330,17 @@ B["sk"] = {
     "b_pc_adb_h": "Cez MeshCore Hub na telefóne",
     "b_pc_adb_p": "Pripoj telefón k počítaču a presmeruj port Local API. MeshCore Hub sa spýta, či povoliť most, a ukáže odtlačok. Ten istý vypíše <code>nostrmesh pairing</code>.",
 
+    "b_esp_h": "Možnosť C: samostatná doska ESP32-S3 (Experimentálne)",
+    "b_esp_p": "Táto experimentálna možnosť spúšťa most priamo na doske ESP32-S3 + SX1262 LoRa s rolou <code>nostr_bridge</code> zo <a href=\"https://github.com/liquidraver/ZephCore\" " + A + ">ZephCore</a>. Netreba Raspberry Pi, server ani telefón: dosku stačí napájať cez USB a pripojiť na Wi-Fi.",
+    "b_esp_facts": "<li><b>Podporované dosky.</b> Heltec WiFi LoRa 32 V4.3 (s 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 a Heltec Wireless Stick Lite V3.</li>"
+                   "<li><b>Priamo na Wi-Fi a Nostr.</b> Pripája sa priamo na Wi-Fi a k relayom Nostru cez <code>wss://</code>, bez počítača alebo telefónu medzi nimi.</li>"
+                   "<li><b>Čo premosťuje.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) a <code>#nostr</code> (<code>dm4x.full</code>).</li>",
+    "b_esp_s1_h": "Zostav a nahraj firmvér",
+    "b_esp_s1_p": "Zostav obraz ZephCore s rolou <code>nostr_bridge</code> cez <code>west</code> a nahraj ho cez USB. Pre dosku s 2&nbsp;MB PSRAM vyber cieľ V4.3, pre Heltec WiFi LoRa 32 V3 a Wireless Stick Lite V3 cieľ V3.",
+    "b_esp_s2_h": "Nastav Wi-Fi, preset a oblasti cez USB",
+    "b_esp_s2_p": "Dosku raz nastav cez USB sériovú linku príkazom <code>nostrmesh hw</code> z priečinka <code>~/libre-tag/host</code>: vyhľadaj Wi-Fi siete, ulož prihlasovacie údaje, nastav rádiový preset a oblasti zaplavenia a over stav. Potom ju odpoj a napájaj z bežnej USB nabíjačky.",
+    "b_esp_note": "Stav: experimentálne. Počítaj s drobnými muškami a aktualizáciami firmvéru, kým táto rola dozrie. Plánujeme aj nastavenie cez USB-OTG priamo z aplikácie LibreTag na Androide, takže na prvé nastavenie nebude treba ani počítač.",
+
     "b_check_h": "Over, že funguje",
     "b_check_p": "Po spustení mosta by log mal ukázať uzol, relaye a ohlásenie:",
     "b_check_list": "<li><b>Rádio.</b> <code>companion ready, channels</code> a v zozname <code>#libretag</code>. S Local API uvidíš namiesto toho preset a oblasti nájdené v katalógu uzla.</li>"
@@ -306,7 +348,7 @@ B["sk"] = {
                     "<li><b>Ohlásenie.</b> <code>announcement … accepted by N relay(s)</code>. Je to udalosť Nostru (kind 38244) podpísaná kľúčom mosta, s oblasťami a stavom rádia. Most ju pošle pri štarte, každú hodinu a hneď, ako rádio vypadne alebo sa vráti. Aplikácia z nej zistí, že most blízko tagu je offline, a povie to majiteľovi skôr, než spustí alarm.</li>"
                     "<li><b>Varovania, ktoré stoja za prečítanie.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurácia nesedí s presetom uzla. <code>radio down (…)</code> znamená, že most uzol stratil. Beží ďalej, napíše to vo svojom ohlásení a snaží sa uzol obnoviť.</li>",
     "b_check_status": "Most každú hodinu zapíše kontrolný záznam: čo počul a publikoval, použitý vysielací čas a stav rádia. Tento príkaz ho vypíše a skončí s kódom 1, keď je starší ako dve hodiny, takže ťa môže upozorniť úloha v cron-e:",
-    "b_check_android": "Na Androide ukazuje aplikácia mosta to isté na hlavnej obrazovke: stav MeshCore Hub a relayov, štatistiky a zoznam udalostí.",
+    "b_check_android": "Na Androide ukazuje aplikácia mosta to isté na hlavnej obrazovke: stav MeshCore Hub a relayov, štatistiky a zoznam udalostí. Na samostatnej doske ESP32-S3 ju pripoj cez USB a spusti <code>uv run nostrmesh hw status</code>.",
 
     "b_tell_h": "Daj nám vedieť, že ho prevádzkuješ",
     "b_tell_p": "Keď most beží, daj nám vedieť. Chceme vedieť, ktoré oblasti most pokrýva a kde ešte chýba, aby sme ľuďom vedeli povedať, čo čakať, a požiadať o pomoc tam, kde je pokrytie slabé. Pošli npub mosta a oblasť, ktorú obsluhuje. Stačí oblasť, presnú adresu neposielaj.",

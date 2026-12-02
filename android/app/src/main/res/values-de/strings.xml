@@ -3,7 +3,7 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Verbindung zu MeshCore Open</string>
     <string name="channel_alerts">Tracker-Warnungen</string>
-    <string name="channel_alerts_desc">Tracker meldet sich nicht, Akku schwach, Zone verlassen, Bewegung am bewachten Ort</string>
+    <string name="channel_alerts_desc">Tracker meldet sich nicht, Akku schwach, Bewegung am bewachten Ort</string>
     <string name="channel_lost">Meldungen im Modus Verloren</string>
     <string name="channel_lost_desc">Jede neue Position eines Trackers im Modus Verloren</string>
     <string name="service_title">LibreTag lauscht auf deine Tracker</string>
@@ -739,4 +739,16 @@
     <string name="wzn_delete_text">Der Tracker vergisst diesen Ort. Damit er ihn wieder kennt, muss er noch einmal dort sein.</string>
     <string name="wzn_delete">Löschen</string>
     <string name="wzn_deleted">Vom Tracker gelöscht: %1$s.</string>
+    <!-- App UX fixes -->
+    <string name="menu_scan_shared">Geteilten Tracker scannen</string>
+    <string name="cmd_replace_text">%1$s hat den Tracker noch nicht erreicht. %2$s zu senden ersetzt ihn.</string>
+    <string name="cmd_stop_lost_title">Verloren-Modus für %1$s beenden?</string>
+    <string name="cmd_stop_lost_text">Der Tracker kehrt zu seinem normalen Meldetakt zurück.</string>
+    <string name="slip_cancel_sent_title">Diesen Befehl abbrechen?</string>
+    <string name="slip_cancel_sent_text">Er wurde bereits an den Tracker gesendet und kann noch wirken. Abbrechen stoppt weitere Versuche.</string>
+    <string name="share_stop_title">Teilen mit %1$s beenden?</string>
+    <string name="share_stop_text">%1$s zu entfernen ändert nur diese Liste. Die Person erhält weiter Meldungen, bis du dem Tracker unter Service per USB einen neuen Schlüssel gibst.</string>
+    <string name="share_stop_remove">Aus Liste entfernen</string>
+    <string name="kd_waits_cable_sub">Verbinde %1$s per USB oder Bluetooth, um diese Geräte auf dem Tracker zu speichern.</string>
+    <string name="a11y_delete_device">%1$s entfernen</string>
 </resources>

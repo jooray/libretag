@@ -33,7 +33,18 @@ object DiagText {
     private fun hops(ctx: Context, h: String?) = when (h) {
         null, "?" -> ctx.getString(R.string.dg_val_unknown)
         "0" -> ctx.getString(R.string.dg_hops_direct)
+        "1" -> ctx.getString(R.string.dg_hops_one)
         else -> ctx.getString(R.string.dg_hops, h.replace("-", "–"))
+    }
+
+    /** Status icon for a row and the detail plate: respects a shown CALM or NOTE diagnosis. */
+    fun icon(s: TagStatus, d: Diagnosis.Result?): Int? {
+        val shown = d != null && Diagnosis.shown(d, s)
+        return when {
+            shown && d!!.level == Diagnosis.Level.NOTE -> R.drawable.ic_info
+            shown && d!!.level == Diagnosis.Level.CALM -> null
+            else -> TagRowView.statusIcon(s.kind)
+        }
     }
 
     /** The row sentence (and the plate's first line) for a shown cause. */
@@ -99,7 +110,7 @@ object DiagText {
                 at(ctx, f.at, now), Format.clock(ctx, f.deadline ?: now, now))
             Cause.RESTARTED_HERE -> ctx.getString(R.string.dg_card_restarted_here, at(ctx, f.at, now))
             Cause.RESTARTING -> ctx.getString(R.string.dg_card_restarting,
-                (f.times.ifEmpty { listOfNotNull(f.at) }).joinToString(", ") { Format.clock(ctx, it, now) })
+                (f.times.ifEmpty { listOfNotNull(f.at) }).joinToString(", ") { Format.at(ctx, it, now) })
             Cause.UPDATE_UNFINISHED -> ctx.getString(R.string.dg_card_update_unfinished, at(ctx, f.at, now))
             Cause.BATTERY_EMPTY -> ctx.getString(R.string.dg_card_battery_empty, at(ctx, f.at, now), f.count?.let { Format.pct(it) } ?: "?")
             Cause.SCHEDULE_PENDING -> ctx.getString(R.string.dg_card_schedule_pending, Format.every(ctx, f.periodS ?: 3600),
@@ -121,12 +132,13 @@ object DiagText {
         }
         // "Check if it's here" running, or its negative answer
         val ask = t.hereAskAt?.let { ctx.getString(R.string.dg_card_asking, Format.clock(ctx, it, now)) }
-        val no = t.notHereAt?.let { ctx.getString(R.string.dg_card_not_here, Format.clock(ctx, it, now)) }
+        val no = t.notHereAt?.let { ctx.getString(R.string.dg_card_not_here, Format.at(ctx, it, now)) }
         return listOfNotNull(base, ask ?: no).joinToString("\n\n")
     }
 
     /** The calm MISSED plate's card. */
-    fun missedCard(ctx: Context, s: TagStatus, now: Long) = ctx.getString(R.string.dg_card_missed, Format.clock(ctx, s.nextAt ?: now, now))
+    fun missedCard(ctx: Context, s: TagStatus, now: Long) =
+        ctx.resources.getQuantityString(R.plurals.dg_card_missed, s.missed.coerceAtLeast(1), s.missed.coerceAtLeast(1), Format.clock(ctx, s.nextAt ?: now, now))
 
     fun action(ctx: Context, a: Action): String = ctx.getString(when (a) {
         Action.FINISH_UPDATE -> R.string.dg_act_finish_update
@@ -176,7 +188,9 @@ object DiagText {
             Diagnosis.Check.BRIDGES -> ctx.getString(R.string.dg_chk_bridges) to
                 (f.at?.let { ctx.getString(R.string.dg_val_bridges, Format.at(ctx, it, now), hops(ctx, f.word)) } ?: ctx.getString(R.string.dg_val_none_known))
             Diagnosis.Check.LAST_REPORT -> ctx.getString(R.string.dg_chk_last_report) to (t.last?.let {
-                ctx.getString(R.string.dg_val_last_report, Format.at(ctx, it.receivedAt, now), TagText.route(ctx, it), (f.count ?: 0))
+                val atStr = Format.at(ctx, it.receivedAt, now)
+                val rt = TagText.route(ctx, it)
+                f.count?.let { n -> ctx.getString(R.string.dg_val_last_report, atStr, rt, n) } ?: "$atStr · $rt"
             } ?: unknown)
             Diagnosis.Check.LOST -> ctx.getString(R.string.dg_chk_lost) to
                 (if ((f.at2 ?: 0L) == 0L) unknown else ctx.getString(R.string.dg_val_lost, f.count ?: 0, (f.at2 ?: 0L).toInt()))

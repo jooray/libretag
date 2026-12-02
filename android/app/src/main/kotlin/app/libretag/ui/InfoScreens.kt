@@ -33,12 +33,20 @@ fun android.content.Context.statusTag(label: String, ok: Boolean): View = text(R
 
 /** Connections: MeshCore Open, the relays (live), bridges seen. */
 class ConnectionsActivity : ScreenActivity() {
+    private var dialogOpen = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitles(getString(R.string.menu_connections))
+        render()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) { render(); delay(2_000) }
+                launch { app.mesh.state.collect { if (!dialogOpen) render() } }
+                launch { app.relays.status.collect { if (!dialogOpen) render() } }
+                launch { app.reach.collect { if (!dialogOpen) render() } }
+                launch { app.lastMeshPacket.collect { if (!dialogOpen) render() } }
+                launch { app.bridgeReports.collect { if (!dialogOpen) render() } }
+                launch { while (true) { delay(30_000); if (!dialogOpen) render() } }
             }
         }
     }
@@ -109,16 +117,25 @@ class ConnectionsActivity : ScreenActivity() {
 
     private fun addRelay() {
         val e = TextInputEditText(this).apply { setText("wss://") }
-        MaterialAlertDialogBuilder(this).setTitle(R.string.relay_add)
-            .setView(vbox { setPadding(dp(24), dp(8), dp(24), 0); addView(OutlinedField(this@ConnectionsActivity).apply { hint = getString(R.string.relay_url); addView(e) }) })
+        val field = OutlinedField(this).apply { hint = getString(R.string.relay_url); addView(e) }
+        dialogOpen = true
+        val d = MaterialAlertDialogBuilder(this).setTitle(R.string.relay_add)
+            .setView(vbox { setPadding(dp(24), dp(8), dp(24), 0); addView(field) })
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.save) { _, _ ->
-                val u = e.text.toString().trim().trimEnd('/')
-                if (!u.startsWith("wss://") || u.length < 9) { content.snack(getString(R.string.relay_bad)); return@setPositiveButton }
-                app.store.relays = (app.store.relays + u).distinct()
-                app.relays.setRelays(app.store.relays, app.store.relays)
-                render()
-            }.show()
+            .setPositiveButton(R.string.save, null)
+            .setOnDismissListener { dialogOpen = false; render() }
+            .show()
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val u = e.text.toString().trim().trimEnd('/')
+            if (!u.startsWith("wss://") || u.length < 9) {
+                field.error = getString(R.string.relay_bad)
+                return@setOnClickListener
+            }
+            field.error = null
+            app.store.relays = (app.store.relays + u).distinct()
+            app.relays.setRelays(app.store.relays, app.store.relays)
+            d.dismiss()
+        }
     }
 
     private fun removeRelay(url: String) {

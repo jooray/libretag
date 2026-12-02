@@ -11,6 +11,10 @@
 <link rel="canonical" href="https://cypherpunk.today/libretag/">
 <link rel="alternate" hreflang="en" href="https://cypherpunk.today/libretag/">
 <link rel="alternate" hreflang="sk" href="https://cypherpunk.today/libretag/sk/">
+<link rel="alternate" hreflang="cs" href="https://cypherpunk.today/libretag/cs/">
+<link rel="alternate" hreflang="de" href="https://cypherpunk.today/libretag/de/">
+<link rel="alternate" hreflang="es" href="https://cypherpunk.today/libretag/es/">
+<link rel="alternate" hreflang="nl" href="https://cypherpunk.today/libretag/nl/">
 <link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/libretag/">
 <link rel="icon" type="image/svg+xml" href="img/icon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
@@ -31,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-en.png">
 <link rel="preload" href="fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -46,11 +50,10 @@
       <a href="#hardware">Hardware</a>
       <a href="#news">News</a>
       <a href="#get">Get it</a>
+      <a href="bridge/">Run a bridge</a>
     </nav>
     <div class="top-r">
-      <div class="lang" role="group" aria-label="Language / Jazyk">
-        <span aria-current="true" lang="en">EN</span><a href="sk/" hreflang="sk" lang="sk">SK</a>
-      </div>
+      <details class="langs"><summary aria-label="Language: English">EN</summary><ul><li><a href="./" hreflang="en" lang="en" aria-current="true"><b>EN</b> English</a></li><li><a href="sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="es/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="nl/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
     </div>
   </div>
 </header>
@@ -306,10 +309,10 @@
   <div class="wrap">
     <p>LibreTag is built by jooray. MIT licence.</p>
     <p>This page has no trackers, no cookies and no analytics. Fonts and images are hosted on this site.</p>
-    <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=en&amp;ref=web" rel="noopener" target="_blank">Support the project</a><a href="sk/" hreflang="sk">Slovenčina</a></div>
+    <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=en&amp;ref=web" rel="noopener" target="_blank">Support the project</a><a href="sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="cs/" hreflang="cs" lang="cs">Čeština</a><a href="de/" hreflang="de" lang="de">Deutsch</a><a href="es/" hreflang="es" lang="es">Español</a><a href="nl/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
 <script src="vendor/nostr-live.js?v=1.0.1" defer></script>
-<script src="main.js" defer></script>
+<script src="main.js?v=2" defer></script>
 </body>
 </html>

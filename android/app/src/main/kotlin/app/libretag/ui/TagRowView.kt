@@ -91,11 +91,9 @@ class TagRowView(ctx: Context) : FrameLayout(ctx) {
         name.text = sb
         // 0.12: the diagnosis of a late tag (docs/design/tag-diagnosis.md 7.1)
         val d = runCatching { app.libretag.LibreTagApp.instance.diag.value[t.id] }.getOrNull()
-        val shown = d != null && app.libretag.data.Diagnosis.shown(d, s)
         val sentence = DiagText.status(ctx, t, s, d, now, compact = true)
         val showBand = app.libretag.data.Diagnosis.band(d, s)
-        val iconRes = if (shown && d!!.level == app.libretag.data.Diagnosis.Level.NOTE) R.drawable.ic_info
-            else if (shown && d!!.level == app.libretag.data.Diagnosis.Level.CALM) null else statusIcon(s.kind)
+        val iconRes = DiagText.icon(s, d)
         when (if (showBand) s.level else TagStatus.Level.NONE) {
             TagStatus.Level.CRIT, TagStatus.Level.WARN -> {
                 val crit = s.level == TagStatus.Level.CRIT
@@ -127,10 +125,10 @@ class TagRowView(ctx: Context) : FrameLayout(ctx) {
         val b = s.battery
         batt.visibility = if (b != null) VISIBLE else GONE
         battDrawable.level = b
-        battDrawable.color = ctx.col(if (b != null && b < 20) R.color.ink else R.color.ink2)
+        battDrawable.color = ctx.col(if (b != null && b <= app.libretag.data.Status.LOW_BATTERY_PCT) R.color.ink else R.color.ink2)
         battDrawable.invalidateSelf()
         batt.text = b?.let { Format.pct(it) }
-        batt.setTextColor(ctx.col(if (b != null && b < 20) R.color.ink else R.color.ink2))
+        batt.setTextColor(ctx.col(if (b != null && b <= app.libretag.data.Status.LOW_BATTERY_PCT) R.color.ink else R.color.ink2))
         contentDescription = TagText.aria(ctx, t, s, now)
         isSelected = selected
         // the whole plate is one element for TalkBack

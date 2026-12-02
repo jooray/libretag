@@ -17,8 +17,8 @@ ID = re.compile(r"LIBRETAG ID ([0-9a-fA-F]{16})")
 CHALLENGE = re.compile(r"CHALLENGE ([0-9a-fA-F]{32})")
 LOCKED = re.compile(r"(^|\s)locked\b")
 
-# USB vendor ids of the tags' consoles: Adafruit nRF52 bootloader / Seeed / Silicon Labs CP210x (Heltec)
-TAG_VIDS = {0x239A, 0x2886, 0x10C4}
+# USB vendor ids of the tags' / bridge consoles: Adafruit nRF52 / Seeed / Silicon Labs CP210x / Espressif native USB
+TAG_VIDS = {0x239A, 0x2886, 0x10C4, 0x303A}
 
 
 @dataclass

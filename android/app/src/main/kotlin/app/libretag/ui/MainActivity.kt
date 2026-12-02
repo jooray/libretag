@@ -562,8 +562,9 @@ class MainActivity : AppCompatActivity(), DetailHost {
         // the tag's label: its name and the clock time of the report shown (not the report number)
         o.selectedLabel = t.name
         o.selectedAge = p?.let { Format.at(this, fixAt(it), now) }
-        val s = Status.of(t)
-        o.selectedRing = if (latest) when (s.level) { TagStatus.Level.CRIT -> col(R.color.crit); TagStatus.Level.WARN -> col(R.color.warn); else -> null } else null
+        val s = Status.of(t, now)
+        val dg = app.diag.value[t.id]
+        o.selectedRing = if (latest && Diagnosis.band(dg, s)) when (s.level) { TagStatus.Level.CRIT -> col(R.color.crit); TagStatus.Level.WARN -> col(R.color.warn); else -> null } else null
         o.selectedAlpha = 1f
         o.lastGps = if (p != null && !p.hasFix) {
             when {
@@ -662,8 +663,18 @@ class MainActivity : AppCompatActivity(), DetailHost {
         when (kind) {
             CommandKind.LOST -> lostDialog(t)
             CommandKind.TRACK -> trackDialog(t)
+            CommandKind.NORMAL -> if (Status.modeNow(t, System.currentTimeMillis()) == "LOST") stopLostDialog(t) else send(t, kind)
             else -> send(t, kind)
         }
+    }
+
+    private fun stopLostDialog(t: Tracker) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.cmd_stop_lost_title, t.name))
+            .setMessage(R.string.cmd_stop_lost_text)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.cmd_stop_lost) { _, _ -> send(t, CommandKind.NORMAL) }
+            .show()
     }
 
     /**
@@ -716,12 +727,23 @@ class MainActivity : AppCompatActivity(), DetailHost {
     }
 
     private fun send(t: Tracker, kind: CommandKind, arg: Int = 0, durationMin: Int = 0) {
-        app.queueCommand(t.id, kind, arg, durationMin = durationMin)
-        SupportAsk.onAction(this)
         val cur = app.store.get(t.id) ?: t
-        // no snackbar: the slip under the commands says it, in place of the reach line
-        BleCommandBeacon.offerPermission(this, root, cur, null)
-        render()
+        val other = cur.pending?.takeIf { it.kind != kind.name }
+        val go = {
+            app.queueCommand(t.id, kind, arg, durationMin = durationMin)
+            SupportAsk.onAction(this)
+            val updated = app.store.get(t.id) ?: cur
+            // no snackbar: the slip under the commands says it, in place of the reach line
+            BleCommandBeacon.offerPermission(this, root, updated, null)
+            render()
+        }
+        if (other == null) { go(); return }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.blecon_remote_replace_title)
+            .setMessage(getString(R.string.cmd_replace_text, TagText.cmdLabel(this, other) ?: other.label, TagText.cmdName(this, kind)))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.blecon_remote_replace_ok) { _, _ -> go() }
+            .show()
     }
 
     private fun lostDialog(t: Tracker) {
@@ -744,7 +766,17 @@ class MainActivity : AppCompatActivity(), DetailHost {
 
     override fun rearmGuard(t: Tracker) { app.rearmGuard(t.id) }
 
-    override fun cancelCommand(t: Tracker) { app.cancelCommand(t.id) }
+    override fun cancelCommand(t: Tracker) {
+        val p = app.store.get(t.id)?.pending ?: return
+        val recentlySent = p.sentAt != null && System.currentTimeMillis() - p.sentAt < TagText.CHECK_SENT_KEEP_MS
+        if (!recentlySent) { app.cancelCommand(t.id); return }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.slip_cancel_sent_title)
+            .setMessage(R.string.slip_cancel_sent_text)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.slip_cancel) { _, _ -> app.cancelCommand(t.id) }
+            .show()
+    }
 
     override fun supportStrip(t: Tracker, s: TagStatus): View? {
         val lc = t.lastCommand ?: return null
@@ -803,7 +835,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
                     .setPositiveButton(R.string.ok, null).show()
             }
             A.OPEN_BLE -> if (app.ble.current(t.id) != null) bleh.connect(t) else bleh.openRemote(t)
-            A.CHECK_HERE -> { bleh.openRemote(t); app.checkHere(t) }
+            A.CHECK_HERE -> bleh.openRemote(t) { app.checkHere(t) }
             A.SEND_REPORT -> if (consoleCommand(t, "report")) root.snack(getString(R.string.dg_report_sent))
             A.CONNECTIONS -> startActivity(Intent(this, ConnectionsActivity::class.java))
             A.TRY_AGAIN -> app.retryRelays()
@@ -841,6 +873,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
 
     private fun appMenu(anchor: View) {
         iconMenu(anchor, listOf(
+            Triple(R.string.menu_scan_shared, R.drawable.ic_qr, false),
             Triple(R.string.menu_settings, R.drawable.ic_prefs, false),
             Triple(R.string.menu_repeaters, R.drawable.ic_rpt, false),
             Triple(R.string.menu_nostr_key, R.drawable.ic_key, false),
@@ -850,6 +883,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
             Triple(R.string.menu_about, R.drawable.ic_info, false),
         )) { id ->
             when (id) {
+                R.string.menu_scan_shared -> ShareImport.scan(this)
                 R.string.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
                 R.string.menu_repeaters -> openRepeaterMap()
                 R.string.menu_nostr_key -> startActivity(Intent(this, NostrKeyActivity::class.java))
@@ -863,7 +897,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
 
     private fun tagMenu(anchor: View) {
         val t = selected?.let { app.store.get(it) } ?: return
-        val items = if (t.sharedAdmin) listOf(
+        val base = if (t.sharedAdmin) listOf(
             // full access: the console and Share like the owner's phone, no Remove (Stop following)
             Triple(R.string.menu_tag_settings, R.drawable.ic_prefs, false),
             Triple(R.string.menu_share, R.drawable.ic_share, false),
@@ -885,11 +919,13 @@ class MainActivity : AppCompatActivity(), DetailHost {
             Triple(R.string.menu_diag, R.drawable.ic_diag, false),
             Triple(R.string.menu_remove, R.drawable.ic_trash, true),
         )
+        val items = if (t.canCommand) base.dropLast(1) + Triple(R.string.cmd_ble_scan, R.drawable.ic_bt, false) + base.last() else base
         iconMenu(anchor, items) { id ->
             when (id) {
                 R.string.menu_tag_settings -> startActivity(Intent(this, TagSettingsActivity::class.java).putExtra(EXTRA_TAG, t.id))
                 R.string.menu_share -> TagSheets.share(this, t)
                 R.string.menu_service -> startActivity(Intent(this, ServiceActivity::class.java).putExtra(EXTRA_TAG, t.id))
+                R.string.cmd_ble_scan -> command(t, CommandKind.BLE_SCAN)
                 R.string.menu_diag -> TagSheets.diagnostics(this, t)
                 R.string.menu_export -> TagSheets.export(this, t)
                 R.string.menu_remove, R.string.menu_stop_following -> removeDialog(t)

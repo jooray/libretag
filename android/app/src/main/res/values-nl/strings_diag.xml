@@ -43,7 +43,10 @@
 
     <!-- the Why card -->
     <string name="dg_why">Waarom</string>
-    <string name="dg_card_missed">Eén melding is niet aangekomen. Dat gebeurt op een gedeeld mesh. De volgende komt rond %1$s.</string>
+    <plurals name="dg_card_missed">
+        <item quantity="one">Eén melding is niet aangekomen. Dat gebeurt op een gedeeld mesh. De volgende komt rond %2$s.</item>
+        <item quantity="other">%1$d meldingen zijn niet aangekomen. Dat gebeurt op een gedeeld mesh. De volgende komt rond %2$s.</item>
+    </plurals>
     <string name="dg_card_bootloader">De tracker aan de kabel wacht op firmware en meldt niets tot hij opnieuw start. Wilde je hem niet updaten, druk dan één keer op de resetknop.</string>
     <string name="dg_card_esp_download">De tracker aan de kabel staat in downloadmodus, dus zijn firmware draait niet.</string>
     <string name="dg_card_tx_floor">De batterij zit onder 3,25 V, dus de tracker zwijgt om niet opnieuw te starten. Boven 3,35 V of aan een oplader meldt hij zich vanzelf weer.</string>
@@ -172,6 +175,7 @@
         <item quantity="other">ongeveer %1$d min fout</item>
     </plurals>
     <string name="dg_hops">%1$s hops</string>
+    <string name="dg_hops_one">1 hop</string>
     <string name="dg_hops_direct">direct</string>
 
     <!-- notifications -->

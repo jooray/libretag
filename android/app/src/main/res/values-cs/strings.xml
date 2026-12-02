@@ -3,7 +3,7 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Spojení s MeshCore Open</string>
     <string name="channel_alerts">Upozornění lokátoru</string>
-    <string name="channel_alerts_desc">Lokátor se neozývá, slabá baterie, opuštěná zóna, pohyb ze střeženého místa</string>
+    <string name="channel_alerts_desc">Lokátor se neozývá, slabá baterie, pohyb ze střeženého místa</string>
     <string name="channel_lost">Hlášení v režimu Ztracený</string>
     <string name="channel_lost_desc">Každá nová poloha lokátoru v režimu Ztracený</string>
     <string name="service_title">LibreTag naslouchá tvým lokátorům</string>
@@ -775,4 +775,16 @@
     <string name="wzn_delete_text">Lokátor na toto místo zapomene. Aby ho znal znovu, musí tam být ještě jednou.</string>
     <string name="wzn_delete">Smazat</string>
     <string name="wzn_deleted">Z lokátoru smazáno: %1$s.</string>
+    <!-- App UX fixes -->
+    <string name="menu_scan_shared">Naskenovat sdílený lokátor</string>
+    <string name="cmd_replace_text">%1$s ještě k lokátoru nedorazil. Odeslání příkazu %2$s ho nahradí.</string>
+    <string name="cmd_stop_lost_title">Ukončit režim Ztracený pro %1$s?</string>
+    <string name="cmd_stop_lost_text">Lokátor se vrátí k běžnému plánu hlášení.</string>
+    <string name="slip_cancel_sent_title">Zrušit tento příkaz?</string>
+    <string name="slip_cancel_sent_text">Příkaz už byl lokátoru odeslán, takže se ještě může projevit. Zrušením zastavíš další opakování.</string>
+    <string name="share_stop_title">Ukončit sdílení s %1$s?</string>
+    <string name="share_stop_text">Odebrání %1$s změní jen tento seznam. Hlášení bude dostávat dál, dokud lokátoru nedáš nový klíč přes USB v Servisu.</string>
+    <string name="share_stop_remove">Odebrat ze seznamu</string>
+    <string name="kd_waits_cable_sub">Připoj %1$s přes USB nebo Bluetooth, aby se tato zařízení uložila do lokátoru.</string>
+    <string name="a11y_delete_device">Odebrat %1$s</string>
 </resources>

@@ -172,7 +172,7 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         if (tags.isNotEmpty()) {
             when (reach) {
                 Reach.OFFLINE -> banners.addView(banner(R.drawable.ic_wifioff, ctx.getString(R.string.banner_offline)))
-                Reach.NOSTR -> banners.addView(banner(R.drawable.ic_cloud, ctx.getString(R.string.banner_nostr)))
+                Reach.NOSTR -> if (LibreTagApp.instance.store.meshIdentity != null) banners.addView(banner(R.drawable.ic_cloud, ctx.getString(R.string.banner_nostr)))
                 else -> {}
             }
             val db = LibreTagApp.instance.repeaters

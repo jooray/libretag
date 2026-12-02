@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreTag: otevřený GPS lokátor v síti MeshCore</title>
+<meta name="description" content="Otevřený GPS lokátor na infrastruktuře, kterou může provozovat kdokoli: mosty Nostr a žádný firemní server uprostřed. Bez SIM karty, cloudu a účtu. Polohy přečtou jen tvoje klíče.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1C1E" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://cypherpunk.today/libretag/cs/">
+<link rel="alternate" hreflang="en" href="https://cypherpunk.today/libretag/">
+<link rel="alternate" hreflang="sk" href="https://cypherpunk.today/libretag/sk/">
+<link rel="alternate" hreflang="cs" href="https://cypherpunk.today/libretag/cs/">
+<link rel="alternate" hreflang="de" href="https://cypherpunk.today/libretag/de/">
+<link rel="alternate" hreflang="es" href="https://cypherpunk.today/libretag/es/">
+<link rel="alternate" hreflang="nl" href="https://cypherpunk.today/libretag/nl/">
+<link rel="alternate" hreflang="x-default" href="https://cypherpunk.today/libretag/">
+<link rel="icon" type="image/svg+xml" href="../img/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LibreTag">
+<meta property="og:title" content="LibreTag: otevřený GPS lokátor v síti MeshCore">
+<meta property="og:description" content="Otevřený GPS lokátor na infrastruktuře, kterou může provozovat kdokoli: mosty Nostr a žádný firemní server uprostřed. Bez SIM karty, cloudu a účtu. Polohy přečtou jen tvoje klíče.">
+<meta property="og:url" content="https://cypherpunk.today/libretag/cs/">
+<meta property="og:locale" content="cs_CZ">
+<meta property="og:image" content="https://cypherpunk.today/libretag/img/og-cs.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LibreTag: GPS lokátor na infrastruktuře, kterou může provozovat kdokoli. Kde je, přečteš jen ty.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="LibreTag: otevřený GPS lokátor v síti MeshCore">
+<meta name="twitter:description" content="Otevřený GPS lokátor na infrastruktuře, kterou může provozovat kdokoli: mosty Nostr a žádný firemní server uprostřed. Bez SIM karty, cloudu a účtu. Polohy přečtou jen tvoje klíče.">
+<meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-cs.png">
+<link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css?v=2">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#main">Přeskočit na obsah</a>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
+    <nav aria-label="Hlavní navigace">
+      <a href="#how">Jak to funguje</a>
+      <a href="#privacy">Soukromí</a>
+      <a href="#features">Funkce</a>
+      <a href="#hardware">Hardware</a>
+      <a href="#news">Novinky</a>
+      <a href="#get">Získej</a>
+      <a href="bridge/">Provozuj most</a>
+    </nav>
+    <div class="top-r">
+      <details class="langs"><summary aria-label="Language: Čeština">CS</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs" aria-current="true"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>GPS lokátor na infrastruktuře, kterou může provozovat kdokoli. Kde je, přečteš jen ty.</h1>
+      <p class="lede">LibreTag se většinou hlásí nejbližšímu mostu Nostr, tedy malému rádiovému uzlu s&nbsp;programem, který může provozovat kdokoli a&nbsp;kdekoli. Funguje bez SIM karty, cloudu i účtu a&nbsp;mezi vámi nestojí žádný firemní server. Polohy přečtou jen klíče majitele. Rádiový spoj je LoRa MeshCore a&nbsp;lokátor jde přes širší síť, až když nablízku nikdo neodpoví. Když nemá GPS, aplikace ukáže oblast, ne vymyšlený bod.</p>
+      <div class="cta">
+        <a class="btn" href="#get">Získat aplikaci</a>
+        <a class="btn ghost" href="#video">Podívej se na video (9 min, slovensky)</a>
+      </div>
+      <p class="status">Stav: funkční prototyp. Lokátor běží na skutečném hardwaru. Aplikace a&nbsp;mosty jsou zatím v&nbsp;rané fázi.</p>
+    </div>
+    <div class="hero-art">
+      <img class="bg" src="../img/hero-trail.webp" width="1024" height="1024" alt="Kmen břízy s červenobílým turistickým značením a malým visačkovým lokátorem na větvi, v pozadí mlžné kopce." fetchpriority="high">
+      <div class="plates" role="group" aria-label="Ukázka dvou lokátorů v aplikaci">
+        <p class="cap">Dva lokátory tak, jak je ukazuje aplikace (ukázka)</p>
+        <article class="plate"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><div class="plate-name">Auto<span>věc</span></div><p class="st">Ozval se před 12&nbsp;min · další hlášení ~14:31</p><p>GPS ±8&nbsp;m · 48.70120, 21.25410</p></div><div class="plate-side"><span class="age">12&nbsp;min</span><span class="bat"><svg viewBox="0 0 18 10" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="3" width="2" height="4" fill="currentColor"/><rect x="2.5" y="2.5" width="11.5" height="5" fill="currentColor"/></svg>82&nbsp;%</span></div><span class="ticket">Pípnutí · odejde ~14:31</span></article>
+        <article class="plate"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><div class="plate-name">Batoh<span>věc</span></div><p class="st">Ozval se před 41&nbsp;min · další hlášení ~14:50</p><p>Bez GPS · oblast ±1,2&nbsp;km (68&nbsp;%)</p></div><div class="plate-side"><span class="age">41&nbsp;min</span><span class="bat"><svg viewBox="0 0 18 10" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="3" width="2" height="4" fill="currentColor"/><rect x="2.5" y="2.5" width="9" height="5" fill="currentColor"/></svg>64&nbsp;%</span></div></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!--VIDEO-->
+<section id="video">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Podívej se na video (9 minut, slovensky)</h2></div>
+    <p class="sec-intro">Krátké vysvětlení nápadu a&nbsp;toho, jak se hlášení dostane k&nbsp;tvému telefonu. Video je ve slovenštině.</p>
+    <div class="video" id="videobox">
+      <video controls preload="none" playsinline poster="../media/libretag-explainer-sk.jpg" aria-label="Vysvětlující video o LibreTagu, slovensky">
+        <source src="../media/libretag-explainer-sk.mp4" type="video/mp4">
+        Tvůj prohlížeč toto video nepřehraje.
+      </video>
+    </div>
+  </div>
+</section>
+<!--/VIDEO-->
+
+<section id="what" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Co to je</h2></div>
+    <p class="sec-intro">LibreTag je malý lokátor do auta, do tašky nebo dítěti do batohu. Skoro pořád spí. Když se probudí, aby se ozval, najde GPS a&nbsp;pošle jeden šifrovaný paket, nejdřív jako tichý pozdrav, který slyší jen rádia v&nbsp;dosahu. Tvoje aplikace ho potvrdí. Hlášení jde dál po síti, jen když ho nikdo nepotvrdí nebo se stane něco důležitého. Lokátor při každé kontrole také poslouchá, jestli mu nepřišel příkaz, a&nbsp;pak zase usne.</p>
+    <ul class="rows">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Rádio místo mobilní sítě</h3><p>Lokátor mluví přes LoRa protokolem MeshCore. Nekupuješ SIM kartu ani datový balíček. Většinou mu stačí most nebo tvůj vlastní uzel v&nbsp;dosahu.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Nikdo uprostřed</h3><p>Mezi lokátorem a&nbsp;telefonem jsou mosty a&nbsp;relaye Nostr a&nbsp;každý z&nbsp;nich může provozovat kdokoli, kdekoli. Polohy nedrží žádný firemní server. Účet si nezakládáš. Hlášení jsou šifrovaná, takže je přečtou jen klíče majitele.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Spárování kabelem</h3><p>Lokátor spáruješ kabelem USB-C. Tím je nastavení hotové a&nbsp;žádný účet si nezakládáš. Pozdější změny jdou přes kabel nebo přes Bluetooth.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Jak to funguje</h2></div>
+    <p class="sec-intro">Lokátor většinu času spí, aby šetřil baterii. Probuzení, při kterém se hlásí, probíhá takhle.</p>
+    <ol class="cycle">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Spánek</b><span>Většinu času. Čas probuzení se posouvá asi o&nbsp;±10&nbsp;%, takže z&nbsp;něj nikdo nevyčte pravidelnost.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><b>Hledání GPS</b><span>Čeká na polohu nejvýš 90&nbsp;sekund a&nbsp;poznamená si, které repeatery slyší.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><b>Hlášení</b><span>Odejde jeden zapečetěný paket, nejdřív jako tichý pozdrav, který slyší jen rádia v&nbsp;dosahu. Nic jiného se nevysílá.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><b>Poslech</b><span>Krátké okno. Přijde sem potvrzení z&nbsp;tvé aplikace i tvůj příkaz, přes mesh síť nebo, když je telefon nablízku, přes Bluetooth.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Zase spánek</b><span>Pokud přišel příkaz, provede se teď. Pokud pozdrav nikdo nepotvrdil a&nbsp;něco se děje, hlášení nejdřív odejde dál.</span></li>
+    </ol>
+    <div class="cols three" style="margin-top:40px">
+      <div><h3>Přes mesh síť</h3><p>První paket je pozdrav bez skoků: repeatery ho neposílají dál, takže zabere skoro žádný společný vysílací čas. Slyší ho tvůj vlastní uzel MeshCore nebo most v&nbsp;dosahu a&nbsp;tvoje aplikace odpoví krátkým potvrzením, které dokážou vyrobit jen klíče majitele. Lokátor rozešle hlášení přes repeatery, jen když ho nikdo nepotvrdil a&nbsp;lokátor se pohnul nebo moc dlouho mlčel, nebo když se stane něco důležitého: odpověď na příkaz, slabá baterie, restart. Začne v&nbsp;nejužší oblasti MeshCore, ve které most poslouchá, pak v&nbsp;oblasti celé země a&nbsp;bez oblasti až jako poslední možnost. Pokud není slyšet, že by ho nějaký repeater poslal dál, lokátor pošle ještě jednu širší kopii. Širší síť je záloha, ne běžná cesta: lokátor, který zůstane u&nbsp;mostu nebo u&nbsp;tvého uzlu, obvykle síť nezahltí vůbec. Telefon připojený k&nbsp;vlastnímu uzlu slyší pozdrav přímo, a&nbsp;když je lokátor v&nbsp;dosahu toho uzlu, příkaz jde rovnou z&nbsp;něj, jen k&nbsp;rádiím v&nbsp;dosahu. Zatím na to potřebuješ naši upravenou verzi MeshCore Open, viz <a href="#own-node">Vlastní uzel</a>.</p></div>
+      <div><h3>Přes mosty do Nostru</h3><p>Most je uzel MeshCore a&nbsp;malý program, který to, co slyší, publikuje na relayích Nostr. Nic nedešifruje a&nbsp;každé hlášení podepíše náhodným klíčem. Může ho provozovat kdokoli a&nbsp;kdekoli a&nbsp;čím víc je mostů, tím víc pozdravů se potvrdí bez plošného rozeslání, takže mesh síť zůstává tišší. Díky mostům najde aplikace lokátor i v&nbsp;jiném městě nebo v&nbsp;jiné zemi. Když aplikace potvrdí pozdrav přes Nostr, potvrzení vyšle most, který lokátor slyšel. Příkazy jdou stejnou cestou: aplikace je nechá ve schránce na Nostru a&nbsp;most, který lokátor slyšel, je pošle, když lokátor poslouchá. Poslouchá potichu, při pravidelných kontrolách, a&nbsp;přitom nic nevysílá. Mosty se na Nostru ohlašují, takže aplikace umí adresovat příkaz těm, které tvůj lokátor slyšely. <a href="bridge/">Provozuj vlastní most</a>.</p></div>
+      <div><h3>Příkazy</h3><p>Režim Ztracený (lokátor se hlásí často, jeden den), Sledování na omezenou dobu v&nbsp;intervalu, který si vybereš, Pípnout, Sken Bluetooth a&nbsp;Otevřít Bluetooth na dálku. Režim Ztracený i Sledování se dají ukončit dřív. Lokátor spí, takže příkaz odejde, až bude lokátor příště poslouchat, a&nbsp;aplikace ti řekne kdy a&nbsp;kudy: „Pípnutí · odejde ~14:31“ a, když lokátor odpoví, „potvrzeno“. Je-li telefon u&nbsp;lokátoru, příkaz jde přes Bluetooth, jinak z&nbsp;tvého vlastního uzlu, pokud je lokátor v&nbsp;jeho dosahu, a&nbsp;přes mosty, pokud nedosáhne ani jeden.</p></div>
+    </div>
+    <p class="note">Bez vlastního uzlu aplikace funguje přes kabel USB nebo Bluetooth (spárování a&nbsp;nastavení) a&nbsp;přes Nostr. Hlášení a&nbsp;příkazy pak jdou přes mosty mezi MeshCore a&nbsp;Nostrem, takže most musí být v&nbsp;dosahu lokátoru, v&nbsp;jeho zemi nebo oblasti. Když žádný most nablízku není, přes Nostr žádná hlášení nedorazí.</p>
+  </div>
+</section>
+
+<section id="nogps" class="tint">
+  <div class="wrap cols split">
+    <div>
+      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Bez GPS dostaneš oblast a&nbsp;míru jistoty</h2></div>
+      <p>V garáži nebo pod hustým porostem může lokátor ztratit GPS. Každé hlášení proto nese až pět repeaterů MeshCore, které lokátor zachytil, a&nbsp;jeho poslední polohu GPS s&nbsp;časem.</p>
+      <p>Aplikace je porovná s&nbsp;veřejnou mapou repeaterů (asi 55&nbsp;000 repeaterů, stáhne se jednou a&nbsp;po 30&nbsp;dnech se obnoví) a&nbsp;nakreslí dvě oblasti, jednu na 68&nbsp;% a&nbsp;druhou na 95&nbsp;%. Je to oblast, ne bod. Když si kód sdílí víc repeaterů, aplikace řekne, že to neumí určit, a&nbsp;nehádá.</p>
+      <p>Na skutečných datech se odhad mýlil asi o&nbsp;1 až 1,4&nbsp;km. Ber ho jako místo, kde začít hledat. Tvoje polohy se nikdy neposílají geokódovací službě.</p>
+    </div>
+    <figure class="mapbox" style="margin:0">
+      <svg viewBox="0 0 520 380" role="img" aria-labelledby="mapt mapd">
+<title id="mapt">Mapa s odhadnutou oblastí</title><desc id="mapd">Mapa se čtyřmi repeatery, značkou lokátoru uprostřed a dvěma přerušovanými kruhy, vnitřním na 68 procent a vnějším na 95 procent.</desc>
+<rect class="m-paper" width="520" height="380" fill="#F3F0E8"/>
+<path class="m-forest" d="M0 250 C60 230 120 270 170 300 C200 320 150 360 120 380 L0 380Z" fill="#E0E7D0"/>
+<path class="m-forest" d="M380 0 C420 30 470 20 520 50 L520 0Z" fill="#E0E7D0"/>
+<path class="m-water" d="M330 380 C350 330 400 320 430 290 C470 250 500 250 520 230 L520 380Z" fill="#C3D7E8"/>
+<g fill="none" stroke="#D7CBA9" stroke-width="1.2"><path d="M0 120 C100 90 180 140 260 100 C340 60 420 90 520 60"/><path d="M0 150 C100 120 180 170 260 130 C340 90 420 120 520 90"/><path d="M0 90 C100 60 180 110 260 70 C340 30 420 60 520 30" stroke-width="2"/></g>
+<path class="m-road" d="M0 300 C90 280 160 230 240 220 C330 210 400 150 520 140" fill="none" stroke="#fff" stroke-width="7"/>
+<path d="M0 300 C90 280 160 230 240 220 C330 210 400 150 520 140" fill="none" stroke="#D6CFBE" stroke-width="9" opacity=".35"/>
+<circle cx="268" cy="190" r="150" fill="#1F5FB4" fill-opacity=".05" stroke="#1F5FB4" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/>
+<circle cx="268" cy="190" r="92" fill="#1F5FB4" fill-opacity=".14" stroke="#1F5FB4" stroke-width="2.5" stroke-dasharray="9 6"/>
+<g stroke="#1E1E1E" stroke-width="1.2" stroke-dasharray="2 4" opacity=".55">
+<line x1="268" y1="190" x2="120" y2="110"/><line x1="268" y1="190" x2="390" y2="95"/><line x1="268" y1="190" x2="150" y2="290"/><line x1="268" y1="190" x2="420" y2="270"/></g>
+<g class="m-rep" fill="#1E1E1E" stroke="#fff" stroke-width="2">
+<rect x="113" y="103" width="14" height="14"/><rect x="383" y="88" width="14" height="14"/><rect x="143" y="283" width="14" height="14"/><rect x="413" y="263" width="14" height="14"/></g>
+<g transform="translate(268 190)"><circle r="15" fill="#fff" stroke="#1E1E1E" stroke-width="2.5"/><rect x="-9" y="-3" width="18" height="6" fill="#D7262E"/></g>
+<g class="m-lab" font-family="Archivo Narrow,Arial Narrow,sans-serif" font-weight="700" font-size="14" fill="#1E1E1E">
+<text x="276" y="106">68 %</text><text x="348" y="140" transform="rotate(0)">95 %</text></g>
+</svg>
+      <figcaption>Ilustrace se syntetickými daty. Čtverce jsou repeatery, které lokátor zachytil.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="privacy" class="night">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Přečíst to může jen majitel</h2></div>
+    <p class="sec-intro">Každou funkci posuzujeme podle toho, co se z&nbsp;ní dozví zloděj se zařízením v&nbsp;ruce, provozovatel relaye nebo někdo s&nbsp;rádiem.</p>
+    <ul class="rows">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Zapečetěná hlášení</h3><p>Hlášení jsou šifrovaná v&nbsp;režimu SIV, takže opakované číslo počítadla nic neprozradí.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Pokaždé nová značka</h3><p>Každé hlášení nese měnící se 4bajtovou značku místo stálé identity. Kterému lokátoru paket patří, poznáš jen ty.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Račna</h3><p>Klíče se posouvají každých 64&nbsp;hlášení a&nbsp;staré se v&nbsp;lokátoru přepíšou. Kdo lokátor ukradne a&nbsp;vyčte, starší hlášení nerozluští.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h3>Zamčený port USB</h3><p>Po spárování klíč lokátor opustí a&nbsp;jeho konzole USB se zamkne. Odemknout ji umí jen tvoje aplikace.</p></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h3>Podepsané příkazy</h3><p>Každé hlášení odkazuje na klíč, kterým můžeš podepisovat jen ty a&nbsp;lidé, kterým jsi dal ovládání lokátoru. Mosty posílají jen příkazy jím podepsané, takže cizí člověk nedonutí most poslat lokátoru cokoli.</p></li>
+    </ul>
+    <div class="honest"><h3>Co vidí pozorovatel s&nbsp;rádiem</h3><p>Že se vysílalo hlášení LibreTag a&nbsp;zhruba odkud, podle prvního repeateru na cestě. Nevidí, o&nbsp;který lokátor šlo, ani co hlášení říká. Samotný kanál #libretag je veřejný. Dokud lokátor poslouchá přes Bluetooth, telefon nablízku vidí zařízení, které vysílá ze soukromé adresy, ale ne který lokátor to je, a&nbsp;bez tvého klíče lokátor na nic neodpoví.</p></div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h2>Co funguje dnes</h2></div>
+    <p class="sec-intro">Tyto funkce už mají aktuální aplikace a&nbsp;firmware.</p>
+    <ul class="feat">
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Zóny</h3><p>Klepni na mapě tam, kde lokátor obvykle bývá, třeba doma nebo v&nbsp;garáži. V zóně je lokátor potichu: rádia nablízku slyší krátký pozdrav a&nbsp;dál jde jen zřídka kontrolní hlášení. Když zónu opustí, ozve se. U každé zóny si vybereš, jestli ti aplikace dá vědět, když lokátor odejde a&nbsp;když přijde.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Ticho u&nbsp;tvých zařízení s&nbsp;Bluetooth</h3><p>Vyber zařízení, která nosíš a&nbsp;která mají stálou identitu Bluetooth, třeba prsten, hodinky nebo naslouchátko. Dokud je jedno z&nbsp;nich nablízku, lokátor mlčí a&nbsp;jen zřídka pošle kontrolní hlášení, pro případ, že by to zařízení ukradli spolu s&nbsp;ním. Telefon mění adresu Bluetooth a&nbsp;v&nbsp;klidu obvykle nic nevysílá, takže se na to hodí jen výjimečně.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Šifrovaná historie</h3><p>Připoj lokátor k&nbsp;telefonu kabelem nebo přes Bluetooth a&nbsp;aplikace si zkopíruje historii, kterou má uloženou. Přenos je šifrovaný.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Nastavení přes Bluetooth</h3><p>Po restartu lokátor 3&nbsp;minuty poslouchá přes Bluetooth. Aplikace se připojí bez kabelu a&nbsp;zvládne všechno, co kabel, kromě aktualizace firmwaru, nového klíče a&nbsp;resetu spárování. Restart můžeš i vynechat: Otevřít Bluetooth na dálku řekne lokátoru, aby poslouchal při nejbližší kontrole, a&nbsp;aplikace ukáže kdy. Vyžaduje Android 12 nebo novější.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Odhad baterie</h3><p>Po zhruba dvou týdnech dat aplikace odhadne, jak dlouho baterie ještě vydrží. Je to odhad. Na stole jsme to ještě neměřili.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Zpráva o&nbsp;slabé baterii</h3><p>Při 25&nbsp;% ti aplikace pošle přímou zprávu přes Nostr z&nbsp;vlastního klíče lokátoru. Pod 10&nbsp;% ji pošle lokátor sám přes mesh síť, přes kterýkoli most. Z relayí zmizí po 14&nbsp;dnech.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Sken Bluetooth na příkaz</h3><p>Zeptej se lokátoru, jaká zařízení s&nbsp;Bluetooth má kolem sebe, a&nbsp;vypíše je. V režimu Ztracený je přidává sám.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Režim Ztracený</h3><p>Lokátor se hlásí často, jeden den. Přežije i restart lokátoru. Když lokátor zůstane chvíli na jednom místě, hlásí se méně často, dokud se nepohne. Je to režim, který síť zatěžuje nejvíc, takže ho zapni, když ho potřebuješ. U mostu nebo u&nbsp;tvého uzlu zůstávají hlášení většinou lokální.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Sledování</h3><p>Lokátor se hlásí v&nbsp;intervalu, který si vybereš, a&nbsp;to na omezenou dobu. U mostu nebo u&nbsp;tvého uzlu zůstávají hlášení lokální. Dál od nich jdou přes repeatery.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Ohleduplnost k&nbsp;mesh síti</h3><p>Většinu času lokátor nevysílá nic, co by repeatery přenášely. Hlášení je pozdrav bez skoků, který žádný repeater neposílá dál, takže lokátor u&nbsp;mostu nebo u&nbsp;tvého uzlu síť vůbec nezatěžuje. Plošné rozeslání je vzácná výjimka: lokátor se pohnul a&nbsp;nikdo to nepotvrdil, stalo se něco důležitého, nebo byl dlouho mimo dosah. Čím víc je mostů, tím méně takových rozeslání. Lokátor má pevný denní limit na to, kolik vysílá, Sledování a&nbsp;režim Ztracený drží mezi hlášeními minimální odstup a&nbsp;na příkazy lokátor pořád odpovídá. Při příliš nízkém napětí baterie nevysílá.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Časová osa</h3><p>Historii lokátoru procházíš po dnech (Dnes, Včera) s&nbsp;posuvníkem přes hlášení. Mapa a&nbsp;stav se hýbou spolu s&nbsp;ním.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Kontroly</h3><p>Lokátor v&nbsp;tichém režimu se i tak pravidelně probudí, rozhlédne se a&nbsp;chvíli potichu poslouchá, déle, když GPS hledá signál. Příkaz nebo potvrzení z&nbsp;tvé aplikace se k&nbsp;němu dostane bez čekání na kontrolní hlášení. Vysílá jen tehdy, když se něco změnilo.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Ticho po zaparkování</h3><p>Auto, které se nepohnulo, po zaparkování ztichne. Rádia nablízku dál slyší krátký pozdrav a&nbsp;zřídka odejde kontrolní hlášení. Jakmile se pohne, ozve se hned.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Vlastní intervaly</h3><p>Vybereš si, jak často lokátor hlásí polohu, od minut po hodiny. Může se probudit i častěji, než hlásí, jen aby poslouchal příkazy. Šetří to baterii i provoz v&nbsp;mesh síti.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Webová aplikace</h3><p>Na den, kdy ztratíš telefon, nebo když chceš větší obrazovku. Přihlásíš se přes Nostr nebo obnovíš ze své obnovovací fráze, pak uvidíš lokátory a&nbsp;jejich polohy a&nbsp;můžeš posílat příkazy i je rušit. Funguje jen přes Nostr, takže most musí být blízko lokátoru, a&nbsp;bez GPS na webu neukáže odhad oblasti. <a href="../app/">Otevřít webovou aplikaci</a>.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Upozornění</h3><p>Střež místo a&nbsp;aplikace spustí alarm, když se lokátor pohne o&nbsp;víc než 300&nbsp;m. Je to jediný alarm. Aplikace ti také dá vědět, když se lokátor neozve, ačkoli se čekalo, a&nbsp;když má slabou baterii. Obojí si nastavuješ u&nbsp;každého lokátoru zvlášť.</p></div></li>
+    </ul>
+  </div>
+</section>
+
+<section id="next" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Testujeme</h2></div>
+    <div class="next">
+      <div>
+        <span class="tag-state">Připraveno, testujeme</span>
+        <p>Je postavené, čeká na testy v&nbsp;terénu.</p>
+        <ul class="stack"><li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Lokátor bez GPS, který pozná místa podle Wi-Fi</h3><p>Malá deska s&nbsp;ESP32-S3 (Heltec Wireless Stick Lite V3) běží s&nbsp;firmwarem na stole. GPS nemá. Místo uložíš, když je lokátor na kabelu, a&nbsp;od té doby ho pozná podle sítí Wi-Fi, které slyší, a&nbsp;je tam potichu. Na stole to funguje. Odchod z&nbsp;místa se zatím jen simuloval a&nbsp;desku na baterii ještě nikdo nespustil. X1 ani Wio Tracker L1 Pro Wi-Fi nemají.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Poloha přes Wi-Fi</h3><p>Hlášení z&nbsp;této desky obsahuje seznam sítí Wi-Fi, které zachytila. Aplikace z&nbsp;nich umí určit polohu přes BeaconDB, proxy GrapheneOS nebo Apple: jen když klepneš, v&nbsp;režimu Ztracený, nebo u&nbsp;každého hlášení bez GPS. Každé vyhledání prozradí službě, jaké sítě jsou u&nbsp;lokátoru, proto je vypnuté, dokud si službu nevybereš.</p></div></li>
+<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Příkazy přes Bluetooth</h3><p>Když je telefon blízko lokátoru, pošle čekající příkaz i přes Bluetooth a&nbsp;lokátor ho hledá při každém probuzení, takže příkaz dorazí při nejbližší kontrole bez průchodu mesh sítí. Strana lokátoru funguje na stole. Doručení ze skutečného telefonu rádiem se ještě netestovalo.</p></div></li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="uses">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Věci a&nbsp;lidé</h2></div>
+    <p class="sec-intro">Stejný lokátor, v&nbsp;aplikaci nastavený jinak.</p>
+    <div class="cols two">
+      <div class="use">
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Věci: auto, taška, klíče</h3></div>
+        <ul><li>Dokud máš nablízku zařízení, které nosíš, lokátor mlčí, protože jste spolu. Zloděj tvoje hodinky nenosí.</li><li>Zřídkavé kontrolní hlášení pokryje případ, kdy to zařízení ukradli spolu s&nbsp;autem.</li><li>Ticho po zaparkování zabrání zaparkovanému autu rozesílat „pořád tu“ přes repeatery. Zóny ho utiší doma.</li></ul>
+        <p class="limit">Krádeži nezabrání. Řekne ti, kde věc byla při posledním hlášení, a&nbsp;kde je teď, pokud se ještě hlásí. Zloděj, který lokátor najde a&nbsp;vyndá, stopu přeruší.</p>
+      </div>
+      <div class="use">
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Lidé: dítě nebo ty</h3></div>
+        <ul><li>Tvůj telefon lokátor neutiší, protože telefon může někdo vzít s&nbsp;sebou. Mlčí jen ve svých zónách.</li><li>Ticho po zaparkování je vypnuté.</li><li>V běžném režimu se hlásí v&nbsp;intervalu, který si nastavíš. Když někdo mešká nebo se ztratil v&nbsp;horách, přepni na Sledování v&nbsp;krátkém intervalu.</li></ul>
+        <p class="limit">LibreTag není certifikované bezpečnostní zařízení a&nbsp;neslibujeme, že před čímkoli někoho ochrání. Řekni to člověku, který ho nosí. Lokátor na dospělém potřebuje jeho souhlas.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+
+<section id="hardware">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Hardware</h2></div>
+    <p class="sec-intro">Firmware LibreTag je sada záplat na ZephCore. Důležité jsou dvě desky od Seeed.</p>
+    <div class="hw">
+      <article>
+        <span class="role">Plánované, zatím nespuštěné</span>
+        <h3>Seeed SenseCAP MeshTracker X1</h3>
+        <p>Lokátor velikosti platební karty s&nbsp;dvoupásmovým GNSS, USB-C a&nbsp;tělem s&nbsp;krytím IP66. Je to deska, kolem které je LibreTag navržený. ZephCore ji podporuje, ale firmware LibreTag na ní zatím nikdo nespustil. Nabídka Seeed zmiňuje Meshtastic, protože s&nbsp;ním se prodává.</p>
+        <dl><dt>Čip</dt><dd>nRF52840 a&nbsp;rádio LR2021</dd><dt>Baterie</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>nemá</dd></dl>
+        <a class="btn" href="https://www.seeedstudio.com/sensecap-meshtracker-x1-meshtastic-gps-tracker-p-6935.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Podívej se na něj u&nbsp;Seeed</a>
+      </article>
+      <article>
+        <span class="role ok">Otestované</span>
+        <h3>Seeed Wio Tracker L1 Pro</h3>
+        <p>Deska, na které se LibreTag vyvíjí a&nbsp;testuje. Firmware LibreTag na ní běží už dnes. Je větší než X1 a&nbsp;má displej, takže se hodí spíš do auta nebo do tašky než do kapsy. Firmware nahraješ zkopírováním souboru .uf2 na disk USB, který se objeví.</p>
+        <dl><dt>Čip</dt><dd>nRF52840 a&nbsp;rádio SX1262, GPS L76K</dd><dt>Baterie</dt><dd>2000&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>nemá</dd></dl>
+        <a class="btn" href="https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Podívej se na něj u&nbsp;Seeed</a>
+      </article>
+    </div>
+    <p class="disclose">Oba odkazy na Seeed jsou affiliate odkazy. Když přes ně nakoupíš, projekt může dostat provizi a&nbsp;ty nic nepřiplatíš. Kupónový kód Seeed: <span class="coupon">56BZ8WER</span> (u pokladny si ověř, na co platí). Odkaz na L1 Pro vede na verzi desky pro MeshCore.</p>
+  </div>
+</section>
+
+<section id="news">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Co je v&nbsp;projektu nového</h2></div>
+    <p class="sec-intro">Nová vydání a&nbsp;poznámky z&nbsp;testování, které zveřejňujeme na účtu projektu na Nostru.</p>
+    <div class="news" data-nostr-live data-nprofile="nprofile1qqs0whjcwgalsml54d239mtj4u0vcdundsxw8g7m94sc3360g6ftudspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgnmsxx4" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="cs"></div>
+  </div>
+</section>
+
+<section id="get" class="tint">
+  <div class="wrap">
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Získej ho</h2></div>
+    <ul class="get">
+      <li><h3>Aplikace pro Android</h3><p>Na <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, který ji také aktualizuje, nebo jako podepsaný APK. Běží i na telefonech bez služeb Google, například s&nbsp;GrapheneOS. K připojení k&nbsp;vlastnímu uzlu MeshCore potřebuješ MeshCore Hub (<a href="#own-node">níže</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">Stáhnout APK</a></li>
+      <li><h3>Webová aplikace</h3><p>Běží v&nbsp;prohlížeči přes Nostr, pro chvíle, kdy nemáš po ruce telefon. Potřebuje most blízko lokátoru.</p><a class="btn" href="../app/">Otevřít webovou aplikaci</a></li>
+      <li><h3>Zdrojový kód</h3><p>Otevřený kód pod licencí MIT: firmware, aplikace, mosty i tento web.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Zdrojový kód</a></li>
+      <li><h3>Provozuj most</h3><p>Most je uzel MeshCore na kabelu USB a&nbsp;malý program, nebo aplikace Nostr most v&nbsp;telefonu. Přes Nostr aplikace slyší lokátor jen tam, kde je most v&nbsp;jeho dosahu, takže čím víc mostů, tím víc míst, kde se dá lokátor najít.</p><a class="btn ghost" href="bridge/">Návod na most</a></li>
+      <li><h3>Podpoř projekt</h3><p>LibreTag je zdarma. Pokud ti je užitečný, můžeš podpořit jeho vývoj.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=cs&amp;ref=web" rel="noopener" target="_blank">Podpořit LibreTag</a></li>
+    </ul>
+    <div class="own" id="own-node">
+      <h3>Vlastní uzel: MeshCore Hub</h3>
+      <p>LibreTag umí používat tvoje vlastní rádio MeshCore (companion). Aplikace pak slyší hlášení lokátoru přímo a&nbsp;příkazy posílá z&nbsp;tvého uzlu. K tomu potřebuje <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a>, díky kterému mohou rádio sdílet i další aplikace v&nbsp;telefonu. Oficiální MeshCore Open ho zatím nemá. MeshCore Hub je MeshCore Open s&nbsp;touto jednou malou změnou: stejná aplikace, sestavená z <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">pull requestu do MeshCore Open</a>, jen pod vlastním názvem a&nbsp;ikonou. Až změnu převezmou, bude to umět i oficiální aplikace.</p>
+      <ol><li>Nainstaluj MeshCore Hub ze <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, který ho také aktualizuje, nebo jako APK (<a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>). SHA-256 jeho podpisového certifikátu je <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Nainstaluje se vedle oficiálního MeshCore Open. K tvému rádiu může být najednou připojený jen jeden z&nbsp;nich, takže ten druhý odpoj. Kanály a&nbsp;kontakty jsou uložené v&nbsp;uzlu a&nbsp;tam také zůstanou.</li><li>V MeshCore Hub se připoj ke svému uzlu a&nbsp;v&nbsp;nastavení zapni <i>Keep connected in the background</i>. Local API je zapnuté od začátku.</li><li>Otevři LibreTag a&nbsp;povol mu přístup, když se MeshCore Hub zeptá.</li></ol>
+      <p class="note">Nemusíš to dělat. Bez toho LibreTag funguje dál: hlášení a&nbsp;příkazy jdou přes mosty Nostr a&nbsp;nastavení přes kabel nebo Bluetooth.</p>
+    </div>
+  </div>
+</section>
+
+<section id="nostr">
+  <div class="wrap cols two">
+    <div>
+      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Najdeš nás na Nostru</h2></div>
+      <p>Novinky a&nbsp;otázky jdou přes účet projektu na Nostru.</p>
+    </div>
+    <div>
+      <dl class="nostr">
+        <dt>npub</dt><dd><div class="npub"><code id="npub">npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu</code><button class="btn small ghost" type="button" id="copynpub" data-copied="Zkopírováno">Kopírovat</button></div></dd>
+        <dt>njump</dt><dd><a href="https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu" rel="noopener" target="_blank">njump.me/npub17a09su3ml…ucwudu</a></dd>
+        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
+      </dl>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>LibreTag dělá jooray. Licence MIT.</p>
+    <p>Na této stránce nejsou sledovače, cookies ani analytika. Písma a&nbsp;obrázky jsou hostované tady.</p>
+    <div class="row"><span>Otevřený hardware, otevřený firmware, otevřený protokol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=cs&amp;ref=web" rel="noopener" target="_blank">Podpořit projekt</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../de/" hreflang="de" lang="de">Deutsch</a><a href="../es/" hreflang="es" lang="es">Español</a><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></div>
+  </div>
+</footer>
+<script src="../vendor/nostr-live.js?v=1.0.1" defer></script>
+<script src="../main.js?v=2" defer></script>
+</body>
+</html>

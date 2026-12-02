@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 26 Nov 2026 16:35:04 +0100
-Subject: [PATCH 47/53] tracker 0.10.0: the quiet mesh (SPEC 3.2, PROTOCOL.md
+Subject: [PATCH 47/55] tracker 0.10.0: the quiet mesh (SPEC 3.2, PROTOCOL.md
  2.6, 2.7, 3.3 to 3.5)
 
 Copies 9 (zero-hop), 11 (along the stored path), 0 and 10 (floods at the scope level, one wider)

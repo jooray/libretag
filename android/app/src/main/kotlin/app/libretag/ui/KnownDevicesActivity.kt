@@ -155,13 +155,13 @@ class KnownDevicesActivity : ScreenActivity() {
             hbox {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 addView(savedChip(t, onCable))
-                addView(iconButton(R.drawable.ic_trash, getString(R.string.a11y_delete_zone, d.name.ifBlank { d.address }), R.color.ink2) {
+                addView(iconButton(R.drawable.ic_trash, getString(R.string.a11y_delete_device, d.name.ifBlank { d.address }), R.color.ink2) {
                     app.store.updateTracker(t.id) { it.copy(knownDevices = it.knownDevices - d, knownOnTag = false) }
                     picked.remove(d.address)
                     changed()
                 })
             }, onClick = if (d.kind == "name") null else ({ rename(t, d) })))
-        if (t.knownDevices.isNotEmpty() && !t.knownOnTag && !onCable) para(getString(R.string.place_waits_cable_sub, t.name))
+        if (t.knownDevices.isNotEmpty() && !t.knownOnTag && !onCable) para(getString(R.string.kd_waits_cable_sub, t.name))
         hr()
         // scan over the cable
         h3(getString(R.string.kd_seen_now))
@@ -209,9 +209,21 @@ class KnownDevicesActivity : ScreenActivity() {
             }
         }
         pad(hbox { addView(button(getString(R.string.kd_mesh_go), Btn.OUTLINED, R.drawable.ic_bt) {
-            app.queueCommand(t.id, CommandKind.BLE_SCAN)
             val cur = app.store.get(t.id) ?: t
-            content.snack(TagText.slip(this@KnownDevicesActivity, cur, Status.of(cur))?.text ?: TagText.cmdName(this@KnownDevicesActivity, CommandKind.BLE_SCAN))
+            val other = cur.pending?.takeIf { it.kind != CommandKind.BLE_SCAN.name }
+            val go = {
+                app.queueCommand(t.id, CommandKind.BLE_SCAN)
+                val updated = app.store.get(t.id) ?: cur
+                content.snack(TagText.slip(this@KnownDevicesActivity, updated, Status.of(updated))?.text ?: TagText.cmdName(this@KnownDevicesActivity, CommandKind.BLE_SCAN))
+            }
+            if (other == null) { go() } else {
+                MaterialAlertDialogBuilder(this@KnownDevicesActivity)
+                    .setTitle(R.string.blecon_remote_replace_title)
+                    .setMessage(getString(R.string.cmd_replace_text, TagText.cmdLabel(this@KnownDevicesActivity, other) ?: other.label, TagText.cmdName(this@KnownDevicesActivity, CommandKind.BLE_SCAN)))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.blecon_remote_replace_ok) { _, _ -> go() }
+                    .show()
+            }
         }.apply { isEnabled = t.canCommand }) })
         // pair this phone
         if (onCable && app.usb.supports("blepair") && app.usb.via == Via.BLE) {

@@ -390,12 +390,12 @@ object Diagnosis {
 
     enum class Finding { NODE_DOWN, BATTERY_CLIFF, NO_GPS_RUN, COUNTER_BACK, COUNTER_AHEAD, FIRMWARE_BEHIND, FLOOD_CAP, RESTARTING, NO_ANSWERS }
 
-    data class Found(val finding: Finding, val facts: Facts = Facts())
+    data class Found(val finding: Finding, val facts: Facts = Facts(), val actions: List<Action> = emptyList())
 
     /** Things worth a hint even while the tag reports normally (5, second table). */
     fun findings(t: Tracker, c: DiagContext, now: Long, bundledFirmware: String? = null): List<Found> {
         val out = mutableListOf<Found>()
-        if (nodeDown(t, c, now)) out += Found(Finding.NODE_DOWN, Facts(at = c.meshUpAt))
+        if (nodeDown(t, c, now)) out += Found(Finding.NODE_DOWN, Facts(at = c.meshUpAt), listOf(Action.CONNECTIONS))
         val r = t.positions.filter { it.via != "usb-quiet" && it.n >= 0 }.sortedBy { it.n }
         if (r.size >= 2) {
             val a = r[r.size - 2]; val b = r.last()
@@ -407,17 +407,17 @@ object Diagnosis {
         if (noFix.size >= 3 && r.size > noFix.size) out += Found(Finding.NO_GPS_RUN, Facts(at = noFix.first().receivedAt, count = noFix.size))
         t.counterBackAt?.let { if (now - it < 7 * 86_400_000L) out += Found(Finding.COUNTER_BACK, Facts(at = it)) }
         val hn = t.health?.n
-        if (hn != null && t.lastN >= 0 && hn - t.lastN > COUNTER_WINDOW) out += Found(Finding.COUNTER_AHEAD)
+        if (hn != null && t.lastN >= 0 && hn - t.lastN > COUNTER_WINDOW) out += Found(Finding.COUNTER_AHEAD, actions = listOf(Action.CATCH_UP))
         val fw = t.firmware
         if (fw != null && bundledFirmware != null && app.libretag.usb.ConsoleParsers.isOlder(fw, bundledFirmware))
-            out += Found(Finding.FIRMWARE_BEHIND, Facts(version = fw, word = bundledFirmware))
+            out += Found(Finding.FIRMWARE_BEHIND, Facts(version = fw, word = bundledFirmware), listOf(Action.UPDATE_FIRMWARE))
         val p = t.last
         val ns = p?.nextInS
         if (p != null && ns != null && (p.mode == "TRACK" || p.mode == "LOST") && ns >= 3600 &&
             (t.modeIntervalS ?: if (p.mode == "LOST") Status.LOST_INTERVAL_S else Status.TRACK_INTERVAL_S) < 3600)
             out += Found(Finding.FLOOD_CAP, Facts(periodS = ns.toInt()))
-        restarting(t, now)?.let { out += Found(Finding.RESTARTING, it.facts) }
-        if (QuietPlan.noAnswers(t)) out += Found(Finding.NO_ANSWERS)
+        restarting(t, now)?.let { out += Found(Finding.RESTARTING, it.facts, listOf(Action.SERVICE)) }
+        if (QuietPlan.noAnswers(t)) out += Found(Finding.NO_ANSWERS, actions = listOf(Action.CONNECTIONS))
         return out
     }
 

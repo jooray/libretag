@@ -207,7 +207,11 @@ class DiagnosisTest {
         val nofix = silent(pos(240, n = 96), pos(180, n = 97, fix = false), pos(120, n = 98, fix = false), pos(60, n = 99, fix = false))
         assertTrue(Diagnosis.findings(nofix, ok, now).any { it.finding == Diagnosis.Finding.NO_GPS_RUN })
         val old = silent().copy(firmware = "0.9.5")
-        assertTrue(Diagnosis.findings(old, ok, now, "0.9.6").any { it.finding == Diagnosis.Finding.FIRMWARE_BEHIND })
+        val fwFinding = Diagnosis.findings(old, ok, now, "0.9.6").first { it.finding == Diagnosis.Finding.FIRMWARE_BEHIND }
+        assertEquals(listOf(Diagnosis.Action.UPDATE_FIRMWARE), fwFinding.actions)
+        val ahead = silent().copy(health = TagHealth(at = now - min, n = 5000))
+        val aheadFinding = Diagnosis.findings(ahead, ok, now).first { it.finding == Diagnosis.Finding.COUNTER_AHEAD }
+        assertEquals(listOf(Diagnosis.Action.CATCH_UP), aheadFinding.actions)
         val cap = silent(pos(5, mode = "TRACK", nextInS = 3600)).copy(modeIntervalS = 300)
         assertTrue(Diagnosis.findings(cap, ok, now).any { it.finding == Diagnosis.Finding.FLOOD_CAP })
     }

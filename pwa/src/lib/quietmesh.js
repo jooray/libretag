@@ -43,8 +43,8 @@ export function ackEntryContent(cmdE, n, k, form, hold = HOLD_DEFAULT, more = fa
   return b64encode(form === 'both' ? concatBytes(near, routed) : form === 'routed' ? routed : near);
 }
 
-/** The form for copy j: a hello near; a flood both forms when the tag stands, else near; copy 11 routed. */
-export const formFor = (j, standing) => (j === J_ROUTED ? 'routed' : J_FLOODS.includes(j) && standing ? 'both' : 'near');
+/** The form for copy j: a hello near; a flood both forms (also when moved, 0.14.3); copy 11 routed. */
+export const formFor = (j) => (j === J_ROUTED ? 'routed' : J_FLOODS.includes(j) ? 'both' : 'near');
 export const ackRoute = (form) => (form === 'near' ? 'near' : 'direct');
 
 /** hold in seconds for a NEAR tag (null for 0: every report has to arrive); never under one period + 5 min. */

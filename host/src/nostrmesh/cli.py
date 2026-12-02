@@ -352,6 +352,55 @@ def cmd_vectors(a):
         sys.stdout.write(out)
 
 
+def cmd_hw(a):
+    """Configure or inspect a standalone ESP32-S3 Nostr bridge over USB serial."""
+    import getpass
+    from libretag.console import Console, find_port, open_serial
+
+    port_path = a.port or find_port()
+    with open_serial(port_path, esp=True) as ser:
+        con = Console(ser)
+        if a.hw_cmd == "status":
+            for line in con.command("status"):
+                print(line)
+        elif a.hw_cmd == "stats":
+            for line in con.command("stats"):
+                print(line)
+        elif a.hw_cmd == "scan":
+            for line in con.command_until("wifi scan", "END", max_s=15.0):
+                print(line)
+        elif a.hw_cmd == "wifi":
+            psk = a.psk
+            if psk is None and not a.open_net:
+                psk = getpass.getpass(f"Wi-Fi password for {a.ssid!r}: ")
+            cmd = f'wifi set "{a.ssid}"' if not psk else f'wifi set "{a.ssid}" "{psk}"'
+            for line in con.command(cmd):
+                print(line)
+        elif a.hw_cmd == "setup":
+            if a.preset:
+                for line in con.command(f"radio preset {a.preset}"):
+                    print(line)
+            if a.regions:
+                regs = " ".join(r.strip() for r in a.regions.split(",") if r.strip())
+                for line in con.command(f"region set {regs}"):
+                    print(line)
+            if a.txpower is not None:
+                for line in con.command(f"radio txpower {a.txpower}"):
+                    print(line)
+            if a.road_downlink:
+                lat, lon, *rest = a.road_downlink.split(",")
+                km = rest[0] if rest else "40"
+                for line in con.command(f"geo set {lat} {lon} {km}"):
+                    print(line)
+                for line in con.command("road downlink on"):
+                    print(line)
+            for line in con.command("status"):
+                print(line)
+        elif a.hw_cmd == "cmd":
+            for line in con.command(" ".join(a.args)):
+                print(line)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="nostrmesh", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -435,6 +484,25 @@ def main(argv=None):
     p.add_argument("--airtime", action="store_true",
                    help="LoRa airtime vectors instead (docs/vectors/lora-airtime-v1.json)")
     p.set_defaults(fn=cmd_vectors)
+
+    p = sub.add_parser("hw", help="configure a standalone ESP32-S3 Nostr bridge over USB")
+    p.add_argument("-p", "--port", default="", help="serial port (auto-detected if omitted)")
+    hw_sub = p.add_subparsers(dest="hw_cmd", required=True)
+    hw_sub.add_parser("status", help="show bridge status")
+    hw_sub.add_parser("stats", help="show bridge counters")
+    hw_sub.add_parser("scan", help="scan nearby Wi-Fi networks")
+    pw = hw_sub.add_parser("wifi", help="set Wi-Fi SSID and password (prompted if omitted)")
+    pw.add_argument("ssid")
+    pw.add_argument("psk", nargs="?", default=None)
+    pw.add_argument("--open", dest="open_net", action="store_true", help="open network (no password)")
+    ps = hw_sub.add_parser("setup", help="configure radio preset, regions, and optional #roadstr downlink")
+    ps.add_argument("--preset", help="radio preset (sk, cz, eu, hu, de, pl, ch, nl)")
+    ps.add_argument("--regions", help="comma-separated flood scopes, narrowest first (e.g. sk-ba,sk-tt,sk)")
+    ps.add_argument("--txpower", type=int, help="SX1262 drive power in dBm (2..18, default 12)")
+    ps.add_argument("--road-downlink", help="enable #roadstr downlink with geofence lat,lon[,km]")
+    pc = hw_sub.add_parser("cmd", help="send a raw CLI command to the bridge")
+    pc.add_argument("args", nargs="+")
+    p.set_defaults(fn=cmd_hw)
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,

@@ -49,7 +49,12 @@
 
     <!-- the Why card -->
     <string name="dg_why">Prečo</string>
-    <string name="dg_card_missed">Jedno hlásenie nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %1$s.</string>
+    <plurals name="dg_card_missed">
+        <item quantity="one">Jedno hlásenie nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
+        <item quantity="few">%1$d hlásenia nedorazili. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
+        <item quantity="many">%1$d hlásenia nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
+        <item quantity="other">%1$d hlásení nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
+    </plurals>
     <string name="dg_card_bootloader">Lokátor na kábli čaká na firmvér a kým sa nereštartuje, nehlási. Ak si ho aktualizovať nechcel, raz stlač jeho tlačidlo reset.</string>
     <string name="dg_card_esp_download">Lokátor na kábli je v režime sťahovania, takže firmvér nebeží.</string>
     <string name="dg_card_tx_floor">Batéria má pod 3,25 V, preto lokátor mlčí, aby sa nereštartoval. Sám začne hlásiť nad 3,35 V alebo na nabíjačke.</string>
@@ -186,6 +191,7 @@
         <item quantity="other">odchýlka asi %1$d min</item>
     </plurals>
     <string name="dg_hops">skoky: %1$s</string>
+    <string name="dg_hops_one">1 skok</string>
     <string name="dg_hops_direct">priamo</string>
 
     <!-- notifications -->

@@ -3,7 +3,7 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Conexión con MeshCore Open</string>
     <string name="channel_alerts">Alertas del localizador</string>
-    <string name="channel_alerts_desc">Localizador sin respuesta, batería baja, zona abandonada, movimiento en un lugar vigilado</string>
+    <string name="channel_alerts_desc">Localizador sin respuesta, batería baja, movimiento en un lugar vigilado</string>
     <string name="channel_lost">Informes del modo Perdido</string>
     <string name="channel_lost_desc">Cada posición nueva de un localizador en modo Perdido</string>
     <string name="service_title">LibreTag está escuchando a tus localizadores</string>
@@ -756,4 +756,16 @@
     <string name="wzn_delete_text">El localizador olvida este lugar. Para recuperarlo, tendrá que estar allí otra vez.</string>
     <string name="wzn_delete">Borrar</string>
     <string name="wzn_deleted">Borrado del localizador: %1$s.</string>
+    <!-- App UX fixes -->
+    <string name="menu_scan_shared">Escanear localizador compartido</string>
+    <string name="cmd_replace_text">%1$s aún no ha llegado al localizador. Enviar %2$s lo reemplaza.</string>
+    <string name="cmd_stop_lost_title">¿Detener el modo Perdido de %1$s?</string>
+    <string name="cmd_stop_lost_text">El localizador vuelve a su ritmo habitual de informes.</string>
+    <string name="slip_cancel_sent_title">¿Cancelar este comando?</string>
+    <string name="slip_cancel_sent_text">Ya se envió al localizador, así que aún puede aplicarse. Cancelarlo detiene los siguientes intentos.</string>
+    <string name="share_stop_title">¿Dejar de compartir con %1$s?</string>
+    <string name="share_stop_text">Quitar a %1$s solo actualiza esta lista. Seguirá recibiendo informes hasta que des una nueva clave al localizador por USB en Servicio.</string>
+    <string name="share_stop_remove">Quitar de la lista</string>
+    <string name="kd_waits_cable_sub">Conecta %1$s por USB o Bluetooth para guardar estos dispositivos en el localizador.</string>
+    <string name="a11y_delete_device">Quitar %1$s</string>
 </resources>

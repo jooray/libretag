@@ -22,7 +22,7 @@ export function still(prev, cur) {
  */
 export function ackPlan(t, prev, pos, now) {
   if (!t.chain?.canCommand || pos.j == null || pos.j < 0 || pos.j === J_ROUTED || ![0, 1, 9, 10].includes(pos.j)) return null;
-  const form = formFor(pos.j, still(prev, pos));
+  const form = formFor(pos.j);
   const live = now - pos.receivedAt < LIVE_ACK_MAX_AGE_MS;
   return { n: pos.n, j: pos.j, x: pos.x ?? null, form, live, hold: guardOf(t) ? 0 : HOLD_DEFAULT, more: !!t.pending };
 }

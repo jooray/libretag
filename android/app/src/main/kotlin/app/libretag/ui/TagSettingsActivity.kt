@@ -347,7 +347,10 @@ class TagSettingsActivity : ScreenActivity() {
     /** [min]: wake-up interval; [every]: report at every n-th wake-up. Cable now, else by radio. */
     private fun setInterval(t: Tracker, min: Int, every: Int = 1) {
         // listening between reports needs a listen window; the tag's default when it had none
-        if (every > 1 && t.checkS <= 0) app.store.updateTracker(t.id) { it.copy(checkS = Tracker.DEFAULT_CHECK_S, cableDirty = true) }
+        // (SET_IDLE carries checkS over the air; on cable TagOps.writeSettings handles cableDirty)
+        if (every > 1 && t.checkS <= 0) app.store.updateTracker(t.id) {
+            it.copy(checkS = Tracker.DEFAULT_CHECK_S, cableDirty = it.cableDirty || app.usb.tagFor(t))
+        }
         val same = min == t.intervalMin && every == t.reportEvery
         if (app.usb.tagFor(t)) {
             if (same && t.pending?.kind != CommandKind.INTERVAL.name) return

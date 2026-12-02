@@ -134,7 +134,9 @@ class ServiceActivity : ScreenActivity() {
         hr()
         h3(getString(R.string.svc_cable_settings))
         // places, reports and the rest live in Tag settings; known devices keep their own screen
-        pad(listItem(R.drawable.ic_prefs, getString(R.string.menu_tag_settings), s.intervalMin?.let { Format.every(this, it * 60) } ?: Format.every(this, t.reportPeriodMin * 60)) {
+        pad(listItem(R.drawable.ic_prefs, getString(R.string.menu_tag_settings),
+            s.intervalMin?.let { Format.every(this, it * (s.reportEvery ?: t.reportEvery).coerceAtLeast(1) * 60) }
+                ?: Format.every(this, t.reportPeriodMin * 60)) {
             startActivity(Intent(this, TagSettingsActivity::class.java).putExtra(MainActivity.EXTRA_TAG, t.id))
         })
         pad(listItem(R.drawable.ic_bt, getString(R.string.menu_known), null) {

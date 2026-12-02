@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 26 Nov 2026 19:35:30 +0100
-Subject: [PATCH 48/53] tracker: routed decision point 12 s + 1.5 s per hop
+Subject: [PATCH 48/55] tracker: routed decision point 12 s + 1.5 s per hop
  (comment; LT_ACK_PER_HOP_MS in lt_core)
 
 ---

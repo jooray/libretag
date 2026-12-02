@@ -236,6 +236,9 @@ class AddTagActivity : AppCompatActivity() {
                 })
                 else -> addView(card(getString(R.string.wz_not_tag_title), R.drawable.ic_alert, "warn") { cardText(getString(R.string.wz_not_tag)) })
             }
+            addView(button(getString(R.string.empty_scan_shared), Btn.TEXT, R.drawable.ic_qr) {
+                ShareImport.scan(this@AddTagActivity); finish()
+            }, lp(WRAP, WRAP).margins(t = dp(8)))
         })
     }
 

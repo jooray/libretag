@@ -21,3 +21,11 @@
     a.addEventListener("click", function (e) { e.preventDefault(); });
   });
 })();
+
+/* language menu: close on outside click or Escape */
+document.addEventListener("click", function (e) {
+  document.querySelectorAll("details.langs[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") document.querySelectorAll("details.langs[open]").forEach(function (d) { d.open = false; d.querySelector("summary").focus(); });
+});

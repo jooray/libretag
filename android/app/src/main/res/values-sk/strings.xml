@@ -3,7 +3,7 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Spojenie s MeshCore Open</string>
     <string name="channel_alerts">Upozornenia lokátora</string>
-    <string name="channel_alerts_desc">Lokátor sa neozýva, slabá batéria, opustená zóna, pohyb pri stráženom mieste</string>
+    <string name="channel_alerts_desc">Lokátor sa neozýva, slabá batéria, pohyb pri stráženom mieste</string>
     <string name="channel_lost">Hlásenia v režime Stratený</string>
     <string name="channel_lost_desc">Každá nová poloha lokátora v režime Stratený</string>
     <string name="service_title">LibreTag počúva tvoje lokátory</string>
@@ -775,4 +775,16 @@
     <string name="wzn_delete_text">Lokátor na toto miesto zabudne. Aby ho poznal znova, musí tam byť ešte raz.</string>
     <string name="wzn_delete">Odstrániť</string>
     <string name="wzn_deleted">Z lokátora odstránené: %1$s.</string>
+    <!-- App UX fixes -->
+    <string name="menu_scan_shared">Naskenovať zdieľaný lokátor</string>
+    <string name="cmd_replace_text">%1$s ešte lokátor nedosiahol. Odoslanie príkazu %2$s ho nahradí.</string>
+    <string name="cmd_stop_lost_title">Ukončiť režim Stratený pre %1$s?</string>
+    <string name="cmd_stop_lost_text">Lokátor sa vráti na svoj bežný plán hlásení.</string>
+    <string name="slip_cancel_sent_title">Zrušiť tento príkaz?</string>
+    <string name="slip_cancel_sent_text">Príkaz už bol lokátoru odoslaný, takže sa môže ešte prejaviť. Zrušením zastavíš ďalšie opakovania.</string>
+    <string name="share_stop_title">Zrušiť zdieľanie s %1$s?</string>
+    <string name="share_stop_text">Odstránenie %1$s upraví len tento zoznam. Hlásenia bude dostávať ďalej, kým lokátoru nedáš nový kľúč cez USB v Servise.</string>
+    <string name="share_stop_remove">Odstrániť zo zoznamu</string>
+    <string name="kd_waits_cable_sub">Pripoj %1$s cez USB alebo Bluetooth, aby sa tieto zariadenia uložili do lokátora.</string>
+    <string name="a11y_delete_device">Odstrániť %1$s</string>
 </resources>

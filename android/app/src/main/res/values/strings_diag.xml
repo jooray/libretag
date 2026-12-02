@@ -28,8 +28,8 @@
         <item quantity="one">Keeps restarting · %1$d time since %2$s</item>
         <item quantity="other">Keeps restarting · %1$d times since %2$s</item>
     </plurals>
-    <string name="dg_row_update_unfinished">Silent since the update at %1$s</string>
-    <string name="dg_row_battery_empty">Battery probably empty · %1$s at %2$s</string>
+    <string name="dg_row_update_unfinished">Silent since the update (%1$s)</string>
+    <string name="dg_row_battery_empty">Battery probably empty · %1$s (%2$s)</string>
     <string name="dg_row_battery_empty_unknown">Battery probably empty</string>
     <string name="dg_row_schedule_pending">New schedule on its way · by %1$s</string>
     <string name="dg_row_schedule_mismatch">Sends %1$s, app expects %2$s</string>
@@ -38,12 +38,15 @@
     <string name="dg_row_node_down">Your node is off · heard %1$s</string>
     <string name="dg_row_maybe_with_you">Silent %1$s · may be quiet near you</string>
     <string name="dg_row_maybe_quiet_place">Silent %1$s · may be quiet at %2$s</string>
-    <string name="dg_row_after_cable">Silent since the cable at %1$s</string>
+    <string name="dg_row_after_cable">Silent since the cable · %1$s</string>
     <string name="dg_row_phone_clock">Phone clock looks wrong</string>
 
     <!-- the Why card -->
     <string name="dg_why">Why</string>
-    <string name="dg_card_missed">One report didn\'t arrive. That happens on a shared mesh. The next one is due around %1$s.</string>
+    <plurals name="dg_card_missed">
+        <item quantity="one">One report didn\'t arrive. That happens on a shared mesh. The next one is due around %2$s.</item>
+        <item quantity="other">%1$d reports didn\'t arrive. That happens on a shared mesh. The next one is due around %2$s.</item>
+    </plurals>
     <string name="dg_card_bootloader">The tag on the cable is waiting for firmware. It can\'t report until it restarts. If you didn\'t mean to update it, press its reset button once.</string>
     <string name="dg_card_esp_download">The tag on the cable is in download mode, so its firmware isn\'t running.</string>
     <string name="dg_card_tx_floor">The battery is below 3.25 V, so the tag stays silent to avoid restarting. It reports again by itself above 3.35 V or on a charger.</string>
@@ -57,14 +60,14 @@
         <item quantity="other">None of your %1$d relays answers. Reports that bridges published wait there.</item>
     </plurals>
     <string name="dg_card_just_back">The phone couldn\'t receive from %1$s to %2$s. Asking the relays for reports from that time.</string>
-    <string name="dg_card_not_delivered">A bridge heard the tag at %1$s (%2$s), but the report isn\'t on your relays. The tag works.</string>
-    <string name="dg_card_not_delivered_add">A bridge heard the tag at %1$s (%2$s), but the report isn\'t on your relays. The tag works. Add one of the bridge\'s relays to get its reports.</string>
-    <string name="dg_card_with_you">This phone heard the tag over Bluetooth at %1$s, and the tag sees one of your devices. It stays quiet while you are near and reports by %2$s at the latest.</string>
-    <string name="dg_card_with_you_console">Over Bluetooth at %1$s the tag said it sees one of your devices. It stays quiet while you are near and reports by %2$s at the latest.</string>
-    <string name="dg_card_restarted_here">This phone heard the tag start up at %1$s. The first report comes about 30 s after a restart.</string>
-    <string name="dg_card_restarting">The tag restarted at %1$s. A weak battery is the usual reason.</string>
-    <string name="dg_card_update_unfinished">An update started at %1$s and the tag hasn\'t reported since. It may still be in update mode, where it waits without a time limit. Plug it into this phone to check.</string>
-    <string name="dg_card_battery_empty">The last report at %1$s said %2$s. Below about 7 %% the tag stops reporting. Charge it.</string>
+    <string name="dg_card_not_delivered">A bridge heard the tag (%1$s, %2$s), but the report isn\'t on your relays. The tag works.</string>
+    <string name="dg_card_not_delivered_add">A bridge heard the tag (%1$s, %2$s), but the report isn\'t on your relays. The tag works. Add one of the bridge\'s relays to get its reports.</string>
+    <string name="dg_card_with_you">This phone heard the tag over Bluetooth (%1$s), and the tag sees one of your devices. It stays quiet while you are near and reports by %2$s at the latest.</string>
+    <string name="dg_card_with_you_console">Over Bluetooth (%1$s) the tag said it sees one of your devices. It stays quiet while you are near and reports by %2$s at the latest.</string>
+    <string name="dg_card_restarted_here">This phone heard the tag start up (%1$s). The first report comes about 30 s after a restart.</string>
+    <string name="dg_card_restarting">The tag restarted: %1$s. A weak battery is the usual reason.</string>
+    <string name="dg_card_update_unfinished">An update started (%1$s) and the tag hasn\'t reported since. It may still be in update mode, where it waits without a time limit. Plug it into this phone to check.</string>
+    <string name="dg_card_battery_empty">The last report (%1$s) said %2$s. Below about 7 %% the tag stops reporting. Charge it.</string>
     <string name="dg_card_schedule_pending">You changed the schedule to %1$s. Until the tag confirms it, the next report can come on either schedule, by %2$s at the latest.</string>
     <string name="dg_card_schedule_mismatch">The tag reports %1$s. The app has %2$s. Commands may miss the tag until both agree.</string>
     <string name="dg_card_schedule_unsent">Settings you changed still have to be written over the cable. Until then the tag keeps its old schedule.</string>
@@ -73,20 +76,20 @@
     <string name="dg_card_maybe_with_you">The tag goes quiet when it sees your devices, and the report that says so may have been lost. This phone can ask it over Bluetooth at its next wake-up, around %1$s.</string>
     <string name="dg_card_maybe_with_you_plain">The tag goes quiet when it sees your devices, and the report that says so may have been lost.</string>
     <string name="dg_card_maybe_quiet_place">The last position was inside %1$s. The tag goes quiet there, and the report that says so may have been lost.</string>
-    <string name="dg_card_after_cable">Nothing since the tag was on the cable at %1$s. If it was updated from a computer, it may still be in update mode. Plug it into this phone to check.</string>
+    <string name="dg_card_after_cable">Nothing since the tag was on the cable (%1$s). If it was updated from a computer, it may still be in update mode. Plug it into this phone to check.</string>
     <plurals name="dg_card_phone_clock">
         <item quantity="one">The phone\'s clock is about %1$d min off. Expected times and timed commands depend on it.</item>
         <item quantity="other">The phone\'s clock is about %1$d min off. Expected times and timed commands depend on it.</item>
     </plurals>
     <string name="dg_card_unknown">No report since %1$s and nothing explains it. Position and battery below are from then.</string>
     <string name="dg_card_asking">Asking at its next wake-up, around %1$s. Keep the phone near the tag.</string>
-    <string name="dg_card_not_here">Not here: the tag didn\'t answer over Bluetooth at %1$s.</string>
+    <string name="dg_card_not_here">Not here: the tag didn\'t answer over Bluetooth (%1$s).</string>
 
     <!-- findings without a silence -->
     <string name="dg_find_node_down">Your MeshCore node isn\'t connected, and this tag\'s reports came only through it.</string>
     <string name="dg_find_battery_cliff">The battery fell %1$d points since the report before.</string>
     <string name="dg_find_no_gps_run">No GPS fix since %1$s.</string>
-    <string name="dg_find_counter_back">On %1$s a report came with an older counter. Is a second tag using the same key?</string>
+    <string name="dg_find_counter_back">A report came (%1$s) with an older counter. Is a second tag using the same key?</string>
     <string name="dg_find_counter_ahead">The tag\'s report counter is far ahead of what the app knows.</string>
     <string name="dg_find_firmware_behind">Firmware %1$s on the tag, %2$s is available.</string>
     <string name="dg_find_flood_cap">The tag hit its daily transmission limit, so it now reports only %1$s to spare the mesh.</string>
@@ -150,7 +153,7 @@
     <string name="dg_val_none_known">none known</string>
     <string name="dg_val_last_report">%1$s · %2$s · no. %3$d</string>
     <string name="dg_val_lost">%1$d of %2$d</string>
-    <string name="dg_val_battery">%1$s at %2$s</string>
+    <string name="dg_val_battery">%1$s (%2$s)</string>
     <string name="dg_val_ble_heard">heard %1$s</string>
     <string name="dg_val_ble_not">not heard by this phone</string>
     <string name="dg_val_cable_tag">connected now</string>
@@ -172,6 +175,7 @@
         <item quantity="other">about %1$d min off</item>
     </plurals>
     <string name="dg_hops">%1$s hops</string>
+    <string name="dg_hops_one">1 hop</string>
     <string name="dg_hops_direct">directly</string>
 
     <!-- notifications -->

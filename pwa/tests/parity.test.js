@@ -131,6 +131,41 @@ describe('why a tag is late (Diagnosis.kt, the web part)', () => {
     expect(shown(d, { kind: 'OK' })).toBe(false);
     expect(rowText(t, statusOf(t, NOW), d, NOW)).toMatch(/^Keeps restarting · 3 times since /);
     expect(cardText(t, statusOf(t, NOW), d, NOW)).toMatch(/restarted 3 times in a row \(watchdog\)/);
+    // deliberate owner resets (pin, power, announced soft reset) do not raise a restart warning (0.14.4)
+    const delib = mk([
+      pos({ n: 1, receivedAt: NOW - 4 * HOUR, boot: true, bootCause: 'pin', bootResets: 1 }),
+      pos({ n: 2, receivedAt: NOW - 3 * HOUR, boot: true, bootCause: 'soft', bootResets: 1 }),
+      pos({ n: 3, receivedAt: NOW - 2 * HOUR, boot: true, bootCause: 'power', bootResets: 1 }),
+    ]);
+    expect(restarting(delib, NOW)).toBeNull();
+    // two unexplained boots without a fault are not enough, three are
+    const twoPlain = mk([
+      pos({ n: 1, receivedAt: NOW - 4 * HOUR, boot: true }),
+      pos({ n: 2, receivedAt: NOW - 3 * HOUR, boot: true }),
+    ]);
+    expect(restarting(twoPlain, NOW)).toBeNull();
+    const threePlain = mk([
+      pos({ n: 1, receivedAt: NOW - 4 * HOUR, boot: true }),
+      pos({ n: 2, receivedAt: NOW - 3 * HOUR, boot: true }),
+      pos({ n: 3, receivedAt: NOW - 2 * HOUR, boot: true }),
+    ]);
+    expect(restarting(threePlain, NOW)?.cause).toBe('RESTARTING');
+  });
+  it('infers a Track interval set outside the web app from two Track reports (0.14.5)', () => {
+    const one = mk([pos({ n: 10, mode: 'TRACK', receivedAt: NOW - 60_000, fixTime: NOW / 1000 - 60, nextInS: 600 })]);
+    expect(statusText(one, statusOf(one, NOW), NOW)).toBe('Tracking');
+    const two = mk([
+      pos({ n: 10, mode: 'TRACK', receivedAt: NOW - 11 * 60_000, fixTime: NOW / 1000 - 660, nextInS: 600 }),
+      pos({ n: 11, mode: 'TRACK', receivedAt: NOW - 60_000, fixTime: NOW / 1000 - 60, nextInS: 600 }),
+    ]);
+    expect(statusOf(two, NOW).intervalS).toBe(600);
+    expect(statusText(two, statusOf(two, NOW), NOW)).toBe('Tracking every 10 min');
+    // a lost report in between does not double the inferred interval
+    const gap = mk([
+      pos({ n: 10, mode: 'TRACK', receivedAt: NOW - 21 * 60_000, fixTime: NOW / 1000 - 1260, nextInS: 600 }),
+      pos({ n: 12, mode: 'TRACK', receivedAt: NOW - 60_000, fixTime: NOW / 1000 - 60, nextInS: 600 }),
+    ]);
+    expect(statusOf(gap, NOW).intervalS).toBe(600);
   });
   it('knows an empty battery, an out-of-range tag and a schedule that differs', () => {
     expect(diagnose(mk(hourly(3, 5 * HOUR, (i) => (i === 2 ? { battery: 4 } : {}))), ctx(), NOW)).toMatchObject({ cause: 'BATTERY_EMPTY', confidence: 'HIGH' });

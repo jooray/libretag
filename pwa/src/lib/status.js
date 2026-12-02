@@ -12,6 +12,7 @@ export const SILENT_MARGIN_MS = 30 * 60_000;
 export const HEARTBEAT_MS = 24 * 3600_000;
 export const LOST_INTERVAL_S = 600;
 export const TRACK_INTERVAL_S = 300;
+export const TRACK_CHOICES_S = [120, 300, 600, 900, 1800];
 export const IDLE_CHOICES_MIN = [15, 30, 60, 120, 180, 360];
 export const GAP_MIN_MS = 2 * 3600_000;
 /** Listening at a check, seconds (firmware 0.7.3 default; 60 in 0.7.2, 20 before). */
@@ -64,11 +65,35 @@ export function modeNow(tag, now) {
 
 function modeLive(tag, now) { return tag.modeUntil == null || now < tag.modeUntil; }
 
+/**
+ * 0.14.5: the Track interval when the app did not set it (USB console, another phone): spacing of the
+ * two newest reports of the current Track run per counter step, snapped to TRACK_CHOICES_S on a log scale.
+ */
+export function inferredTrackIntervalS(positions) {
+  const byN = new Map();
+  for (const p of positions) if (p.n >= 0 && !byN.has(p.n)) byN.set(p.n, p);
+  const ps = [...byN.values()].sort((a, b) => a.n - b.n);
+  let i = ps.length;
+  while (i > 0 && ps[i - 1].mode === 'TRACK') i--;
+  const run = ps.slice(i);
+  if (run.length < 2) return null;
+  const a = run[run.length - 2], b = run[run.length - 1];
+  const dtS = a.fixTime > 0 && b.fixTime > 0 ? (b.fixTime - a.fixTime) : (b.receivedAt - a.receivedAt) / 1000;
+  const step = dtS / (b.n - a.n);
+  if (step < 30) return null;
+  let best = TRACK_CHOICES_S[0], bestD = Infinity;
+  for (const c of TRACK_CHOICES_S) {
+    const d = Math.abs(Math.log(c / step));
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
 export function intervalS(tag, p, now) {
   const mode = p?.mode ?? 'IDLE';
   const live = modeLive(tag, now);
   if (mode === 'LOST' && live) return tag.modeIntervalS ?? LOST_INTERVAL_S;
-  if (mode === 'TRACK' && live) return tag.modeIntervalS ?? TRACK_INTERVAL_S;
+  if (mode === 'TRACK' && live) return tag.modeIntervalS ?? inferredTrackIntervalS(tag.positions) ?? TRACK_INTERVAL_S;
   return (intervalMinOf(tag) ?? 60) * reportEveryOf(tag) * 60;
 }
 
@@ -171,7 +196,7 @@ export function statusOf(tag, now = Date.now()) {
   Object.assign(base, projected);
   if (p.battery != null && p.battery <= CRITICAL_BATTERY_PCT) return { ...base, kind: 'BATTERY_CRITICAL' };
   if (p.lowBatt || (p.battery != null && p.battery <= LOW_BATTERY_PCT)) return { ...base, kind: 'LOW_BATTERY' };
-  if (p.mode === 'TRACK' && live) return { ...base, kind: 'TRACKING', until: tag.modeUntil, intervalS: intervalS(tag, p, now) };
+  if (p.mode === 'TRACK' && live) return { ...base, kind: 'TRACKING', until: tag.modeUntil, intervalS: tag.modeIntervalS ?? inferredTrackIntervalS(tag.positions) };
   if (p.quiet) {
     const plan = checkPlan(tag);
     const nc = nextCheck(plan, now);
@@ -213,7 +238,8 @@ export function statusText(tag, s, now = Date.now(), compact = false) {
     case 'BATTERY_CRITICAL': return t('st.battery_critical', { n: s.battery });
     case 'LOW_BATTERY': return s.battery != null ? t('st.low_battery', { n: s.battery }) : t('st.low_battery_unknown');
     case 'TRACKING': {
-      const ev = every(s.intervalS ?? TRACK_INTERVAL_S);
+      if (s.intervalS == null) return s.until ? t('st.tracking_plain_until', { t: clock(s.until, now) }) : t('st.tracking_plain');
+      const ev = every(s.intervalS);
       return s.until ? t('st.tracking_until', { every: ev, t: clock(s.until, now) }) : t('st.tracking', { every: ev });
     }
     case 'QUIET': {
@@ -234,11 +260,13 @@ export function statusText(tag, s, now = Date.now(), compact = false) {
   }
 }
 
-export function statusSub(tag, s, now = Date.now()) {
+export function statusSub(tag, s, now = Date.now(), d = null) {
   const heard = s.heardAt ? agoAt(s.heardAt, now, s.approx) : '';
   const heardNext = s.nextAt && !s.approx ? t('sub.heard_next', { heard, t: clock(s.nextAt, now) }) : t('sub.heard', { heard });
+  const calmExplained = !!d && d.level !== 'WARN';
   switch (s.kind) {
     case 'SILENT': {
+      if (calmExplained) return tag.share ? sharedLabel(tag) : '';
       const iv = Math.max(60, s.intervalS ?? 3600);
       const missed = Math.floor(s.silentForMs / 1000 / iv);
       if (s.battery != null && s.battery <= CRITICAL_BATTERY_PCT) return t('sub.silent_battery', { t: at(s.heardAt ?? now, now), n: s.battery });

@@ -42,10 +42,11 @@ describe('ACK (PROTOCOL.md 3.3)', () => {
   });
   it('ACK entry contents in the three forms', () => {
     for (const e of V.ack_entries) expect(Q.ackEntryContent(ce, e.n, e.k, e.form, e.hold, e.more)).toBe(e.content);
-    expect(Q.formFor(9, true)).toBe('near');
-    expect(Q.formFor(0, true)).toBe('both');
-    expect(Q.formFor(0, false)).toBe('near');
-    expect(Q.formFor(11, true)).toBe('routed');
+    expect(Q.formFor(9)).toBe('near');
+    expect(Q.formFor(0)).toBe('both');
+    expect(Q.formFor(1)).toBe('both');
+    expect(Q.formFor(10)).toBe('both');
+    expect(Q.formFor(11)).toBe('routed');
   });
   it('hold', () => {
     for (const [h, p, want] of V.hold) expect(Q.holdS(h, p)).toBe(want);
@@ -100,11 +101,11 @@ describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
     expect(e.tags).toEqual([['v', '2'], ['a', '1'], ['y', 'aabbccdd'], ['route', 'near'], ['expiration', String(NOW / 1000 + 600)]]);
     expect(hex(b64decode(e.content))).toBe(hex(Q.ackSeal(ce, 300, 0, 4)));
   });
-  it('a standing flood gets both forms on route direct; a moved one the near form; a guarded tag hold 0', () => {
+  it('every flood copy gets both forms on route direct, also when moved; a guarded tag hold 0', () => {
     const prev = pos({ n: 299, lat: 48.7001 });
     expect(still(prev, pos({ j: 0 }))).toBe(true);
     expect(ackPlan(tag(), prev, pos({ j: 0 }), NOW)).toMatchObject({ form: 'both' });
-    expect(ackPlan(tag(), pos({ n: 299, lat: 48.75 }), pos({ j: 0 }), NOW)).toMatchObject({ form: 'near' });
+    expect(ackPlan(tag(), pos({ n: 299, lat: 48.75 }), pos({ j: 0 }), NOW)).toMatchObject({ form: 'both' });
     expect(ackPlan(tag({ extra: { guard: { lat: 48.7, lon: 21.25 } } }), null, pos(), NOW).hold).toBe(0);
   });
   it('late: timed entries for the next two slots of the anchor, signed by the anchor key, never copy 11, never a view share', () => {

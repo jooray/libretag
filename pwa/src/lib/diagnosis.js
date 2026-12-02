@@ -30,15 +30,21 @@ export function zoneNear(tag, p) {
   return tag.zones.find((z) => distanceM(p.lat, p.lon, z.lat, z.lon) <= z.r_m + ZONE_EDGE_M) ?? null;
 }
 
+const HARD_FAULTS = new Set(['brownout', 'watchdog', 'crash']);
+const deliberate = (b) => !b.inferred && (['pin', 'power', 'debug', 'none'].includes(b.cause) || (b.cause === 'soft' && (b.resets ?? 2) <= 1));
+
 /**
- * The tag restarts again and again: a boot report with two resets in a row, or two boots in 6 h (from the boot flag or
- * from the counters). Also while it still reports.
+ * The tag restarts again and again: a boot report with two resets in a row, or within 6 h three boots
+ * that weren't the owner's doing (two when one names a hard fault). Also while it still reports.
  */
 export function restarting(tag, now) {
   const boots = bootsOf(tag.positions, gapPlan(tag)).filter((b) => now - b.at >= 0 && now - b.at <= BOOTS_WINDOW_MS);
   const reported = [...boots].reverse().find((b) => !b.inferred && (b.resets ?? 0) >= 2);
   if (reported) return { cause: 'RESTARTING', level: LEVEL.RESTARTING, confidence: 'HIGH', facts: { times: boots.map((b) => b.at), at: boots[0].at, count: reported.resets, word: reported.cause } };
-  if (boots.length >= 2) return { cause: 'RESTARTING', level: LEVEL.RESTARTING, confidence: boots.some((b) => !b.inferred) ? 'HIGH' : 'MEDIUM', facts: { times: boots.map((b) => b.at), at: boots[0].at } };
+  const counted = boots.filter((b) => !deliberate(b));
+  if (counted.length >= 3 || (counted.length >= 2 && counted.some((b) => HARD_FAULTS.has(b.cause)))) {
+    return { cause: 'RESTARTING', level: LEVEL.RESTARTING, confidence: counted.some((b) => !b.inferred) ? 'HIGH' : 'MEDIUM', facts: { times: counted.map((b) => b.at), at: counted[0].at } };
+  }
   return null;
 }
 
@@ -189,7 +195,7 @@ export function cardText(tag, s, d, now = Date.now()) {
     case 'RELAYS_DOWN': return t('dg.card_relays_down', { n: f.count ?? 1 });
     case 'JUST_BACK': return t('dg.card_just_back');
     case 'RESTARTING': {
-      const times = (f.times?.length ? f.times : [f.at]).filter((x) => x != null).map((x) => clock(x, now)).join(', ');
+      const times = (f.times?.length ? f.times : [f.at]).filter((x) => x != null).map((x) => at(x, now)).join(', ');
       return f.count ? t('dg.card_restarting_resets', { n: f.count, cause: f.word ?? '?', t: times }) : t('dg.card_restarting', { t: times });
     }
     case 'BATTERY_EMPTY': return t('dg.card_battery_empty', { t: when(f.at, now), pct: f.count != null ? pct(f.count) : '?' });
@@ -201,8 +207,8 @@ export function cardText(tag, s, d, now = Date.now()) {
   }
 }
 
-/** The calm "one report missed" card. */
-export const missedCard = (s, now = Date.now()) => t('dg.card_missed', { t: clock(s.nextAt ?? now, now) });
+/** The calm "missed report(s)" card. */
+export const missedCard = (s, now = Date.now()) => t('dg.card_missed', { n: Math.max(1, s.missed ?? 1), t: clock(s.nextAt ?? now, now) });
 
 /** Actions the web version can do about a cause, at most two. */
 export function actionsOf(d, tag) {
@@ -232,7 +238,7 @@ export function checkText(r, now = Date.now()) {
   switch (r.check) {
     case 'ONLINE': return [t('dg.chk_online'), t(r.state === 'OK' ? 'dg.val_yes' : 'dg.val_no')];
     case 'RELAYS': return [t('dg.chk_relays'), t('dg.val_relays', { n: f.count ?? 0, m: f.of ?? 0 })];
-    case 'LAST_REPORT': return [t('dg.chk_last_report'), f.at ? t('dg.val_last_report', { t: at(f.at, now), n: f.count }) : unknown];
+    case 'LAST_REPORT': return [t('dg.chk_last_report'), f.at ? (f.count != null && f.count >= 0 ? t('dg.val_last_report', { t: at(f.at, now), n: f.count }) : at(f.at, now)) : unknown];
     case 'LOST': return [t('dg.chk_lost'), f.of ? t('dg.val_lost', { a: f.count, b: f.of }) : unknown];
     case 'BATTERY': return [t('dg.chk_battery'), f.count != null ? t('dg.val_battery', { pct: pct(f.count), t: when(f.at, now) }) : unknown];
     case 'RESTARTS': return [t('dg.chk_restarts'), f.count ? t('dg.val_restarts', { n: f.count, t: when(f.at, now) }) : t('dg.val_none_known')];

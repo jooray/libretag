@@ -46,15 +46,17 @@ class BleConsoleHelper(private val a: AppCompatActivity, private val tagId: () -
     private var lastSeen = false
 
     private var pendingRemote: Tracker? = null
+    private var pendingRemoteOnStarted: (() -> Unit)? = null
 
     private val perms = a.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r.values.all { it }) {
             scan()
             pending?.let { connect(it) }
-            pendingRemote?.let { openRemote(it) }
+            pendingRemote?.let { openRemote(it, pendingRemoteOnStarted) }
         } else a.findViewById<View>(android.R.id.content)?.snack(a.getString(R.string.blecon_permission))
         pending = null
         pendingRemote = null
+        pendingRemoteOnStarted = null
     }
 
     init { a.lifecycle.addObserver(this) }
@@ -174,7 +176,7 @@ class BleConsoleHelper(private val a: AppCompatActivity, private val tagId: () -
             if (via == CommandRoute.Via.NOSTR) addNote(ctx.getString(R.string.blecon_remote_via_nostr))
             addView(ctx.button(ctx.getString(R.string.blecon_wake_stop), Btn.TEXT) {
                 app.bleWake.cancel(t.id)
-                if (app.store.get(t.id)?.pending?.let { it.kind == CommandKind.BLE_CONSOLE.name && it.sentAt == null } == true) app.cancelCommand(t.id)
+                if (app.store.get(t.id)?.pending?.kind == CommandKind.BLE_CONSOLE.name) app.cancelCommand(t.id)
                 onChange()
             }, lp(WRAP, WRAP).margins(t = dp(4)))
             return
@@ -194,7 +196,7 @@ class BleConsoleHelper(private val a: AppCompatActivity, private val tagId: () -
             else -> R.string.blecon_remote_via_nostr
         }))
         addNote(ctx.getString(R.string.blecon_remote_wait))
-        if (p.sentAt == null) addView(ctx.button(ctx.getString(R.string.cancel), Btn.TEXT) { app.cancelCommand(t.id); onChange() },
+        addView(ctx.button(ctx.getString(R.string.cancel), Btn.TEXT) { app.cancelCommand(t.id); onChange() },
             lp(WRAP, WRAP).margins(t = dp(4)))
     }
 
@@ -203,9 +205,10 @@ class BleConsoleHelper(private val a: AppCompatActivity, private val tagId: () -
      * commands, the BLE_CONSOLE command by its usual routes. The Nearby devices
      * permission first (advertising needs it).
      */
-    fun openRemote(t: Tracker) {
+    fun openRemote(t: Tracker, onStarted: (() -> Unit)? = null) {
         if (!BleConsoleScanner.permitted(a) || !BleCommandBeacon.granted(a)) {
             pendingRemote = t
+            pendingRemoteOnStarted = onStarted
             perms.launch(REMOTE_PERMS)
             return
         }
@@ -214,6 +217,7 @@ class BleConsoleHelper(private val a: AppCompatActivity, private val tagId: () -
         val go = {
             if (command) app.queueCommand(t.id, CommandKind.BLE_CONSOLE)
             if (wakeOffered(t)) app.bleWake.start(t)
+            onStarted?.invoke()
             scan()
             onChange()
         }

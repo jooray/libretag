@@ -19,7 +19,7 @@ class CommandRow(ctx: Context) : ViewGroup(ctx) {
             tv.isSingleLine = true
             tv.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
             tv.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-            tv.ellipsize = null
+            tv.ellipsize = android.text.TextUtils.TruncateAt.END
         }
         super.addView(child, index, params ?: LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }

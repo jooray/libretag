@@ -8,7 +8,7 @@
     <!-- notification channels -->
     <string name="channel_service">Connection to MeshCore Open</string>
     <string name="channel_alerts">Tag alerts</string>
-    <string name="channel_alerts_desc">Silent tag, low battery, left a zone, moved while guarded</string>
+    <string name="channel_alerts_desc">Silent tag, low battery, moved while guarded</string>
     <string name="channel_lost">Lost mode reports</string>
     <string name="channel_lost_desc">Every new position of a tag in Lost mode</string>
     <string name="service_title">LibreTag is listening for your tags</string>
@@ -774,4 +774,16 @@
     <string name="wzn_delete_text">The tag forgets this place. To get it back, the tag has to be there again.</string>
     <string name="wzn_delete">Delete</string>
     <string name="wzn_deleted">%1$s deleted from the tag.</string>
+    <!-- App UX fixes -->
+    <string name="menu_scan_shared">Scan a shared tag</string>
+    <string name="cmd_replace_text">%1$s hasn\'t reached the tag yet. Sending %2$s replaces it.</string>
+    <string name="cmd_stop_lost_title">Stop Lost mode for %1$s?</string>
+    <string name="cmd_stop_lost_text">The tag returns to its regular reporting schedule.</string>
+    <string name="slip_cancel_sent_title">Cancel this command?</string>
+    <string name="slip_cancel_sent_text">It was already sent to the tag, so it may still take effect. Cancelling stops further retries.</string>
+    <string name="share_stop_title">Stop sharing with %1$s?</string>
+    <string name="share_stop_text">Removing %1$s only updates this list. They keep receiving reports until you give the tag a new key over USB in Service.</string>
+    <string name="share_stop_remove">Remove from list</string>
+    <string name="kd_waits_cable_sub">Connect %1$s over USB or Bluetooth to save these devices to the tag.</string>
+    <string name="a11y_delete_device">Remove %1$s</string>
 </resources>

@@ -101,16 +101,17 @@ object TagText {
             StatusLines.Plate.LOST -> ctx.getString(R.string.st_lost2, Format.every(ctx, s.intervalS ?: Status.LOST_INTERVAL_S))
             StatusLines.Plate.GUARD_ALARM -> ctx.getString(R.string.st_alarm_guard)
             StatusLines.Plate.NOT_HEARD -> ctx.getString(R.string.st_not_heard, Format.duration(ctx, s.silentForMs),
-                Format.every(ctx, s.intervalS ?: t.intervalMin * 60))
+                Format.every(ctx, s.intervalS ?: t.reportPeriodMin * 60))
             StatusLines.Plate.LOW_BATTERY -> s.battery?.let { ctx.getString(R.string.st_low_battery, it) }
                 ?: ctx.getString(R.string.st_low_battery_unknown)
         }
     }
 
     /** The second line under the big status in the detail; null hides it. */
-    fun statusSub(ctx: Context, t: Tracker, s: TagStatus, now: Long = System.currentTimeMillis()): String? {
+    fun statusSub(ctx: Context, t: Tracker, s: TagStatus, now: Long = System.currentTimeMillis(), d: app.libretag.data.Diagnosis.Result? = null): String? {
         val sub = StatusLines.of(t, s, now).sub
         fun past() = (if (sub.approx) "~" else "") + Format.at(ctx, sub.past ?: now, now)
+        val calmExplained = d != null && app.libretag.data.Diagnosis.shown(d, s) && d.level != app.libretag.data.Diagnosis.Level.WARN
         return when (sub.kind) {
             StatusLines.SubKind.PAIRED -> ctx.getString(R.string.sub_paired, past())
             StatusLines.SubKind.SINCE -> ctx.getString(R.string.sub_since, past())
@@ -119,7 +120,9 @@ object TagText {
                 ?: ctx.getString(R.string.sub_since_your_device, past())
             StatusLines.SubKind.LOST_UNTIL -> ctx.getString(R.string.sub_lost_until2, Format.clock(ctx, sub.ahead!!, now))
             StatusLines.SubKind.GUARD_LEFT -> sub.past?.let { ctx.getString(R.string.sub_guard_left, Format.at(ctx, it, now)) }
-            StatusLines.SubKind.NOT_HEARD -> {
+            StatusLines.SubKind.NOT_HEARD -> if (calmExplained) {
+                if (t.isShared) ctx.getString(when { t.sharedAdmin -> R.string.sub_shared_admin; t.sharedControl -> R.string.sub_shared_control; else -> R.string.sub_shared_view }, t.sharedBy) else null
+            } else {
                 val iv = (s.intervalS ?: (t.reportPeriodMin * 60)).coerceAtLeast(60)
                 val missed = ((s.silentForMs / 1000) / iv).toInt()
                 ctx.getString(R.string.sub_not_heard, past(), ctx.resources.getQuantityString(R.plurals.reports_missed, missed, missed))
@@ -130,7 +133,7 @@ object TagText {
     }
 
     /** The When row's one "next report" line; null when there is nothing to say. */
-    fun nextLine(ctx: Context, t: Tracker, s: TagStatus, now: Long = System.currentTimeMillis()): String? {
+    fun nextLine(ctx: Context, t: Tracker, s: TagStatus, now: Long = System.currentTimeMillis(), d: app.libretag.data.Diagnosis.Result? = null): String? {
         val l = StatusLines.of(t, s, now)
         val n = l.next
         val trigger = when (n.kind) {
@@ -144,12 +147,14 @@ object TagText {
             val w = n.withinS?.let { ctx.getString(R.string.next_within, trigger, Format.duration(ctx, it * 1000L)) } ?: trigger
             return n.ahead?.let { ctx.getString(R.string.next_and_latest, w, Format.clock(ctx, it.at, now)) } ?: w
         }
+        val calmExplained = d != null && app.libretag.data.Diagnosis.shown(d, s) && d.level != app.libretag.data.Diagnosis.Level.WARN
         return when (n.kind) {
             StatusLines.NextKind.FIRST_WITHIN -> ctx.getString(R.string.next_first, Format.duration(ctx, (n.intervalS ?: 3600) * 1000L))
             StatusLines.NextKind.REPORT -> ctx.getString(R.string.next_report, Format.clock(ctx, n.ahead!!.at, now))
             StatusLines.NextKind.DUE -> ctx.getString(R.string.next_due, Format.clock(ctx, n.ahead!!.at, now))
             StatusLines.NextKind.LATEST -> ctx.getString(R.string.next_latest, Format.clock(ctx, n.ahead!!.at, now))
-            StatusLines.NextKind.OVERDUE -> ctx.getString(R.string.next_overdue)
+            StatusLines.NextKind.OVERDUE -> if (calmExplained) d!!.facts.deadline?.let { ctx.getString(R.string.next_latest, Format.clock(ctx, it, now)) }
+                else ctx.getString(R.string.next_overdue)
             else -> null
         }
     }
@@ -260,7 +265,7 @@ object TagText {
                 return Slip(state, time?.let { ctx.getString(R.string.slip2_row, c, it) } ?: c)
             }
             return Slip(state, when (state) {
-                SlipState.FAILED -> if (missed) ctx.getString(R.string.slip2_not_sent, c, Format.clock(ctx, p.missAt!!, now))
+                SlipState.FAILED -> if (missed) ctx.getString(R.string.slip2_not_sent, c, Format.at(ctx, p.missAt!!, now))
                     else at?.let { ctx.getString(R.string.slip2_retry, c, Format.clock(ctx, it.at, now)) }
                     ?: ctx.getString(R.string.slip2_retry_later, c)
                 SlipState.SENT -> ctx.getString(R.string.slip2_sent, c, Format.at(ctx, p.sentAt!!, now))
