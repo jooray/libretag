@@ -1364,6 +1364,21 @@ class Bridge(
                 startBlind(cmd, now)
                 continue
             }
+            if (rec == null && ownSlot(cmd)) {
+                // the owner's own node (PROTOCOL.md 4.1): its app's command goes zero-hop at the slot even unheard
+                mailbox.take(cmd, now)
+                mailboxChanged()
+                if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS || mailbox.payloadSent(cmd.payload)) { mailbox.release(cmd); continue }
+                val blocked = timedBlocked(cmd, now)
+                if (blocked != null) {
+                    mailbox.release(cmd)
+                    fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "at" to cmd.at, "reason" to blocked)
+                    continue
+                }
+                busyCount.incrementAndGet()
+                scope.launch { try { runOwnSlot(cmd, atMs) } finally { busyCount.decrementAndGet() } }
+                continue
+            }
             if (rec == null) {
                 mailbox.discard(cmd) // not ours: no sign that this bridge is near the tracker
                 mailboxChanged()
@@ -1481,6 +1496,27 @@ class Bridge(
                 missNote(cmd, "radio")
             }
         }
+    }
+
+    /**
+     * A timed command of this phone's own app for a slot after a report this node did not hear: the tag may still be
+     * in zero-hop range of its owner's node (it was heard by another bridge, or the node was off), and one zero-hop
+     * packet at the slot is cheap. Not for entries that name this bridge (then it is a bridge like any other), not
+     * for ACKs (their form follows the report's path), never a flood or a path.
+     */
+    private fun ownSlot(cmd: Mailbox.Command): Boolean =
+        cmd.relay == LOCAL && !cmd.ack && !cmd.blind && canZeroHop && keys.firstMine(cmd.p) == null
+
+    private suspend fun runOwnSlot(cmd: Mailbox.Command, atMs: Long) {
+        delay(maxOf(atMs - clock(), 0L))
+        afterAck(slotKey(cmd))
+        var result = Tx.RADIO
+        val ok = timedRetry(cmd, atMs) {
+            result = send(cmd, Route.ZeroHop, null, atMs)
+            result != Tx.RADIO
+        }
+        if (ok && result == Tx.OK) log(Activity.Direction.DOWN, "libretag", "časovaný príkaz pre ${cmd.ys.first()} z vlastného uzla (zero-hop)")
+        else if (!ok) mailbox.release(cmd)
     }
 
     /** Runs [attempt] at once and after a radio error every 2 s until `at + 20 s`; true when it settled. */

@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.16.1: commands at check slots from the owner's node, one answer per command
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.6 |
+| Android app | 0.16.1 |
+| Everything else | unchanged |
+
+Firmware 0.10.6: a copy of a command the tag already answered in the same wake-up sends no new report (before, a Track command on an X1 drew five reports in 20 s, because each new report brought the next copy). The bridges need no change: the tag takes the copies as before and only stops answering each one.
+
+The owner's node now sends a command zero-hop at the tag's check slot even when it did not hear the report the slot belongs to. Before, the node sent at a slot only after hearing that report directly, so a tag whose report reached only another bridge, or none, could get the command only from that bridge. Only the bridge built into the app changes: the Python bridge, the standalone Android bridge and the ZephCore bridge node have no owner's app, and the PWA has no radio.
+
 ## 0.16.0: one connection, one sender, new keys for every receipt
 
 | Part | Version |

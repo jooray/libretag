@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 26 Nov 2026 08:57:10 +0100
-Subject: [PATCH 45/61] tracker: a button or joystick press no longer crashes
+Subject: [PATCH 45/62] tracker: a button or joystick press no longer crashes
  the tracker (ui_task's input callback and schedule_render return before
  ui_init(); the tracker never calls it, render_work had a NULL handler: reason
  35, pc 0, sysworkq)

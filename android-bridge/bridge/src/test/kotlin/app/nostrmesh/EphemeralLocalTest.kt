@@ -166,4 +166,45 @@ class EphemeralLocalTest {
         assertTrue(g.m.sent.none { it.payload.hex() == pc.hex() })
         assertTrue(g.tx.isEmpty())
     }
+
+    private fun timedEntry(i: Int, createdS: Long, at: Long) = NostrEvent.sign(Synth.sk(i), createdS, Lt2.KIND_COMMAND,
+        listOf(listOf("v", "2"), listOf("route", "flood"), listOf("y", "c0ffee01"), listOf("at", "$at"),
+            listOf("via", Lt2.tag(Synth.report(i))), listOf("g", "00112233445566ff"), listOf("expiration", "${createdS + 6 * 3600}")),
+        Base64.getEncoder().encodeToString(pc))
+
+    @Test
+    fun ownTimedEntryGoesZeroHopAtItsSlotWithoutTheReport() = runTest {
+        val g = rig()
+        g.b.onLocalEvent(anchor(822, g.nowS()).toJson())
+        advanceTimeBy(61_000)
+        val at = g.nowS() + 30
+        val e = timedEntry(822, g.nowS(), at)
+        g.b.onLocalEvent(e.toJson())
+        g.b.timedTick()
+        advanceTimeBy(at * 1000 - 5_000 - g.clock())
+        g.b.timedTick()
+        advanceTimeBy(4_000)
+        assertTrue("waits for at", g.m.sent.isEmpty())
+        advanceUntilIdle()
+        // this node never heard report `via`: still one zero-hop packet at the slot, no claim, no flood
+        val sent = g.m.sent.filter { it.payload.hex() == pc.hex() }
+        assertEquals(1, sent.size)
+        assertEquals(Route.ZeroHop, sent.single().route)
+        assertTrue(g.clock() >= at * 1000)
+        assertTrue(g.r.ofKind(Lt2.KIND_CLAIM).isEmpty())
+        assertTrue(g.tx.single().startsWith(e.id))
+    }
+
+    @Test
+    fun aRelayTimedEntryForAnUnheardReportStaysOffAir() = runTest {
+        val g = rig()
+        g.b.onRelayEvent(anchor(823, g.nowS()).toJson())
+        advanceTimeBy(61_000)
+        val at = g.nowS() + 30
+        g.b.onRelayEvent(timedEntry(823, g.nowS(), at).toJson())
+        advanceTimeBy(at * 1000 - 5_000 - g.clock())
+        g.b.timedTick()
+        advanceUntilIdle()
+        assertTrue(g.m.sent.none { it.payload.hex() == pc.hex() })
+    }
 }

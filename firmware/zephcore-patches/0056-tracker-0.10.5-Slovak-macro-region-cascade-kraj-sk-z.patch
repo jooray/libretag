@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 3 Dec 2026 09:59:25 +0100
-Subject: [PATCH 56/61] tracker 0.10.5: Slovak macro-region cascade (kraj ->
+Subject: [PATCH 56/62] tracker 0.10.5: Slovak macro-region cascade (kraj ->
  sk-zapad/sk-stred/sk-vychod -> sk -> unscoped)
 
 ---

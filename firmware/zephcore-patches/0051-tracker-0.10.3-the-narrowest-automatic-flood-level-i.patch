@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 28 Nov 2026 16:13:54 +0100
-Subject: [PATCH 51/61] tracker 0.10.3: the narrowest automatic flood level is
+Subject: [PATCH 51/62] tracker 0.10.3: the narrowest automatic flood level is
  the region (kraj) at the last fix, from the lt_core raster with 500 m
  hysteresis; the baked sk-ba 25 km row is gone; area list prints REGION
 
