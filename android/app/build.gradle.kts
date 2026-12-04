@@ -19,17 +19,22 @@ val keystoreProperties = Properties().apply {
 // Tracker firmware for the update over USB (docs/design/dfu.md): the DFU .zip that
 // host/tools/dfu.py packs. Bundled as an asset and pinned by its SHA-256 in BuildConfig; the app
 // refuses a package that does not match. Without the file the build carries no firmware.
-val dfuZip: File = (findProperty("libretag.dfuZip") as String?)?.let { file(it) }
-    ?: File(rootDir, "../dist/libretag-tracker-wio_tracker_l1-dfu.zip")
+// One package per board (dist/libretag-tracker-<board>-dfu.zip); `-Plibretag.dfuDir=…` points elsewhere.
+// A board without its file is simply not offered an update by this build.
+val dfuBoards = listOf("wio_tracker_l1", "meshtracker_x1")
+val dfuDir: File = (findProperty("libretag.dfuDir") as String?)?.let { file(it) } ?: File(rootDir, "../dist")
 val dfuAssetsDir = layout.buildDirectory.dir("generated/dfuAssets")
-val dfuSha256: String = if (dfuZip.isFile) MessageDigest.getInstance("SHA-256")
-    .digest(dfuZip.readBytes()).joinToString("") { "%02x".format(it) } else ""
-val dfuVersion: String = if (dfuZip.isFile) ZipFile(dfuZip).use { z ->
+fun dfuVersionOf(zip: File): String = ZipFile(zip).use { z ->
     z.getEntry("libretag.json")?.let { e -> z.getInputStream(e).bufferedReader().readText() }
         ?.let { Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
-} ?: "" else ""
+} ?: ""
+val dfuZips: Map<String, File> = dfuBoards.associateWith { File(dfuDir, "libretag-tracker-$it-dfu.zip") }.filterValues { it.isFile }
+// "board:sha256:version;…", read by BundledFirmware
+val dfuPackages: String = dfuZips.entries.joinToString(";") { (board, zip) ->
+    "$board:" + MessageDigest.getInstance("SHA-256").digest(zip.readBytes()).joinToString("") { "%02x".format(it) } + ":" + dfuVersionOf(zip)
+}
 val bundleDfuFirmware = tasks.register<Sync>("bundleDfuFirmware") {
-    if (dfuZip.isFile) from(dfuZip) { rename { "tracker-dfu.zip" } }
+    dfuZips.forEach { (board, zip) -> from(zip) { rename { "tracker-dfu-$board.zip" } } }
     into(dfuAssetsDir.map { it.dir("firmware") })
 }
 
@@ -41,11 +46,10 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 52
-        versionName = "0.14.6"
+        versionCode = 55
+        versionName = "0.16.0"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
-        buildConfigField("String", "FIRMWARE_DFU_SHA256", "\"$dfuSha256\"")
-        buildConfigField("String", "FIRMWARE_DFU_VERSION", "\"$dfuVersion\"")
+        buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_LATEST", "\"${File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"}\"")
     }
 
@@ -99,6 +103,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.github.jooray:meshcore-local-api:${providers.gradleProperty("meshcoreLocalApi.commit").get().take(10)}")
+    implementation(project(":bridge"))
     implementation("org.osmdroid:osmdroid-android:6.1.18")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("fr.acinq.secp256k1:secp256k1-kmp:0.15.0")

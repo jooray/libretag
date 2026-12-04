@@ -168,7 +168,7 @@ uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key</code></pre><butto
 adapter = "companion_serial"    # or "kiss", or "local_api"
 port = "/dev/ttyACM0"           # macOS: /dev/cu.usbmodem1101
 add_channels = true
-regions = ["sk-ke", "sk"]       # your area first, then the country
+regions = ["sk-ke", "sk-vychod", "sk"]  # kraj, macro-region, country
 
 [bridge]
 key = "bridge.key"              # next to bridge.toml
@@ -180,7 +180,7 @@ publish = ["wss://nostr.cypherpunk.today", "wss://relay.primal.net"]
 [airtime]                       # must match the node's radio preset
 sf = 7
 bw_hz = 62500
-cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><ul class="plain"><li><code>regions</code> somt de floodscopes op die de brug bedient, smalste eerst: je gebied, dan het land. In Slowakije zijn de gebiedsscopes <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> en <code>sk-po</code>, en het land is <code>sk</code>. In Tsjechië zijn het <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> en <code>cz-msk</code>, en het land is <code>cz</code>. Noem je eigen kraj en de buurkraje waarvan je trackers hoort. De brug noemt ze in zijn aankondiging en antwoordt op een melding in de scope van die melding.</li><li><code>[airtime]</code> moet overeenkomen met de preset van de node. Het voorbeeld is SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. Met <code>local_api</code> leest de brug de preset uit de node en waarschuwt hij als de config afwijkt.</li><li><code>[relays]</code>: de standaardwaarden zijn dezelfde relays die de app en de Android-brug gebruiken.</li></ul></li>
+cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><ul class="plain"><li><code>regions</code> somt de floodscopes op die de brug bedient, smalste eerst: je kraj en buurkraje, de macroregio als het land er een heeft, dan het land. In Slowakije zijn de kraj-scopes <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), en het land is <code>sk</code>. In Tsjechië zijn het <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> en <code>cz-msk</code>, en het land is <code>cz</code>. Noem je eigen kraj, buurkraje waarvan je trackers hoort, je macroregio en het land. De brug noemt ze in zijn aankondiging en antwoordt op een melding in de scope van die melding.</li><li><code>[airtime]</code> moet overeenkomen met de preset van de node. Het voorbeeld is SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. Met <code>local_api</code> leest de brug de preset uit de node en waarschuwt hij als de config afwijkt.</li><li><code>[relays]</code>: de standaardwaarden zijn dezelfde relays die de app en de Android-brug gebruiken.</li></ul></li>
         <li><h3>Draai hem één keer met de hand</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><p>Kijk een minuut of twee naar het log (waar je op moet letten staat <a href="#check">hieronder</a>) en stop hem dan met Ctrl-C.</p></li>
         <li><h3>Draai hem als service</h3><p><code>host/deploy/</code> bevat twee sjablonen. Niets installeert ze voor je. De systemd-unit start de brug 30&nbsp;s na een storing opnieuw en geeft nooit op. Op Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
@@ -220,7 +220,7 @@ west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type=
         <li><h3>Stel wifi, preset en regio's in via USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
-uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk
+uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk-zapad,sk
 uv run nostrmesh hw status</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><p>Stel het bord eenmalig in via USB-serieel met <code>nostrmesh hw</code> vanuit <code>~/libre-tag/host</code>: scan op wifi-netwerken, bewaar je wifi-gegevens, stel de radiopreset en de floodregio's in en controleer dan de live status. Koppel hem daarna los en voed hem met een willekeurige USB-oplader.</p></li>
       </ol>
       <p class="note">Status: experimenteel. Reken op ruwere kantjes en firmware-updates terwijl deze rol rijpt. Instellen via USB-OTG rechtstreeks vanuit de LibreTag Android-app staat gepland, zodat je ook voor de eerste installatie geen computer nodig hebt.</p>
@@ -293,7 +293,7 @@ Rules:
 
 5. Config. mkdir -p ~/.config/nostrmesh. If ~/.config/nostrmesh/bridge.toml already exists, do not overwrite it: show me the changes you would make and ask. Otherwise copy ~/libre-tag/host/bridge.example.toml to ~/.config/nostrmesh/bridge.toml and set:
    - [radio] adapter = "companion_serial", port = the port from step 3, add_channels = true
-   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk. Czech area scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz.
+   - [radio] regions: ask me for my area scopes and my country scope, narrow first, for example ["sk-ke", "sk-vychod", "sk"] or ["sk-ba", "sk-tt", "sk-zapad", "sk"]. Slovak kraj scopes are sk-ba, sk-tt, sk-tn, sk-nr (macro-region sk-zapad), sk-za, sk-bb (sk-stred), sk-ke, sk-po (sk-vychod); the country scope is sk. Czech kraj scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz (no intermediate macro-regions).
    - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary; Czechia uses 869.432 MHz, Slovakia and Hungary 869.618 MHz). Ask me to confirm that my node uses it, or to give you the right values.
    - [bridge] key = "bridge.key" and name = a short name I choose (suggest one without my name or address).
    - Leave [relays] and every other section at the defaults.

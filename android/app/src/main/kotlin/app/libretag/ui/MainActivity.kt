@@ -878,6 +878,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
             Triple(R.string.menu_repeaters, R.drawable.ic_rpt, false),
             Triple(R.string.menu_nostr_key, R.drawable.ic_key, false),
             Triple(R.string.menu_connections, R.drawable.ic_mesh, false),
+            Triple(R.string.menu_bridge, R.drawable.ic_cloud, false),
             Triple(R.string.menu_support, R.drawable.ic_heart, false),
             Triple(R.string.menu_get_tag, R.drawable.ic_chip, false),
             Triple(R.string.menu_about, R.drawable.ic_info, false),
@@ -888,11 +889,29 @@ class MainActivity : AppCompatActivity(), DetailHost {
                 R.string.menu_repeaters -> openRepeaterMap()
                 R.string.menu_nostr_key -> startActivity(Intent(this, NostrKeyActivity::class.java))
                 R.string.menu_connections -> startActivity(Intent(this, ConnectionsActivity::class.java))
+                R.string.menu_bridge -> bridgeDialog()
                 R.string.menu_support -> SupportAsk.openFromMenu(this)
                 R.string.menu_get_tag -> TagSheets.getTag(this)
                 R.string.menu_about -> startActivity(Intent(this, AboutActivity::class.java))
             }
         }
+    }
+
+    /** 0.15.0: the opt-out switch for this phone as a Nostr bridge for everyone's tags. */
+    private fun bridgeDialog() {
+        val b = app.nostrBridge
+        val on = b.settings.enabled
+        val state = when {
+            !on -> getString(R.string.bridge_state_off)
+            b.running -> b.bridge.stats.value.let { getString(R.string.bridge_state_on, it.published, it.toRadio) }
+            else -> getString(R.string.bridge_state_waiting)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.menu_bridge)
+            .setMessage(getString(R.string.bridge_text) + "\n\n" + state)
+            .setPositiveButton(if (on) R.string.bridge_turn_off else R.string.bridge_turn_on) { _, _ -> b.settings.enabled = !on }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun tagMenu(anchor: View) {

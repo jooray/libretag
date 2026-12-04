@@ -26,7 +26,7 @@ uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key""",
 adapter = "companion_serial"    # or "kiss", or "local_api"
 port = "/dev/ttyACM0"           # macOS: /dev/cu.usbmodem1101
 add_channels = true
-regions = ["sk-ke", "sk"]       # your area first, then the country
+regions = ["sk-ke", "sk-vychod", "sk"]  # kraj, macro-region, country
 
 [bridge]
 key = "bridge.key"              # next to bridge.toml
@@ -72,7 +72,7 @@ west flash -d build-esp-bridge""",
     "code_esp_hw": """cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
-uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk
+uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk-zapad,sk
 uv run nostrmesh hw status""",
 }
 
@@ -94,7 +94,7 @@ Rules:
 
 5. Config. mkdir -p ~/.config/nostrmesh. If ~/.config/nostrmesh/bridge.toml already exists, do not overwrite it: show me the changes you would make and ask. Otherwise copy ~/libre-tag/host/bridge.example.toml to ~/.config/nostrmesh/bridge.toml and set:
    - [radio] adapter = "companion_serial", port = the port from step 3, add_channels = true
-   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk. Czech area scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz.
+   - [radio] regions: ask me for my area scopes and my country scope, narrow first, for example ["sk-ke", "sk-vychod", "sk"] or ["sk-ba", "sk-tt", "sk-zapad", "sk"]. Slovak kraj scopes are sk-ba, sk-tt, sk-tn, sk-nr (macro-region sk-zapad), sk-za, sk-bb (sk-stred), sk-ke, sk-po (sk-vychod); the country scope is sk. Czech kraj scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz (no intermediate macro-regions).
    - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary; Czechia uses 869.432 MHz, Slovakia and Hungary 869.618 MHz). Ask me to confirm that my node uses it, or to give you the right values.
    - [bridge] key = "bridge.key" and name = a short name I choose (suggest one without my name or address).
    - Leave [relays] and every other section at the defaults.
@@ -197,7 +197,7 @@ B["en"] = {
     "b_pc_s3_p": "<code>bridge-key</code> writes the key with mode 600 and prints only its npub. Keep the key file to yourself.",
     "b_pc_s4_h": "Set the radio, the regions and the relays",
     "b_pc_s4_p": "Open <code>~/.config/nostrmesh/bridge.toml</code> and change these lines. <code>bridge.example.toml</code> explains every other setting, and the defaults are fine.",
-    "b_pc_s4_list": "<li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your area, then the country. In Slovakia the area scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> and <code>sk-po</code>, and the country is <code>sk</code>. In Czechia they are <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> and <code>cz-msk</code>, and the country is <code>cz</code>. List your own kraj and the neighbouring ones you hear tags from. The bridge lists them in its announcement and answers a report in that report's scope.</li>"
+    "b_pc_s4_list": "<li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your kraj and neighbouring kraje, the macro-region if the country has one, then the country. In Slovakia the kraj scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), and the country is <code>sk</code>. In Czechia they are <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> and <code>cz-msk</code>, and the country is <code>cz</code>. List your own kraj, neighbouring ones you hear tags from, your macro-region, and the country. The bridge lists them in its announcement and answers a report in that report's scope.</li>"
                     "<li><code>[airtime]</code> has to match the node's preset. The example is SF7 / 62.5&nbsp;kHz / CR&nbsp;4/5. With <code>local_api</code> the bridge reads the preset from the node and warns when the config differs.</li>"
                     "<li><code>[relays]</code>: the defaults are the same relays the app and the Android bridge use.</li>",
     "b_pc_s5_h": "Run it once by hand",
@@ -319,7 +319,7 @@ B["sk"] = {
     "b_pc_s3_p": "<code>bridge-key</code> zapíše kľúč s právami 600 a vypíše len jeho npub. Súbor s kľúčom nikomu nedávaj.",
     "b_pc_s4_h": "Nastav rádio, oblasti a relaye",
     "b_pc_s4_p": "Otvor <code>~/.config/nostrmesh/bridge.toml</code> a zmeň tieto riadky. Všetky ostatné nastavenia vysvetľuje <code>bridge.example.toml</code> a predvolené hodnoty stačia.",
-    "b_pc_s4_list": "<li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od užšej: najprv oblasť, potom krajina. Na Slovensku sú oblasti <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> a <code>sk-po</code> a krajina je <code>sk</code>. V Česku sú to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a krajina je <code>cz</code>. Uveď svoj kraj a susedné, z ktorých počuješ tagy. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li>"
+    "b_pc_s4_list": "<li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od najužšej: najprv kraj a susedné kraje, potom oblasť (ak ju krajina má), nakoniec krajinu. Na Slovensku sú kraje <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (oblasť <code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>) a krajina je <code>sk</code>. V Česku sú to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a krajina je <code>cz</code>. Uveď svoj kraj, susedné, z ktorých počuješ tagy, svoju oblasť a krajinu. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li>"
                     "<li><code>[airtime]</code> sa musí zhodovať s presetom uzla. Príklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset prečíta z uzla a upozorní, keď sa konfigurácia líši.</li>"
                     "<li><code>[relays]</code>: predvolené sú tie isté relaye, ktoré používa aplikácia a most pre Android.</li>",
     "b_pc_s5_h": "Spusti ho raz ručne",

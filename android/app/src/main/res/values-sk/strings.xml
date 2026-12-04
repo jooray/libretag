@@ -294,6 +294,13 @@
     <string name="menu_nostr_key">Môj kľúč Nostr a záloha</string>
     <string name="menu_connections">Spojenia</string>
     <string name="menu_support">Podporiť projekt</string>
+    <string name="menu_bridge">Most pre cudzie lokátory</string>
+    <string name="bridge_text">Kým je tvoj uzol pripojený, telefón slúži aj ako most pre lokátory iných ľudí. Hlásenia, ktoré zachytí tvoje rádio, posiela na relaye Nostr (sú zašifrované, telefón ich prečítať nevie) a príkazy ich majiteľov odovzdáva lokátorom v tvojom okolí. Spotrebuje trochu mobilných dát a časť vysielacieho času rádia, v pevne stanovených medziach. Tvoje vlastné lokátory fungujú cez tvoj uzol, či je most zapnutý, alebo nie.</string>
+    <string name="bridge_state_on">Zapnuté. Zatiaľ: %1$d odoslaných na relaye, %2$d odoslaných rádiom.</string>
+    <string name="bridge_state_waiting">Zapnuté. Spustí sa, keď sa tvoj uzol pripojí.</string>
+    <string name="bridge_state_off">Vypnuté.</string>
+    <string name="bridge_turn_off">Vypnúť</string>
+    <string name="bridge_turn_on">Zapnúť</string>
     <string name="menu_get_tag">Zohnať lokátor</string>
     <string name="menu_about">O aplikácii</string>
     <string name="menu_known">Známe zariadenia</string>

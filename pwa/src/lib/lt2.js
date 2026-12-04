@@ -292,11 +292,14 @@ export const SEND_AFTER_S = 1;
 
 // ------------------------------------------------------------------ receiver window (PROTOCOL.md 2)
 
+export const SECOND_MS = 120_000;
+
 export class ReportWindow {
   constructor(chain, lastN = -1, seen = []) {
     this.chain = chain;
     this.lastN = lastN;
     this.seen = new Set(seen);
+    this.second = new Map();
     this._build();
   }
 
@@ -337,20 +340,40 @@ export class ReportWindow {
    * open a report payload: {n, j, report} or null. slide=false skips the table rebuild (batches call rebuild()).
    * keep: the copy has only an approximate time (0.8.1), n stays open for an exact copy.
    */
-  async open(p, slide = true, keep = false) {
+  async open(p, slide = true, keep = false, nowMs = Date.now()) {
     const hit = this.table.get(bytesToHex(p.slice(0, TAG_LEN)));
     if (!hit) return null;
     const [n, j] = hit;
-    const report = await openReport(this.chain.view(epoch(n)), n, j, p);
+    const v = this.chain.view(epoch(n));
+    const report = await openReport(v, n, j, p);
     if (!report) return null;
-    if (!keep) this.seen.add(n);
+    if (!keep) {
+      this.seen.add(n);
+      // keep the other copies of n open briefly so a flood copy after a hello copy anchors the schedule (P8)
+      const until = nowMs + SECOND_MS;
+      for (const [k, val] of this.second) if (val[2] < nowMs) this.second.delete(k);
+      for (const jj of J_ON_AIR) if (jj !== j) this.second.set(bytesToHex(reportTag(v, n, jj)), [n, jj, until]);
+    }
     if (n > this.lastN) {
       this.lastN = n;
       this.seen = new Set([...this.seen].filter((s) => s >= this.lastN - WINDOW_BACK));
       if (slide) this._build();
     } else if (!keep) {
-      for (const jj of J_ON_AIR) this.table.delete(bytesToHex(reportTag(this.chain.view(epoch(n)), n, jj)));
+      for (const jj of J_ON_AIR) this.table.delete(bytesToHex(reportTag(v, n, jj)));
     }
+    return { n, j, report };
+  }
+
+  /** A second copy (another j) of a counter opened recently: checks MAC like open(). */
+  async openSecond(p, nowMs = Date.now()) {
+    const k = bytesToHex(p.slice(0, TAG_LEN));
+    const hit = this.second.get(k);
+    if (!hit) return null;
+    const [n, j, until] = hit;
+    if (until < nowMs) { this.second.delete(k); return null; }
+    const report = await openReport(this.chain.view(epoch(n)), n, j, p);
+    if (!report) return null;
+    this.second.delete(k);
     return { n, j, report };
   }
 }

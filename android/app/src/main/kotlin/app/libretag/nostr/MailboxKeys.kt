@@ -49,6 +49,10 @@ class MailboxKeys(private val file: File?) {
         }
     }
 
+    /** The key stored for event [id], or null. */
+    @Synchronized
+    fun byId(id: String): MailboxKey? = list.firstOrNull { it.id == id }
+
     @Synchronized
     fun add(k: MailboxKey, nowS: Long) {
         list.removeAll { it.exp <= nowS }
@@ -128,9 +132,13 @@ class MailboxKeys(private val file: File?) {
     @Synchronized
     fun pendingYs(nowS: Long): Set<String> = list.filter { !it.cancelled && it.exp > nowS }.flatMap { it.ys }.toSet()
 
+    /** The pending (not cancelled) mailbox key a bridge claim or ACK note for tag [y] belongs to. */
+    @Synchronized
+    fun keyFor(y: String): MailboxKey? = list.lastOrNull { !it.cancelled && y in it.ys }
+
     /** The pending (not cancelled) command a bridge claim for tag [y] belongs to. */
     @Synchronized
-    fun commandFor(y: String): Pair<String, Int>? = list.firstOrNull { !it.cancelled && y in it.ys }?.let { it.tracker to it.seq }
+    fun commandFor(y: String): Pair<String, Int>? = keyFor(y)?.let { it.tracker to it.seq }
 
     private fun save() {
         val f = file ?: return

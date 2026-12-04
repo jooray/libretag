@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Fri, 4 Dec 2026 14:18:50 +0100
+Subject: [PATCH 61/61] tracker: CONFIG_CRC=y (crc32_ieee and crc16_ccitt are
+ called directly; MeshTracker X1 linked without them)
+
+---
+ zephcore/boards/common/tracker.conf | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/zephcore/boards/common/tracker.conf b/zephcore/boards/common/tracker.conf
+index c358681..dd186e7 100644
+--- a/zephcore/boards/common/tracker.conf
++++ b/zephcore/boards/common/tracker.conf
+@@ -38,3 +38,7 @@ CONFIG_NVS=n
+ 
+ # 0.9.7: a fatal error records the thread it happened in (helpers/fatal_reboot.c, `boots`)
+ CONFIG_THREAD_NAME=y
++
++# crc32_ieee / crc16_ccitt are called directly (state file, key pages, field log, BLE fingerprints).
++# Some boards got CRC only through another feature; X1 did not, and the link failed.
++CONFIG_CRC=y

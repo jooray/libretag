@@ -243,6 +243,26 @@ class QuietPlanTest {
         assertFalse(QuietPlan.noAnswers(tag(pos(5, 0)).copy(acksNoNote = 3, sharedBy = "x", sharedControl = false)))
     }
 
+    @Test fun earlyAckNotePreservedAcrossPublish() {
+        val prev = AckRec(9, now - 15 * min, 4, "near", "nostr", noteAt = now - 15 * min + 500)
+        val sent = AckRec(10, now, 4, "near", "nostr")
+        // pre-recording before publish lets an early kind 24244 note attach while slower relays are still in publishCount()
+        val recorded = QuietPlan.recordLiveAck(prev, sent)
+        assertEquals(10L, recorded.n)
+        assertNull(recorded.noteAt)
+        assertTrue(QuietPlan.ackNoteApplies(recorded, keyN = 10, timedNote = false))
+        assertFalse(QuietPlan.ackNoteApplies(recorded, keyN = 9, timedNote = false))
+        assertTrue(QuietPlan.ackNoteApplies(recorded, keyN = 9, timedNote = true))
+
+        val noted = recorded.copy(noteAt = now + 80)
+        assertFalse(QuietPlan.ackNoteApplies(noted, keyN = 10, timedNote = false))
+        // a second sighting or rollback when a note already arrived must keep noteAt
+        assertEquals(noted, QuietPlan.recordLiveAck(noted, sent.copy(at = now + 200)))
+        assertEquals(noted, QuietPlan.rollbackLiveAck(noted, sent, prev))
+        // if no relay accepted and no note arrived, rollback restores previous lastAck
+        assertEquals(prev, QuietPlan.rollbackLiveAck(recorded, sent, prev))
+    }
+
     @Test fun batteryProbablyEmpty() {
         val t = tag(pos(5, 30 * h, lowBatt = true, battery = 9, nextInS = 3600))
         assertEquals(now - 30 * h, QuietPlan.batteryEmptySince(t))

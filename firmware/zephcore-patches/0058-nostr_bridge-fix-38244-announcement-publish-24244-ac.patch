@@ -1,0 +1,289 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 3 Dec 2026 17:52:21 +0100
+Subject: [PATCH 58/61] nostr_bridge: fix 38244 announcement, publish 24244 ack
+ notes, add near-ACK jitter, fix routed ACK path order
+
+---
+ zephcore/app/BridgeMesh.cpp | 98 ++++++++++++++++++++++++++++++-------
+ zephcore/app/BridgeMesh.h   |  9 +++-
+ zephcore/app/NostrPool.cpp  |  9 ++++
+ 3 files changed, 96 insertions(+), 20 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index c4fb2d5..71e25d4 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -110,7 +110,8 @@ const char *BridgeMesh::resolveReplyScope(const Packet *pkt, bool is_direct) con
+ }
+ 
+ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+-				    const uint8_t *inner, size_t inner_len)
++				    const uint8_t *inner, size_t inner_len,
++				    uint32_t delay_ms)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+@@ -122,7 +123,7 @@ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 	pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;
+ 	pkt->payload_len = (uint16_t)plen;
+ 	pkt->setPathHashSizeAndCount(_cfg ? _cfg->path_hash_size : 2, 0);
+-	sendPacket(pkt, 0, 0);
++	sendPacket(pkt, 0, delay_ms);
+ 	return true;
+ }
+ 
+@@ -222,8 +223,12 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	ARG_UNUSED(dtype);
+ 	uint32_t now = nowUnix();
+ 
+-	/* Record ACKs / commands overheard on air for dedup */
+-	if (inner_len == LT_ACK_LEN || inner_len == LT_CMD_P_LEN) {
++	/* Record ACKs (near 13 B or routed 15..20 B) / commands (29 B) overheard on air for dedup */
++	if (inner_len >= LT_ACK_LEN && inner_len <= LT_ACK_ROUTED_MAX) {
++		onairSeenOrAdd(inner, LT_ACK_LEN);
++		return;
++	}
++	if (inner_len == LT_CMD_P_LEN) {
+ 		onairSeenOrAdd(inner, inner_len);
+ 		return;
+ 	}
+@@ -273,6 +278,10 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
+ 		lk->hash_size = pkt->getPathHashSize();
+ 		lk->hops = hops;
++		size_t pbytes = (size_t)hops * lk->hash_size;
++		if (pbytes <= sizeof(lk->tag_path)) {
++			memcpy(lk->tag_path, pkt->path, pbytes);
++		}
+ 		lk->has_path = lt_bridge_reverse_path(pkt->path, hops, lk->hash_size,
+ 						      lk->rev_path, sizeof(lk->rev_path)) > 0;
+ 	}
+@@ -390,9 +399,11 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 						_pack[i].used = true;
+ 						_pack[i].due_ms = k_uptime_get() + 2000;
+ 						memcpy(_pack[i].y, lk.x, 4);
++						memcpy(_pack[i].ev_id, e.ev_id, 32);
+ 						memcpy(_pack[i].pa, pa, LT_ACK_LEN);
+ 						_pack[i].hash_size = lk.hash_size;
+ 						_pack[i].hops = lk.hops;
++						memcpy(_pack[i].tag_path, lk.tag_path, sizeof(_pack[i].tag_path));
+ 						memcpy(_pack[i].rev_path, lk.rev_path, sizeof(_pack[i].rev_path));
+ 						break;
+ 					}
+@@ -401,7 +412,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 				e.sent = true;
+ 				return;
+ 			}
+-			size_t rlen = lt_ack_routed(pa, lk.hash_size, lk.rev_path, lk.hops, routed_buf);
++			size_t rlen = lt_ack_routed(pa, lk.hash_size, lk.tag_path, lk.hops, routed_buf);
+ 			if (!rlen) return;
+ 			tx_buf = routed_buf;
+ 			tx_len = rlen;
+@@ -411,14 +422,16 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		}
+ 	}
+ 
+-	if (onairSeenOrAdd(tx_buf, tx_len)) {
++	if (onairSeenOrAdd(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
+ 		e.sent = true;
+ 		return;
+ 	}
+ 
+ 	bool ok = false;
+ 	if (po.how == LT_BPLAN_ZERO_HOP) {
+-		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len);
++		/* PROTOCOL.md 4.3: near ACK waits 100-600 ms so the tag is in RX and peer bridges hear it */
++		uint32_t delay_ms = e.is_ack ? (150u + (sys_rand32_get() % 350u)) : 0u;
++		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, delay_ms);
+ 	} else if (po.how == LT_BPLAN_PATH) {
+ 		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len,
+ 				     lk.rev_path, lk.hops, lk.hash_size);
+@@ -430,8 +443,13 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 
+ 	if (ok) {
+ 		e.sent = true;
+-		if (e.is_ack) _stats.lt_tx_acks++;
+-		else _stats.lt_tx_cmds++;
++		if (e.is_ack) {
++			_stats.lt_tx_acks++;
++			publishAckNote(lk.x, e.ev_id, po.how == LT_BPLAN_PATH,
++				       po.how == LT_BPLAN_PATH ? lk.x : nullptr);
++		} else {
++			_stats.lt_tx_cmds++;
++		}
+ 
+ 		if (po.arm_fallback && !e.is_ack && tx_len == LT_CMD_P_LEN) {
+ 			for (size_t i = 0; i < FB_CAP; i++) {
+@@ -568,7 +586,7 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ 	const char *obj = strchr(msg, '{');
+ 	if (!obj) return;
+ 
+-	char id_h[68], pk_h[68], sig_h[132], tags[512], content[256];
++	char id_h[68], pk_h[68], sig_h[132], tags[768], content[256];
+ 	uint32_t created_at = 0, kind = 0;
+ 	if (!json_get_str(obj, "id", id_h, sizeof(id_h)) ||
+ 	    !json_get_str(obj, "pubkey", pk_h, sizeof(pk_h)) ||
+@@ -741,26 +759,69 @@ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ 	}
+ }
+ 
++void BridgeMesh::publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x)
++{
++	uint32_t now = nowUnix();
++	if (!now || !_cfg) return;
++
++	char yh[9], eh[65], tags[200], json[NOSTR_MAX_EVENT_JSON];
++	lt_hex_encode(y, 4, yh);
++	lt_hex_encode(entry_id, 32, eh);
++	if (routed && via_x) {
++		char vh[9];
++		lt_hex_encode(via_x, 4, vh);
++		snprintf(tags, sizeof(tags),
++			 "[[\"y\",\"%s\"],[\"ack\",\"2\"],[\"e\",\"%s\"],[\"via\",\"%s\"]]",
++			 yh, eh, vh);
++	} else {
++		snprintf(tags, sizeof(tags),
++			 "[[\"y\",\"%s\"],[\"ack\",\"%s\"],[\"e\",\"%s\"]]",
++			 yh, routed ? "2" : "1", eh);
++	}
++	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_CLAIM,
++						tags, "", 0, json, sizeof(json), NULL);
++	if (jlen > 0) {
++		nostr_pool_publish(json, jlen);
++	}
++}
++
+ void BridgeMesh::publishAnnouncement(bool radio_up)
+ {
+ 	uint32_t now = nowUnix();
+ 	if (!now || !_cfg) return;
+ 
+-	char tags[384];
++	const char *net = _cfg->preset[0] ? _cfg->preset : "sk";
++	unsigned long freq_hz = (unsigned long)(_cfg->freq_mhz * 1000000.0f + 0.5f);
++	unsigned long bw_hz = (unsigned long)(_cfg->bw_khz * 1000.0f + 0.5f);
++
++	char tags[768];
+ 	size_t o = 0;
+-	o += (size_t)snprintf(tags + o, sizeof(tags) - o, "[[\"d\",\"libretag-bridge\"]");
++	o += (size_t)snprintf(tags + o, sizeof(tags) - o,
++			      "[[\"d\",\"%s\"],[\"k\",\"4244\"]", net);
+ 	for (uint8_t i = 0; i < _cfg->region_count && i < BRIDGE_MAX_REGIONS; i++) {
+-		if (_cfg->regions[i][0]) {
++		if (_cfg->regions[i][0] && o + 32 < sizeof(tags)) {
+ 			o += (size_t)snprintf(tags + o, sizeof(tags) - o,
+ 					      ",[\"region\",\"%s\"]", _cfg->regions[i]);
+ 		}
+ 	}
+-	snprintf(tags + o, sizeof(tags) - o, ",[\"radio\",\"%s\",\"%lu\"],[\"expiration\",\"%lu\"]]",
+-		 radio_up ? "up" : "down", (unsigned long)now, (unsigned long)(now + 7u * 86400u));
++	o += (size_t)snprintf(tags + o, sizeof(tags) - o,
++			      ",[\"radio\",\"%s\",\"%lu\"],[\"preset\",\"%lu\",\"%lu\",\"%u\",\"%u\"]",
++			      radio_up ? "up" : "down", (unsigned long)now,
++			      freq_hz, bw_hz, (unsigned)_cfg->sf, (unsigned)_cfg->cr);
++	for (uint8_t i = 0; i < _cfg->relay_count && i < BRIDGE_MAX_RELAYS; i++) {
++		if (_cfg->relays[i][0] && o + strlen(_cfg->relays[i]) + 16 < sizeof(tags)) {
++			o += (size_t)snprintf(tags + o, sizeof(tags) - o,
++					      ",[\"relay\",\"%s\"]", _cfg->relays[i]);
++		}
++	}
++	snprintf(tags + o, sizeof(tags) - o,
++		 ",[\"signed\",\"60\",\"40\"],[\"open\",\"%s\"],[\"receipts\",\"1\"],[\"expiration\",\"%lu\"]]",
++		 _cfg->lt2_open ? "1" : "0", (unsigned long)(now + 7u * 86400u));
+ 
++	const char *content = "{\"name\":\"heltec-bridge\"}";
+ 	char json[NOSTR_MAX_EVENT_JSON];
+ 	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_ANNOUNCE,
+-						tags, "", 0, json, sizeof(json), NULL);
++						tags, content, strlen(content), json, sizeof(json), NULL);
+ 	if (jlen > 0 && nostr_pool_publish(json, jlen)) {
+ 		_stats.announcements++;
+ 		_announced_once = true;
+@@ -778,12 +839,13 @@ void BridgeMesh::tick()
+ 		if (!_pack[i].used || up_ms < _pack[i].due_ms) continue;
+ 		_pack[i].used = false;
+ 		uint8_t routed_buf[LT_ACK_ROUTED_MAX];
+-		size_t rlen = lt_ack_routed(_pack[i].pa, _pack[i].hash_size, _pack[i].rev_path,
++		size_t rlen = lt_ack_routed(_pack[i].pa, _pack[i].hash_size, _pack[i].tag_path,
+ 					    _pack[i].hops, routed_buf);
+-		if (rlen && !onairSeenOrAdd(routed_buf, rlen)) {
++		if (rlen && !onairSeenOrAdd(routed_buf, LT_ACK_LEN)) {
+ 			if (sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, routed_buf, rlen,
+ 					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
+ 				_stats.lt_tx_acks++;
++				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].y);
+ 			}
+ 		}
+ 	}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 2296801..52b30ca 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -109,7 +109,8 @@ class BridgeMesh : public Dispatcher {
+ 		bool has_path;
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+-		uint8_t rev_path[LT_PATH_MAX * 3];
++		uint8_t tag_path[LT_PATH_MAX * 3]; /* tag -> bridge order (for lt_ack_routed payload) */
++		uint8_t rev_path[LT_PATH_MAX * 3]; /* bridge -> tag order (for DIRECT packet header) */
+ 		bool reply_scoped;
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 		uint32_t heard_ts;
+@@ -136,9 +137,11 @@ class BridgeMesh : public Dispatcher {
+ 		bool used;
+ 		int64_t due_ms;
+ 		uint8_t y[4];
++		uint8_t ev_id[32];
+ 		uint8_t pa[LT_ACK_LEN];
+ 		uint8_t hash_size;
+ 		uint8_t hops;
++		uint8_t tag_path[LT_PATH_MAX * 3];
+ 		uint8_t rev_path[LT_PATH_MAX * 3];
+ 	};
+ 	static constexpr size_t PACK_CAP = 8;
+@@ -160,7 +163,8 @@ class BridgeMesh : public Dispatcher {
+ 	void handleRelayClaim24244(const char *tags_json);
+ 
+ 	bool sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+-				const uint8_t *inner, size_t inner_len);
++				const uint8_t *inner, size_t inner_len,
++				uint32_t delay_ms = 0);
+ 	bool sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 			     const uint8_t *inner, size_t inner_len,
+ 			     const uint8_t *path, uint8_t hops, uint8_t hash_size);
+@@ -169,6 +173,7 @@ class BridgeMesh : public Dispatcher {
+ 			      const char *scope);
+ 
+ 	void publishAnnouncement(bool radio_up);
++	void publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x);
+ 	void executeMailboxEntry(MailboxEntry &e, PathLock &lk);
+ 	const char *resolveReplyScope(const Packet *pkt, bool is_direct) const;
+ 
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 995286e..0bc5322 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -393,6 +393,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 
+ 		int64_t now = k_uptime_get();
+ 		static int64_t last_sntp_try_ms = -20000;
++		static bool was_synced = false;
+ 		if (now_unix_s() == 0 && g_set_unix_fn && (now - last_sntp_try_ms) >= 15000) {
+ 			last_sntp_try_ms = now;
+ 			struct sntp_time st;
+@@ -400,6 +401,14 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 				g_set_unix_fn((uint32_t)st.seconds);
+ 			}
+ 		}
++		if (!was_synced && now_unix_s() > 0) {
++			was_synced = true;
++			for (uint8_t i = 0; i < active_n; i++) {
++				if (g_conns[i].state == NOSTR_RELAY_UP) {
++					send_subscriptions(&g_conns[i]);
++				}
++			}
++		}
+ 		uint8_t up = 0;
+ 		struct zsock_pollfd pfds[POOL_MAX_ACTIVE];
+ 		uint8_t pmap[POOL_MAX_ACTIVE];

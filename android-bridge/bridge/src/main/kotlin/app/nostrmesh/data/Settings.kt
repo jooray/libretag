@@ -1,7 +1,6 @@
 package app.nostrmesh.data
 
 import android.content.Context
-import app.nostrmesh.BuildConfig
 import app.nostrmesh.bridge.Bridge
 import app.nostrmesh.bridge.BridgeConfig
 import app.nostrmesh.bridge.Device
@@ -33,8 +32,12 @@ data class StoredDevice(
     }
 }
 
-/** Everything the app keeps; observed by the service so changes apply at once. */
-class Settings(context: Context) {
+/**
+ * Everything the bridge keeps; observed by the runtime so changes apply at once. [appVersion] goes into
+ * announcements; [defaultEnabled] is the switch before the user touched it (the standalone app: off; LibreTag: on,
+ * opt-out).
+ */
+class Settings(context: Context, private val appVersion: String, private val defaultEnabled: Boolean = false) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -44,7 +47,7 @@ class Settings(context: Context) {
     private fun changed() { _version.value++ }
 
     var enabled: Boolean
-        get() = prefs.getBoolean("enabled", false)
+        get() = prefs.getBoolean("enabled", defaultEnabled)
         set(v) { prefs.edit().putBoolean("enabled", v).apply(); changed() }
 
     var relays: List<String>
@@ -82,7 +85,7 @@ class Settings(context: Context) {
         region = regions.isNotEmpty(),
         regions = regions,
         dedupMinRelays = relays.size.coerceIn(1, 2),
-        appVersion = BuildConfig.VERSION_NAME,
+        appVersion = appVersion,
     )
 
     // MeshCore Local API
@@ -97,7 +100,7 @@ class Settings(context: Context) {
             if (v == meshRegion) return
             prefs.edit().putString("mesh_region", v).apply(); changed()
         }
-    /** The flood scopes this bridge serves, narrow first ("sk-ba, sk"): the region field, comma separated. */
+    /** The flood scopes this bridge serves, narrow first ("sk-ba, sk-tt, sk-zapad, sk"): the region field, comma separated. */
     val regions: List<String>
         get() = meshRegion.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 

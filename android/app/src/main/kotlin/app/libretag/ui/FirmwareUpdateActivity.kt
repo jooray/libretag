@@ -77,6 +77,11 @@ class FirmwareUpdateActivity : ScreenActivity() {
         val st = app.usb.state.value
         val onBle = app.usb.via == Via.BLE
         val conn = app.usb.connected?.takeIf { !onBle }
+        if (conn != null && conn.board != null && !BundledFirmware.availableFor(conn.board)) {
+            para(getString(R.string.fw_none_bundled))
+            pad(hbox { addView(button(getString(R.string.svc_fw_update), Btn.TONAL, R.drawable.ic_open) { computerGuide() }) })
+            return
+        }
         if (conn == null) {
             content.addView(card(getString(R.string.fw_plug), R.drawable.ic_usb) {
                 addView(text(R.style.TextAppearance_LibreTag_BodyMedium, when {

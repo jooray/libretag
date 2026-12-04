@@ -205,7 +205,7 @@ Configuration works identically over USB from the **LibreTag Android app** (USB-
 | `relay reset` | Restores default LibreTag relay set |
 | `radio preset <sk\|cz\|eu\|...>` | Sets MeshCore radio parameters from `lt_region` table |
 | `radio txpower <2..18>` | Sets SX1262 drive power in dBm (default 12 ≈ 22 dBm radiated) |
-| `region set <r1> [r2 ...]` | Sets up to 4 flood scopes (narrowest first, e.g. `region set sk-ba sk-tt sk`) |
+| `region set <r1> [r2 ...]` | Sets up to 8 flood scopes (narrowest first, e.g. `region set sk-ba sk-tt sk-zapad sk`) |
 | `road uplink <on\|off>` | Toggle `#roadstr` mesh → relays (default `on`) |
 | `road downlink <on\|off>` | Toggle `#roadstr` relays → mesh (default `off`) |
 | `geo set <lat> <lon> [km]` | Set geofence for `#roadstr` downlink (default radius 40 km) |
@@ -224,7 +224,7 @@ Configuration works identically over USB from the **LibreTag Android app** (USB-
 2. Android matches VID `0x303A` in `usb_device_filter.xml` and opens LibreTag.
 3. App sends `status`, sees `LIBRETAG BRIDGE <id16>`, opens **Bridge setup**:
    - **Wi-Fi:** App runs `wifi scan`, shows a list of nearby networks (plus manual SSID entry), user enters password → `wifi set <ssid> <psk>`. App polls `status` until `wifi connected ip=...` and `relays N/M` turn green.
-   - **Area & Radio:** User picks country/kraj (e.g. Slovakia → Bratislava) → app sends `radio preset sk` + `region set sk-ba sk-tt sk`.
+   - **Area & Radio:** User picks country/kraj (e.g. Slovakia → Bratislava) → app sends `radio preset sk` + `region set sk-ba sk-tt sk-zapad sk`.
    - **Channels:** Toggle for `#roadstr` uplink (on by default) and optional `#roadstr` downlink (uses phone's current location for `geo set` if enabled).
    - **Relays (advanced):** Defaults pre-filled; editable.
 4. User unplugs from phone and plugs Heltec V4.3 into any USB-C wall charger near a window.
@@ -235,7 +235,7 @@ Extend `host/src/libretag/console.py` (`TAG_VIDS |= {0x303A}`) and add `nostrmes
 
 - `uv run nostrmesh hw status [--port ...]`
 - `uv run nostrmesh hw wifi <ssid> [psk]` (or interactive prompt for PSK so it stays out of shell history)
-- `uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk [--road-downlink 48.70,21.25,40]`
+- `uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk-zapad,sk [--road-downlink 48.70,21.25,40]`
 - `uv run nostrmesh hw stats`
 
 ---

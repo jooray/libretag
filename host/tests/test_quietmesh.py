@@ -239,8 +239,12 @@ def test_areas():
     for c in V["areas"]["cases"]:
         a = q.area_at(c["lat"], c["lon"], rows, c["home_network"])
         assert (a.scope if a else None) == c["area"], c["name"]
-        assert q.levels(c["area"], V["areas"]["country_scope"][c["home_network"]], c["same_radio_border"]) == c["levels"]
+        assert q.levels(c["area"], V["areas"]["country_scope"][c["home_network"]], c["same_radio_border"],
+                        c.get("macro")) == c["levels"]
         assert c["levels"][-1] is None
+    assert q.levels("sk-ba", "sk", False, "sk-zapad") == ["sk-ba", "sk-zapad", "sk", None]
+    assert q.levels("sk-zapad", "sk", False, "sk-zapad") == ["sk-zapad", "sk", None]
+    assert q.levels("cz-jmk", "cz", False, None) == ["cz-jmk", "cz", None]
 
 
 def test_ladder():

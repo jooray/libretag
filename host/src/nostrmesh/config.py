@@ -21,7 +21,7 @@ class RadioCfg:
     port: str = ""
     url: str = "ws://127.0.0.1:8787/api/v1"  # local_api
     identity: str = ""                       # local_api pairing key file (default ~/.config/nostrmesh)
-    regions: list[str] = field(default_factory=list)  # flood scopes, narrow first (area, country); the
+    regions: list[str] = field(default_factory=list)  # flood scopes, narrow first (kraj, optional macro-region, country); the
                                              # last is the country scope (blind LOST entries); empty = the node's own
     baud: int = 115200
     channels: list[str] = field(default_factory=lambda: ["#nostr", "#roadstr", "#libretag"])

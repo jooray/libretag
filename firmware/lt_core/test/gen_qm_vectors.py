@@ -104,13 +104,13 @@ o.append("struct qrow { double lat, lon, r_km; const char *scope; const char *ne
 o.append("static const struct qrow QV_ROWS[] = {" + ", ".join(
     f"{{{r[0]}, {r[1]}, {r[2]}, \"{r[3]}\", \"{r[4]}\"}}" for r in ar["rows"]) + "};")
 o.append("struct qarea { const char *name; uint8_t has_fix; double lat, lon; const char *net; uint8_t border;"
-         " const char *country; const char *area; uint8_t nlev; const char *lev[3]; };")
+         " const char *macro; const char *country; const char *area; uint8_t nlev; const char *lev[4]; };")
 o.append("static const struct qarea QV_AREAS[] = {")
 for c in ar["cases"]:
     lv = c["levels"]
     o.append(f"\t{{\"{c['name']}\", {int(c['lat'] is not None)}, {c['lat'] or 0}, {c['lon'] or 0}, \"{c['home_network']}\", "
-             f"{int(c['same_radio_border'])}, {cs(ar['country_scope'][c['home_network']])}, {cs(c['area'])}, {len(lv)}, "
-             f"{{{', '.join(cs(x) for x in lv + [None] * (3 - len(lv)))}}}}},")
+             f"{int(c['same_radio_border'])}, {cs(c.get('macro'))}, {cs(ar['country_scope'][c['home_network']])}, "
+             f"{cs(c['area'])}, {len(lv)}, {{{', '.join(cs(x) for x in lv + [None] * (4 - len(lv)))}}}}},")
 o.append("};")
 # ladder: kind 0 flood, 1 reset, 2 ack
 o.append("struct qlad { uint8_t kind; uint8_t evidence, important; uint32_t now; int8_t wide; uint8_t lvl; uint8_t widened; uint32_t widened_at; };")

@@ -115,6 +115,30 @@ def test_reply_scope_from_the_transport_code():
     assert [(d.payload, d.path, d.scope) for d in br.radio.sent] == [(command(n), None, "sk-test")]
 
 
+def test_reply_scope_matches_macro_region():
+    """A report scoped to a Slovak macro-region (sk-zapad) is matched and answered in sk-zapad."""
+    n = 305
+    p = report(n)
+    pkt = q.scoped_flood(lt2.channel_wrap(p), "sk-zapad", 2)
+    kiss = KissRadio("x", ["#libretag"], link=object())
+    dg = kiss.handle_raw(pkt.to_bytes())
+    dg.hops, dg.path = 3, [b"\x01\x02"] * 3
+
+    async def go():
+        br = make()
+        br.cfg.radio.regions = ["sk-ba", "sk-tt", "sk-zapad", "sk"]
+        await br.start()
+        await br.on_relay_event(mailbox_event(command(n), [p[:4]], "flood", binding=True).to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(dg)
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [(d.payload, d.path, d.scope) for d in br.radio.sent] == [(command(n), None, "sk-zapad")]
+
+
 # ---------------------------------------------------------------- reports (R21, R22, fast publish)
 
 

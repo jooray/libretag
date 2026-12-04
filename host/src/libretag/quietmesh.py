@@ -485,12 +485,16 @@ def area_at(lat: float | None, lon: float | None, areas: list[Area], home_networ
     return None
 
 
-def levels(area_scope: str | None, country_scope: str | None, same_radio_border: bool) -> list[str | None]:
-    """Flood scopes narrow to wide: the area's, the country's (skipped near a border to a neighbour on
-    the same radio with another or no region), then unscoped (None), which is always last."""
+def levels(area_scope: str | None, country_scope: str | None, same_radio_border: bool,
+           macro_scope: str | None = None) -> list[str | None]:
+    """Flood scopes narrow to wide: the area's (or kraj's), optional macro-region (e.g. sk-zapad),
+    the country's (skipped near a border to a neighbour on the same radio with another or no region),
+    then unscoped (None), which is always last."""
     out: list[str | None] = []
     if area_scope:
         out.append(area_scope)
+    if macro_scope and macro_scope not in out:
+        out.append(macro_scope)
     if country_scope and not same_radio_border and country_scope not in out:
         out.append(country_scope)
     out.append(None)
@@ -813,22 +817,23 @@ def vector_app_anchor() -> list[dict]:
 
 def vector_areas() -> dict:
     pts = [
-        ("centre of sk-test", 48.7000, 21.2500, "sk", False),
-        ("inside sk-test2 (state row first)", 48.7360, 21.2890, "sk", False),
-        ("8 km north, inside sk-test", 48.7720, 21.2500, "sk", False),
-        ("20 km east, outside", 48.7000, 21.5230, "sk", False),
-        ("centre, home network hu", 48.7000, 21.2500, "hu", False),
-        ("centre, home network at: no row", 48.7000, 21.2500, "at", False),
-        ("inside, same-radio border: country level skipped", 48.6400, 21.2500, "sk", True),
-        ("no fix ever", None, None, "sk", False),
+        ("centre of sk-test", 48.7000, 21.2500, "sk", None, False),
+        ("centre of sk-test with macro-region", 48.7000, 21.2500, "sk", "sk-vychod", False),
+        ("inside sk-test2 (state row first)", 48.7360, 21.2890, "sk", None, False),
+        ("8 km north, inside sk-test", 48.7720, 21.2500, "sk", None, False),
+        ("20 km east, outside", 48.7000, 21.5230, "sk", None, False),
+        ("centre, home network hu", 48.7000, 21.2500, "hu", None, False),
+        ("centre, home network at: no row", 48.7000, 21.2500, "at", None, False),
+        ("inside, same-radio border: country level skipped", 48.6400, 21.2500, "sk", None, True),
+        ("no fix ever", None, None, "sk", None, False),
     ]
     country = {"sk": "sk", "hu": None, "at": None}
     cases = []
-    for name, lat, lon, net, border in pts:
+    for name, lat, lon, net, macro, border in pts:
         a = area_at(lat, lon, AREAS_FOR_VECTORS, net)
-        cases.append({"name": name, "lat": lat, "lon": lon, "home_network": net, "same_radio_border": border,
-                      "area": None if a is None else a.scope,
-                      "levels": levels(a.scope if a else None, country[net], border)})
+        cases.append({"name": name, "lat": lat, "lon": lon, "home_network": net, "macro": macro,
+                      "same_radio_border": border, "area": None if a is None else a.scope,
+                      "levels": levels(a.scope if a else None, country[net], border, macro)})
     ladder = []
     lad = Ladder()
     for ev in (("flood", True, True, 0), ("flood", False, True, 100), ("flood", False, False, 3600),

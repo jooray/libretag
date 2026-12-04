@@ -129,14 +129,24 @@ class MeshLink(
         const val CHANNEL = "#libretag"
         /** LibreTag reports and commands on #libretag (MeshCore dev range; allocation pending). */
         const val DATA_TYPE_LIBRETAG = 0xFF4C
+        /** a bridge's fallback flood of a command (PROTOCOL.md 3.4) */
+        const val DATA_TYPE_RETRY = 0xFF6C
+        /** the bridge's other channels (android-bridge Frames) */
+        val BRIDGE_EXTRAS = mapOf(
+            app.nostrmesh.frames.Frames.CHANNEL_NOSTR to listOf(app.nostrmesh.frames.Frames.DATA_TYPE_NOSTR),
+            app.nostrmesh.frames.Frames.CHANNEL_ROAD to listOf(app.nostrmesh.frames.Frames.DATA_TYPE_ROAD),
+        )
 
         fun config(url: String, channel: String = CHANNEL, extraChannels: Map<String, List<Int>> = emptyMap()) =
             MeshApiSession.Config(
                 clientName = "LibreTag",
                 clientVersion = BuildConfig.VERSION_NAME,
                 channel = channel,
-                dataTypes = listOf(DATA_TYPE_LIBRETAG),
-                extraChannels = extraChannels,
+                // 0.15.0: the bridge reads this session too: other bridges' fallback floods (0xFF6C) on #libretag,
+                // and #nostr / #roadstr when the radio already has them (never asked for)
+                dataTypes = listOf(DATA_TYPE_LIBRETAG, DATA_TYPE_RETRY),
+                extraChannels = extraChannels.ifEmpty { BRIDGE_EXTRAS },
+                joinExtraChannels = false,
                 url = url,
             )
     }

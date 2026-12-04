@@ -78,8 +78,11 @@ so the same build gives the same zip. Checks before packing, and again in the ap
 
 `android/app/build.gradle.kts` takes `dist/libretag-tracker-wio_tracker_l1-dfu.zip` (or
 `-Plibretag.dfuZip=…`) and copies it to the APK assets as `firmware/tracker-dfu.zip`. Its SHA-256
-and version go into `BuildConfig.FIRMWARE_DFU_SHA256` / `FIRMWARE_DFU_VERSION`. At run time the app
-compares the asset's SHA-256 with the pinned one before it parses anything. Without the file the
+and version go into `BuildConfig.FIRMWARE_DFU_PACKAGES` ("board:sha256:version;..."). Since app 0.14.7
+there is one package per board (`dist/libretag-tracker-<board>-dfu.zip`, assets
+`firmware/tracker-dfu-<board>.zip`), Wio Tracker L1 and MeshTracker X1. The app reads the board from the
+tag's `version` line, or from the bootloader's USB ID when the update continues from a bootloader. At run
+time the app compares the asset's SHA-256 with the pinned one before it parses anything. Without the file the
 build carries no firmware, and the screen points to the computer guide. Nothing is ever
 downloaded.
 
@@ -210,3 +213,12 @@ On a computer first, then the phone. Use a tag whose K0 is in the app and backed
 8. Firmware 0.7.5 (no `dfu serial`): the plain `dfu` fallback (UF2 mode) works too.
 9. Read `/sdcard/Android/data/app.libretag/files/libretag.log` for `FirmwareUpdate` lines (resends,
    bootloader IDs).
+
+## MeshTracker X1 (bench 2026-12-04)
+
+- Same bootloader family (Adafruit nRF52, S140 7.3.0), same flash layout, same serial DFU. USB IDs: LibreTag
+  firmware `2fe3:0007`; after `dfu serial` the bootloader is Seeed `2886:0057` "MeshTracker_X1" and
+  acknowledges packets; the button-and-cable mode is `239A:8029` "X1-BOOT" (serial only, no drive, silent
+  until a 1200 baud touch). `DfuDevices.boardOf` maps the IDs to the board.
+- Verified with `dfu.py flash` after `dfu serial`: all 473 KB transferred, the tag restarted into the new
+  firmware and kept running. The Android transport itself has not run against an X1 yet.

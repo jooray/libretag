@@ -69,12 +69,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-service:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // MeshCore Local API client (github.com/jooray/meshcore-local-api)
-    implementation("com.github.jooray:meshcore-local-api:${providers.gradleProperty("meshcoreLocalApi.commit").get().take(10)}")
+    // the bridge itself (shared with the LibreTag app); brings the MeshCore Local API client
+    implementation(project(":bridge"))
     implementation("fr.acinq.secp256k1:secp256k1-kmp:0.15.0")
     implementation("fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.15.0")
-
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("fr.acinq.secp256k1:secp256k1-kmp-jni-jvm:0.15.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
 }

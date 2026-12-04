@@ -28,20 +28,33 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-/** The firmware package bundled in the APK, pinned by its SHA-256 at build time (no downloads). */
+/**
+ * The firmware packages bundled in the APK, one per board, pinned by SHA-256 at build time (no
+ * downloads). BuildConfig.FIRMWARE_DFU_PACKAGES is "board:sha256:version;board:sha256:version".
+ */
 object BundledFirmware {
-    const val ASSET = "firmware/tracker-dfu.zip"
+    private class Entry(val board: String, val sha256: String, val version: String)
 
-    val available: Boolean get() = BuildConfig.FIRMWARE_DFU_SHA256.isNotEmpty()
-    val version: String? get() = BuildConfig.FIRMWARE_DFU_VERSION.ifEmpty { null }
+    private val entries: List<Entry> = BuildConfig.FIRMWARE_DFU_PACKAGES.split(';').filter { it.isNotBlank() }
+        .mapNotNull { e -> e.split(':').takeIf { it.size == 3 }?.let { Entry(it[0], it[1], it[2]) } }
 
-    fun load(ctx: Context): DfuPackage {
-        if (!available) throw DfuPackageException("this build carries no firmware")
-        val zip = ctx.assets.open(ASSET).use { it.readBytes() }
-        if (!DfuPackage.sha256Hex(zip).equals(BuildConfig.FIRMWARE_DFU_SHA256, ignoreCase = true))
+    fun assetFor(board: String) = "firmware/tracker-dfu-$board.zip"
+
+    val available: Boolean get() = entries.isNotEmpty()
+    /** The version this app ships (the same for every board). */
+    val version: String? get() = entries.firstOrNull()?.version
+
+    fun availableFor(board: String?): Boolean = board != null && entries.any { it.board == board }
+    fun versionFor(board: String?): String? = entries.firstOrNull { it.board == board }?.version
+
+    fun load(ctx: Context, board: String): DfuPackage {
+        val e = entries.firstOrNull { it.board == board } ?: throw DfuPackageException("this build carries no firmware for $board")
+        val zip = ctx.assets.open(assetFor(board)).use { it.readBytes() }
+        if (!DfuPackage.sha256Hex(zip).equals(e.sha256, ignoreCase = true))
             throw DfuPackageException("bundled firmware does not match its pinned SHA-256")
         val p = DfuPackage.parse(zip)
-        if (p.version != BuildConfig.FIRMWARE_DFU_VERSION) throw DfuPackageException("bundled firmware version mismatch")
+        if (p.board != board) throw DfuPackageException("bundled package is for ${p.board}, not $board")
+        if (p.version != e.version) throw DfuPackageException("bundled firmware version mismatch")
         return p
     }
 }
@@ -148,7 +161,11 @@ object FirmwareUpdate {
 
     private suspend fun flow(ctx: Context, fromBootloader: Boolean) {
         val usb = ctx.getSystemService(UsbManager::class.java) ?: fail(DfuFail.NOT_CONNECTED)
-        val pkg = try { withContext(Dispatchers.IO) { BundledFirmware.load(ctx) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
+        // which build: the bootloader on the cable says (X1, Wio), else the tag's own `version` line
+        val board = (if (fromBootloader) bootloaderOnCable(ctx)?.let { DfuDevices.boardOf(it.vendorId, it.productId, runCatching { it.productName }.getOrNull()) } else null)
+            ?: app.usb.connected?.board
+            ?: fail(DfuFail.NO_FIRMWARE, "unknown board")
+        val pkg = try { withContext(Dispatchers.IO) { BundledFirmware.load(ctx, board) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
         DiagLog.i(TAG, "update to ${pkg.version} (${pkg.image.size} B, sha256 ${pkg.imageSha256.take(16)}…), from bootloader: $fromBootloader")
         val tagId = app.usb.connected?.tagId
         // 0.12: the diagnosis links a silent tag to an update that did not finish (UPDATE_UNFINISHED)

@@ -8,6 +8,7 @@
 #include "lt_region.h"
 
 static const char *const sk_scopes[] = {NULL, "sk-ba", "sk-tt", "sk-tn", "sk-nr", "sk-za", "sk-bb", "sk-po", "sk-ke"};
+static const char *const sk_macros[] = {NULL, "sk-zapad", "sk-zapad", "sk-zapad", "sk-zapad", "sk-stred", "sk-stred", "sk-vychod", "sk-vychod"};
 
 static const uint16_t sk_rows[411] = {
 	0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 14, 19, 24, 29, 32, 35,
@@ -785,7 +786,7 @@ static const uint16_t cz_runs[5210] = {
 };
 
 const lt_subgrid_t lt_subgrids[] = {
-	{"sk", {476500000, 167500000, 50000, 410, 1180}, sk_rows, sk_runs, sk_scopes, 8},
-	{"cz", {485000000, 120000000, 50000, 520, 1390}, cz_rows, cz_runs, cz_scopes, 14},
+	{"sk", {476500000, 167500000, 50000, 410, 1180}, sk_rows, sk_runs, sk_scopes, sk_macros, 8},
+	{"cz", {485000000, 120000000, 50000, 520, 1390}, cz_rows, cz_runs, cz_scopes, NULL, 14},
 };
 const size_t lt_subgrid_count = 2;

@@ -497,7 +497,7 @@ def main(argv=None):
     pw.add_argument("--open", dest="open_net", action="store_true", help="open network (no password)")
     ps = hw_sub.add_parser("setup", help="configure radio preset, regions, and optional #roadstr downlink")
     ps.add_argument("--preset", help="radio preset (sk, cz, eu, hu, de, pl, ch, nl)")
-    ps.add_argument("--regions", help="comma-separated flood scopes, narrowest first (e.g. sk-ba,sk-tt,sk)")
+    ps.add_argument("--regions", help="comma-separated flood scopes, narrowest first (e.g. sk-ba,sk-tt,sk-zapad,sk)")
     ps.add_argument("--txpower", type=int, help="SX1262 drive power in dBm (2..18, default 12)")
     ps.add_argument("--road-downlink", help="enable #roadstr downlink with geofence lat,lon[,km]")
     pc = hw_sub.add_parser("cmd", help="send a raw CLI command to the bridge")

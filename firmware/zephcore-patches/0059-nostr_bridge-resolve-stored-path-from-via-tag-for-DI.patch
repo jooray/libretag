@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 3 Dec 2026 18:20:41 +0100
+Subject: [PATCH 59/61] nostr_bridge: resolve stored path from via tag for
+ DIRECT j=11 routed ACKs
+
+---
+ zephcore/app/BridgeMesh.cpp | 36 ++++++++++++++++++++++++------------
+ zephcore/app/BridgeMesh.h   |  1 +
+ 2 files changed, 25 insertions(+), 12 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 71e25d4..ae33472 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -369,8 +369,19 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
+ 
+ 	uint32_t now = nowUnix();
++	/* For a DIRECT arrival (j=11 routed copy), resolve the stored path from `via` (PROTOCOL.md 4.3). */
++	PathLock *path_lk = &lk;
++	if (!lk.has_path && e.has_via) {
++		for (size_t i = 0; i < LOCK_CAP; i++) {
++			if (_locks[i].used && _locks[i].has_path &&
++			    memcmp(_locks[i].x, e.via, 4) == 0) {
++				path_lk = &_locks[i];
++				break;
++			}
++		}
++	}
+ 	/* R33 (E-4): stored path expires 48 h from last use */
+-	bool path_valid = lk.has_path && (now == 0 || now <= lk.heard_ts + 172800u);
++	bool path_valid = path_lk->has_path && (now == 0 || now <= path_lk->heard_ts + 172800u);
+ 
+ 	lt_plan_in_t pi = {
+ 		.is_ack = e.is_ack,
+@@ -378,7 +389,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		.fb_allowed = e.fb_allowed && e.group_len > 0,
+ 		.heard_direct = lk.heard_direct,
+ 		.has_path = path_valid,
+-		.path_hops = lk.hops,
++		.path_hops = path_lk->hops,
+ 		.direct_max_hops = LT_PATH_MAX,
+ 		.is_ack_26b = (e.is_ack && e.payload_len == 26),
+ 	};
+@@ -399,20 +410,21 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 						_pack[i].used = true;
+ 						_pack[i].due_ms = k_uptime_get() + 2000;
+ 						memcpy(_pack[i].y, lk.x, 4);
++						memcpy(_pack[i].via_x, path_lk->x, 4);
+ 						memcpy(_pack[i].ev_id, e.ev_id, 32);
+ 						memcpy(_pack[i].pa, pa, LT_ACK_LEN);
+-						_pack[i].hash_size = lk.hash_size;
+-						_pack[i].hops = lk.hops;
+-						memcpy(_pack[i].tag_path, lk.tag_path, sizeof(_pack[i].tag_path));
+-						memcpy(_pack[i].rev_path, lk.rev_path, sizeof(_pack[i].rev_path));
++						_pack[i].hash_size = path_lk->hash_size;
++						_pack[i].hops = path_lk->hops;
++						memcpy(_pack[i].tag_path, path_lk->tag_path, sizeof(_pack[i].tag_path));
++						memcpy(_pack[i].rev_path, path_lk->rev_path, sizeof(_pack[i].rev_path));
+ 						break;
+ 					}
+ 				}
+-				if (now > 0) lk.heard_ts = now;
++				if (now > 0) path_lk->heard_ts = now;
+ 				e.sent = true;
+ 				return;
+ 			}
+-			size_t rlen = lt_ack_routed(pa, lk.hash_size, lk.tag_path, lk.hops, routed_buf);
++			size_t rlen = lt_ack_routed(pa, path_lk->hash_size, path_lk->tag_path, path_lk->hops, routed_buf);
+ 			if (!rlen) return;
+ 			tx_buf = routed_buf;
+ 			tx_len = rlen;
+@@ -434,8 +446,8 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, delay_ms);
+ 	} else if (po.how == LT_BPLAN_PATH) {
+ 		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len,
+-				     lk.rev_path, lk.hops, lk.hash_size);
+-		if (ok && now > 0) lk.heard_ts = now; /* R33: renew 48 h TTL on use */
++				     path_lk->rev_path, path_lk->hops, path_lk->hash_size);
++		if (ok && now > 0) path_lk->heard_ts = now; /* R33: renew 48 h TTL on use */
+ 	} else if (po.how == LT_BPLAN_FLOOD) {
+ 		const char *scope = lk.reply_scoped ? lk.reply_scope : nullptr;
+ 		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope);
+@@ -446,7 +458,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		if (e.is_ack) {
+ 			_stats.lt_tx_acks++;
+ 			publishAckNote(lk.x, e.ev_id, po.how == LT_BPLAN_PATH,
+-				       po.how == LT_BPLAN_PATH ? lk.x : nullptr);
++				       po.how == LT_BPLAN_PATH ? path_lk->x : nullptr);
+ 		} else {
+ 			_stats.lt_tx_cmds++;
+ 		}
+@@ -845,7 +857,7 @@ void BridgeMesh::tick()
+ 			if (sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, routed_buf, rlen,
+ 					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
+ 				_stats.lt_tx_acks++;
+-				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].y);
++				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x);
+ 			}
+ 		}
+ 	}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 52b30ca..dc54511 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -137,6 +137,7 @@ class BridgeMesh : public Dispatcher {
+ 		bool used;
+ 		int64_t due_ms;
+ 		uint8_t y[4];
++		uint8_t via_x[4];
+ 		uint8_t ev_id[32];
+ 		uint8_t pa[LT_ACK_LEN];
+ 		uint8_t hash_size;

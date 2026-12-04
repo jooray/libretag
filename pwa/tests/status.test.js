@@ -4,7 +4,7 @@ import { hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
 import { setLang } from '../src/lib/i18n.js';
-import { checkPlan, checkSOf, scheduleUnknown, inferIntervalMin, intervalMinOf, reportEveryOf, nextAt, nextCheck, positionText, slip, sortTags, statusOf, statusText, statusSub, timelineDays, queuedText } from '../src/lib/status.js';
+import { checkPlan, checkSOf, effectText, scheduleUnknown, inferIntervalMin, intervalMinOf, reportEveryOf, nextAt, nextCheck, positionText, slip, sortTags, statusOf, statusText, statusSub, timelineDays, queuedText } from '../src/lib/status.js';
 
 const V = JSON.parse(readFileSync(new URL('../../host/tests/vectors/lt2.json', import.meta.url)));
 const chain = new L.KeyChain(hexToBytes(V.k0));
@@ -104,9 +104,15 @@ describe('slots of the anchor (0.10.0): two times', () => {
     expect(s.nextCheckAt).toBe(NOW - 60_000 + offs[0] * 1000);
     expect(s.nextAt).toBe(NOW - 60_000 + 10800_000);
     expect(queuedText(t, 'BEEP', s, NOW)).toMatch(/^Beep goes out at the next check, /);
-    // no anchor: no slot time ("schedule not known")
-    expect(checkPlan(tag([p], { lastN: 201, intervalMin: 60 }))).toBeNull();
-    expect(scheduleUnknown(tag([p], { lastN: 201, intervalMin: 60 }), NOW)).toBe(true);
+    // no anchor: no slot time ("schedule not known"), and effectText does not claim "with the next report"
+    const noAnchor = tag([p], { lastN: 201, intervalMin: 60 });
+    expect(checkPlan(noAnchor, NOW)).toBeNull();
+    expect(scheduleUnknown(noAnchor, NOW)).toBe(true);
+    expect(effectText(noAnchor, statusOf(noAnchor, NOW), NOW)).toMatch(/^Listens on its check schedule/);
+    // Quiet Mesh 12 h hold without a known wake-up interval prompts to set the interval below
+    const hold12h = tag([pos({ n: 201, sync: true, nextInS: 12 * 3600, receivedAt: NOW - 60_000 })], { lastN: 201, anchor });
+    expect(intervalMinOf(hold12h)).toBeNull();
+    expect(effectText(hold12h, statusOf(hold12h, NOW), NOW)).toMatch(/^Set the interval below to show hourly listen times/);
     // the interval inferred from next_in is the report period: divided by report_every
     expect(intervalMinOf(tag([p], { extra: { report_every: 3 } }))).toBe(60);
     expect(reportEveryOf(tag([p], { extra: { report_every: 'x' } }))).toBe(1);

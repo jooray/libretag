@@ -7,7 +7,9 @@ package app.libretag.nostr
  */
 
 /** A bridge heard report `x` = [y] (hops class "0", "1-3", "4+" or "?") at [heardAt]. */
-data class Receipt(val pubkey: String, val y: String, val hops: String, val heardAt: Long, val expires: Long)
+/** [ephemeral]: the bridge signed this receipt with a key of its own for this report only (PROTOCOL.md 4.1). */
+data class Receipt(val pubkey: String, val y: String, val hops: String, val heardAt: Long, val expires: Long,
+                   val ephemeral: Boolean = false)
 
 /** A bridge's valid, unexpired announcement for one network ([network] "" when it names none). */
 data class Announcement(
@@ -125,7 +127,7 @@ object BridgeTargets {
         val exp = m["expiration"]?.get(1)?.toLongOrNull() ?: (ev.createdAt + RECEIPT_TTL_S)
         if (exp <= nowS || ev.createdAt + RECEIPT_TTL_S <= nowS) return null
         if (verify && !ev.verify()) return null
-        return Receipt(ev.pubkey, y, hops, ev.createdAt, exp)
+        return Receipt(ev.pubkey, y, hops, ev.createdAt, exp, ephemeral = m["ephemeral"]?.get(1) == "1")
     }
 
     /** A valid, unexpired announcement of the LibreTag mailbox (signature checked when [verify]), or null. */
@@ -169,7 +171,8 @@ object BridgeTargets {
      */
     fun choose(receipts: List<Receipt>, announcements: List<Announcement>, ys: Map<String, Long>, nowS: Long): Targets {
         val anns = announcements.filter { it.expires > nowS }.groupBy { it.pubkey }
-        val heard = receipts.filter { it.y in ys && it.expires > nowS && it.pubkey in anns }.groupBy { it.pubkey }
+        // an ephemeral receipt's key never announces (PROTOCOL.md 4.1): it counts on its own, no network known
+        val heard = receipts.filter { it.y in ys && it.expires > nowS && (it.pubkey in anns || it.ephemeral) }.groupBy { it.pubkey }
         if (heard.isEmpty()) return Targets.OPEN
         val ranked = heard.entries.sortedWith(
             compareByDescending<Map.Entry<String, List<Receipt>>> { e -> e.value.map { ys.getValue(it.y) }.toSet().size }
@@ -177,7 +180,7 @@ object BridgeTargets {
                 .thenByDescending { e -> e.value.maxOf { it.heardAt } }
                 .thenBy { it.key },
         ).take(MAX_TARGETS).map { it.key }
-        val nets = ranked.map { pk -> anns.getValue(pk).map { it.network }.filter { it.isNotEmpty() }.toSet() }
+        val nets = ranked.map { pk -> anns[pk].orEmpty().map { it.network }.filter { it.isNotEmpty() }.toSet() }
         val common = nets.reduce { a, b -> a intersect b }
         return Targets(ranked, common.singleOrNull())
     }

@@ -300,6 +300,13 @@
     <string name="menu_nostr_key">My Nostr key &amp; backup</string>
     <string name="menu_connections">Connections</string>
     <string name="menu_support">Support the project</string>
+    <string name="menu_bridge">Bridge for other tags</string>
+    <string name="bridge_text">While your node is connected, this phone also works as a bridge for other people\'s tags. It passes reports your radio hears to Nostr relays (they are encrypted, so the phone cannot read them) and sends their owners\' commands to tags near you. It uses a little mobile data and some of your radio\'s airtime, within fixed limits. Your own tags are served from your node whether this is on or off.</string>
+    <string name="bridge_state_on">On. So far: %1$d sent to relays, %2$d sent over the radio.</string>
+    <string name="bridge_state_waiting">On. It starts when your node connects.</string>
+    <string name="bridge_state_off">Off.</string>
+    <string name="bridge_turn_off">Turn off</string>
+    <string name="bridge_turn_on">Turn on</string>
     <string name="menu_get_tag">Get a tag</string>
     <string name="menu_about">About</string>
     <string name="menu_known">Known devices</string>

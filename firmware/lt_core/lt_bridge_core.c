@@ -2,6 +2,7 @@
  * Portable C bridge protocol helpers (LT2 Quiet Mesh, #nostr frames, Nostr event JSON).
  */
 #include "lt_bridge_core.h"
+#include "lt_region.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -331,4 +332,27 @@ size_t lt_bridge_reverse_path(const uint8_t *path, uint8_t count, uint8_t hash_s
 		       hash_size);
 	}
 	return total;
+}
+
+uint16_t lt_bridge_scope_code(const char *scope, uint8_t payload_type,
+			      const uint8_t *payload, size_t payload_len)
+{
+	if (!scope || !scope[0] || !payload || !payload_len) return 0;
+	uint8_t key[16];
+	lt_scope_key(scope, key);
+	return lt_transport_code(key, payload_type, payload, payload_len);
+}
+
+const char *lt_bridge_match_scope(uint16_t rx_code, uint8_t payload_type,
+				  const uint8_t *payload, size_t payload_len,
+				  const char *const *regions, size_t region_count)
+{
+	if (!rx_code || !payload || !payload_len || !regions) return NULL;
+	for (size_t i = 0; i < region_count; i++) {
+		if (!regions[i] || !regions[i][0]) continue;
+		if (lt_bridge_scope_code(regions[i], payload_type, payload, payload_len) == rx_code) {
+			return regions[i];
+		}
+	}
+	return NULL;
 }

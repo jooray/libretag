@@ -281,6 +281,13 @@
     <string name="menu_nostr_key">Mi clave de Nostr y copia</string>
     <string name="menu_connections">Conexiones</string>
     <string name="menu_support">Apoyar el proyecto</string>
+    <string name="menu_bridge">Puente para otros localizadores</string>
+    <string name="bridge_text">Mientras tu nodo esté conectado, este teléfono también hace de puente para los localizadores de otras personas. Pasa a los relays de Nostr los informes que oye tu radio (van cifrados, así que el teléfono no puede leerlos) y envía las órdenes de sus dueños a los localizadores cercanos. Gasta un poco de datos móviles y parte del tiempo de emisión de tu radio, dentro de límites fijos. Tus propios localizadores se atienden desde tu nodo, esté el puente activado o no.</string>
+    <string name="bridge_state_on">Activado. Hasta ahora: %1$d enviados a relays, %2$d enviados por radio.</string>
+    <string name="bridge_state_waiting">Activado. Empieza cuando tu nodo se conecte.</string>
+    <string name="bridge_state_off">Desactivado.</string>
+    <string name="bridge_turn_off">Desactivar</string>
+    <string name="bridge_turn_on">Activar</string>
     <string name="menu_get_tag">Conseguir un localizador</string>
     <string name="menu_about">Acerca de</string>
     <string name="menu_known">Dispositivos conocidos</string>

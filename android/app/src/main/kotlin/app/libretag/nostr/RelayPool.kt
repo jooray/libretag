@@ -148,8 +148,12 @@ class RelayPool(
      * A `rate-limited:` answer holds every publish to that relay for [RATE_BACKOFF_MS] and tries
      * again, in order; the other refusals in [FINAL] end the tries at once.
      */
+    /** Called before every publish (0.15.0: the app hands its mailbox events to this phone's node first). */
+    @Volatile var beforePublish: (suspend (JsonObject) -> Unit)? = null
+
     suspend fun publishCount(event: JsonObject, retries: LongArray = RETRY_DELAYS_MS): Int {
         val id = event["id"]?.jsonPrimitive?.contentOrNull ?: return 0
+        beforePublish?.invoke(event)
         val results = publishUrls.mapNotNull { relays[it] }.map { r ->
             scope.async {
                 var limited = 0

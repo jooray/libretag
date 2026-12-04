@@ -13,6 +13,24 @@ object DfuDevices {
     const val SEEED_VID = 0x2886
     const val ADAFRUIT_VID = 0x239A
     val WIO_L1_PIDS = setOf(0x1667, 0x1668)
+    /**
+     * MeshTracker X1, seen on the bench 2026-12-04: `dfu serial` gives Seeed 2886:0057 "MeshTracker_X1"
+     * (serial DFU, acks); the button-and-cable mode is Adafruit 239A:8029 "X1-BOOT" (CDC only, no
+     * acknowledgement until the port is touched at 1200 baud).
+     */
+    val X1_PIDS = setOf(0x0057)
+
+    const val BOARD_WIO = "wio_tracker_l1"
+    const val BOARD_X1 = "meshtracker_x1"
+
+    /** Which tag a bootloader belongs to; null when it can't be told (the update then needs the tag's own `version`). */
+    fun boardOf(vid: Int, pid: Int, product: String?): String? = when {
+        product?.contains("X1", ignoreCase = true) == true -> BOARD_X1
+        vid == SEEED_VID && pid in X1_PIDS -> BOARD_X1
+        product?.contains("TRACKER L1", ignoreCase = true) == true -> BOARD_WIO
+        vid == SEEED_VID && pid in WIO_L1_PIDS -> BOARD_WIO
+        else -> null
+    }
 
     fun isTracker(vid: Int, pid: Int) = vid == TRACKER_VID && pid == TRACKER_PID
 
@@ -22,7 +40,8 @@ object DfuDevices {
      * board uses a Seeed VID too; the transfer then simply gets no answer and fails safely.
      */
     fun isBootloader(vid: Int, pid: Int, product: String?): Boolean = when (vid) {
-        SEEED_VID -> pid in WIO_L1_PIDS || product?.contains("TRACKER L1", ignoreCase = true) == true
+        SEEED_VID -> pid in WIO_L1_PIDS || pid in X1_PIDS || product?.contains("TRACKER L1", ignoreCase = true) == true ||
+            product?.contains("MeshTracker", ignoreCase = true) == true
         ADAFRUIT_VID -> true
         else -> false
     }

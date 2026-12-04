@@ -258,7 +258,16 @@ class Bridge(
      * announcements.
      */
     private val bridgeKey: ByteArray? = null,
+    /**
+     * Ephemeral bridge keys (PROTOCOL.md 4.1): a fresh key per receipt and per announcement, each kept as ours for
+     * 50 h ([KeyRing]). [bridgeKey] then only says that the bridge has keys at all. For a bridge that moves.
+     */
+    ephemeralKeys: Boolean = false,
+    /** Where the ephemeral keys are kept across restarts (app-private, no backup). */
+    keyFile: java.io.File? = null,
 ) {
+    val keys = KeyRing(bridgeKey, ephemeralKeys, newKey, clock, keyFile)
+
     var config: BridgeConfig = config
         set(value) {
             val old = field
@@ -271,8 +280,8 @@ class Bridge(
             radio.silenceMs = value.rxSilenceMs
         }
 
-    /** Hex pubkey of [bridgeKey], or null. */
-    val bridgePubkey: String? = bridgeKey?.let { NostrEvent.xonly(it).hex() }
+    /** Hex pubkey of the stable [bridgeKey], or null (no key, or ephemeral keys). */
+    val bridgePubkey: String? = keys.stablePubkey
     @Volatile private var peerKeys: Set<String> = parsePeers(config.peers)
 
     var devices: List<Device> = devices
@@ -297,7 +306,9 @@ class Bridge(
     private val inboxCache = InboxRelays.Cache()
     private val claims = Claims()
     private val dedup = UplinkDedup()
+    /** Random keys this bridge signed with (no bridge key); the [keys] ring holds the rest. */
     private val ownClaimKeys = LinkedHashSet<String>().also { s -> bridgePubkey?.let { s.add(it) } }
+    private fun ownKey(pub: String) = keys.isMine(pub) || synchronized(lock) { pub in ownClaimKeys }
     private val budget = AirtimeBudget(config.airtimeFraction)
     private val ltBudget = AirtimeBudget(config.ltAirtimeFraction)
     /** Timed #libretag transmissions: their share of [ltBudget] (PROTOCOL.md 4.1 "Airtime order"). */
@@ -689,7 +700,7 @@ class Bridge(
         // Downlink first: the tracker listens for a short while only.
         if (config.libretagCommands && live && first) command(y, now)
         if (dup) return
-        val receipt = live && first && direct && p.size == Lt2.REPORT_LEN && config.receipts && bridgeKey != null
+        val receipt = live && first && direct && p.size == Lt2.REPORT_LEN && config.receipts && keys.enabled
         val uplink = "libretag" in config.uplinkProfiles
         if (!receipt && !uplink) return
         val content = Base64.getEncoder().encodeToString(p)
@@ -739,12 +750,14 @@ class Bridge(
     }
 
     private suspend fun publishReceipt(x: String, direct: Boolean, heardAtMs: Long) {
-        val sk = bridgeKey ?: return
+        if (!keys.enabled) return
         if (!receiptsHour.hit(clock(), "")) {
             count("lt_receipts_limited")
             return
         }
-        val ev = NostrEvent.sign(sk, heardAtMs / 1000, Market.RECEIPT_KIND, Market.receiptTags(x, direct, heardAtMs / 1000), "")
+        val sk = keys.receiptKey(x) ?: return
+        val ev = NostrEvent.sign(sk, heardAtMs / 1000, Market.RECEIPT_KIND,
+            Market.receiptTags(x, direct, heardAtMs / 1000, ephemeral = keys.ephemeral), "")
         if (relays.publish(ev.toJson())) count("lt_receipts")
     }
 
@@ -815,8 +828,11 @@ class Bridge(
     private fun planFor(cmd: Mailbox.Command, rec: ReportPaths.Entry?, now: Long, blind: Boolean = false): Planned {
         // a DIRECT arrival has no path of its own: the one stored for `via` (or under its own x) is used
         val stored = if (rec?.isDirect == true) viaPath(cmd, now) ?: rec.hashes?.takeIf { it.isNotEmpty() }?.let { rec to it } else null
+        // the owner's own node (PROTOCOL.md 3.4, 4.1): for its app's own entries that do not name this bridge it sends
+        // zero-hop to a tag it heard directly, nothing else; named, it is a bridge like any other
+        val route = if (cmd.relay == LOCAL && keys.firstMine(cmd.p) == null) "near" else cmd.route
         val plan = QuietMesh.plan(
-            if (cmd.ack) "ack" else "cmd", rec?.heard, cmd.route, viaPath = stored?.second, forms = cmd.ackForms ?: "near",
+            if (cmd.ack) "ack" else "cmd", rec?.heard, route, viaPath = stored?.second, forms = cmd.ackForms ?: "near",
             fb = cmd.fb, maxHops = config.directMaxHops, canZeroHop = canZeroHop, canPath = canPath, blind = blind,
         )
         val pathX = if (plan.send == "path") (stored?.first ?: rec)?.x else null
@@ -974,7 +990,7 @@ class Bridge(
         val route = routeOf(planned) ?: return Tx.CANCELLED
         val what = if (plan.form == "near") "ack_near" else "ack_routed"
         val r = transmit(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, dg, route, "libretag", ack = true,
-            what = what, idKey = "xa", id = xa, atMs = atMs)
+            what = what, idKey = "xa", id = xa, atMs = atMs, entry = a)
         if (r != Tx.OK) {
             if (atMs == null || r != Tx.RADIO) mailbox.release(a)
             return r
@@ -995,13 +1011,14 @@ class Bridge(
         mailboxChanged()
         count(if (plan.form == "near") "lt_ack_near" else "lt_ack_routed")
         log(Activity.Direction.DOWN, "libretag", "ACK pre $y (${routeText(route)})")
-        ackSentNote(y, if (plan.form == "near") 1 else 2, a.id, a.at, planned.pathX.takeIf { plan.form == "routed" })
+        ackSentNote(y, if (plan.form == "near") 1 else 2, a.id, a.at, planned.pathX.takeIf { plan.form == "routed" }, a.p)
         return Tx.OK
     }
 
     /** "Ack sent" note (PROTOCOL.md 4.3): ephemeral 24244 with the bridge key; nothing waits for it. */
-    private fun ackSentNote(y: String, form: Int, entryId: String, at: Long?, via: String? = null) {
-        val sk = bridgeKey ?: return
+    private fun ackSentNote(y: String, form: Int, entryId: String, at: Long?, via: String? = null, p: List<String> = emptyList()) {
+        // ephemeral keys: the key the entry named, else the one this report's receipt used (the app's next `p`)
+        val sk = keys.signingKey(via ?: y, p) ?: return
         // a routed one names the path record it used: the tag's next routed copy names it as via
         val tags = listOf(listOf("y", y), listOf("ack", form.toString()), listOf("e", entryId)) +
             listOfNotNull(via?.let { listOf("via", it) }) + listOfNotNull(at?.let { listOf("at", it.toString()) })
@@ -1014,7 +1031,7 @@ class Bridge(
         count("lt_miss_$reason")
         fl("tx_skip", (if (cmd.ack) "xa" else "xc") to cmd.payload.copyOf(4), "what" to if (cmd.ack) "ack" else "cmd",
             "at" to cmd.at, "reason" to reason, "miss" to true)
-        val sk = bridgeKey ?: return
+        val sk = keys.signingKey(cmd.via ?: cmd.ys.firstOrNull(), cmd.p) ?: return
         val tags = listOf(listOf("e", cmd.id)) + listOfNotNull(cmd.group?.let { listOf("g", it) }) +
             listOfNotNull(cmd.at?.let { listOf("at", it.toString()) }) + listOf(listOf("miss", reason))
         val ev = NostrEvent.sign(sk, clock() / 1000, Lt2.KIND_CLAIM, tags, "")
@@ -1097,7 +1114,7 @@ class Bridge(
                 return@launch
             }
             val r = transmit(Frames.CHANNEL_LIBRETAG, QuietMesh.DATA_TYPE_RETRY, cmd.payload, Route.Flood, "libretag",
-                timed = cmd.timed, region = region, what = "fallback", idKey = "xc", id = cmd.payload.copyOf(4))
+                timed = cmd.timed, region = region, what = "fallback", idKey = "xc", id = cmd.payload.copyOf(4), entry = cmd)
             fl("fallback", "xc" to cmd.payload.copyOf(4), "fired" to (r == Tx.OK), "ms" to clock() - f.armedAt)
             fl("path_use", "xc" to cmd.payload.copyOf(4), "via" to (via ?: cmd.via), "confirmed" to false)
             if (r == Tx.OK) {
@@ -1183,9 +1200,11 @@ class Bridge(
      * the claims that count ([counts]), ranked by (index in the entry's p, hops, hash).
      */
     private suspend fun claimAndWait(y: String, hops: Int, waitMs: Long, cmd: Mailbox.Command, p: ByteArray?): Boolean {
-        val sk = bridgeKey ?: newKey()
+        // ephemeral keys: the key the entry names, else this report's receipt key, else the announcement key (counted
+        // by other bridges as named in p or as announced)
+        val sk = keys.signingKey(cmd.via ?: y, cmd.p) ?: newKey()
         val pub = NostrEvent.xonly(sk).hex()
-        val proof = if (bridgeKey != null && !cmd.timed && p != null) Market.claimProof(p, pub) else null
+        val proof = if (keys.enabled && !cmd.timed && p != null) Market.claimProof(p, pub) else null
         val mine = Election.Claim(pub, hops, proof)
         rememberOwnKey(pub)
         val ev = Lt2.claimEvent(y, hops, clock() / 1000, sk, proof)
@@ -1264,7 +1283,7 @@ class Bridge(
             return Tx.BUDGET
         }
         val r = transmit(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, cmd.payload, route, "libretag", timed = cmd.timed,
-            region = region, what = "cmd", idKey = "xc", id = cmd.payload.copyOf(4), atMs = atMs)
+            region = region, what = "cmd", idKey = "xc", id = cmd.payload.copyOf(4), atMs = atMs, entry = cmd)
         if (r != Tx.OK) {
             if (r == Tx.BUDGET || !cmd.timed) mailbox.release(cmd)
             return r
@@ -1285,7 +1304,7 @@ class Bridge(
         mailboxChanged()
         log(Activity.Direction.INFO, "libretag", "skupina $g vybavená ($why), zrušených $n časovaných príkazov")
         val tags = listOf(listOf("g", g), listOf("done", x)) + listOfNotNull(at?.let { listOf("at", it.toString()) })
-        val ev = NostrEvent.sign(bridgeKey ?: newKey(), now / 1000, Lt2.KIND_CLAIM, tags, "")
+        val ev = NostrEvent.sign(keys.signingKey(x) ?: newKey(), now / 1000, Lt2.KIND_CLAIM, tags, "")
         rememberOwnKey(ev.pubkey)
         scope.launch { relays.publish(ev.toJson()) }
     }
@@ -1368,7 +1387,7 @@ class Bridge(
             if (plan.send == "none") {
                 mailbox.discard(cmd) // format 2: the route binds; not ours to send, the y stays open
                 mailboxChanged()
-                if (bridgePubkey != null && bridgePubkey in cmd.p) missNote(cmd, "no_path")
+                if (keys.firstMine(cmd.p) != null) missNote(cmd, "no_path")
                 log(Activity.Direction.INFO, "libretag", "timed entry for $y asks for a nearer bridge, not sending")
                 continue
             }
@@ -1480,7 +1499,7 @@ class Bridge(
     /** Blind LOST (PROTOCOL.md 4.3): flood at `at` in the country scope without `via` heard; 3 per via in 24 h. */
     private fun startBlind(cmd: Mailbox.Command, now: Long) {
         val via = cmd.via ?: return
-        if (bridgePubkey == null || bridgePubkey !in cmd.p) { mailbox.discard(cmd); return }
+        if (keys.firstMine(cmd.p) == null) { mailbox.discard(cmd); return }
         mailbox.take(cmd, now)
         mailboxChanged()
         val atMs = cmd.at!! * 1000
@@ -1563,7 +1582,7 @@ class Bridge(
 
     /** Kind 38244 events for each network this bridge serves (d = "" when none), or empty without a key. */
     fun announcements(now: Long = clock()): List<NostrEvent> {
-        val sk = bridgeKey ?: return emptyList()
+        val sk = keys.nextAnnounceKey() ?: return emptyList()
         val c = config
         val caps = mesh.capabilities
         val content = buildJsonObject {
@@ -1577,7 +1596,7 @@ class Bridge(
             val tags = Market.announceTags(net, now / 1000, regions = regions(),
                 relays = relays.publishUrls, acceptOpen = c.acceptOpen, receipts = c.receipts,
                 anchorLeadS = c.anchorLeadMs / 1000, lateMaxS = c.lateMaxMs / 1000,
-                radio = radio.announced())
+                radio = radio.announced(), ephemeral = keys.ephemeral)
             NostrEvent.sign(sk, now / 1000, Market.ANNOUNCE_KIND, tags, content)
         }
     }
@@ -1590,7 +1609,8 @@ class Bridge(
      */
     suspend fun announceIfDue(now: Long = clock()): Boolean {
         val c = config
-        if (!c.announce || !c.libretagCommands || bridgeKey == null) return false
+        if (!c.announce || !c.libretagCommands || !keys.enabled) return false
+        keys.prune(now)
         val last = lastAnnounceMs
         val radioNow = radio.announced()
         if (last != null && now - last < c.announceIntervalMs && radioNow == announcedRadio) return false
@@ -1628,10 +1648,21 @@ class Bridge(
         clockMinMs = null
     }
 
+    /**
+     * The host app's own mailbox events (anchors, entries, ACK entries, deletions), handed over in the process
+     * before or instead of publishing (an entry for this phone's node alone is never published). They are
+     * checked like any other (signed mailbox, 4.2) and kept as [LOCAL] entries: always considered, sent by
+     * the owner's-node rule unless they name this bridge, reported back through [onLocalTx].
+     */
+    suspend fun onLocalEvent(raw: JsonObject) = onRelayEvent(raw, LOCAL)
+
+    /** (entry id, what, how, ok, at ms) after each transmission of a [LOCAL] entry. */
+    @Volatile var onLocalTx: ((String, String, String, Boolean, Long) -> Unit)? = null
+
     suspend fun onRelayEvent(raw: JsonObject, relay: String = "") {
         val ev = NostrEvent.fromJson(raw) ?: return
         val now = clock()
-        if (ev.kind == Lt2.KIND_CLAIM && ev.pubkey !in synchronized(lock) { ownClaimKeys.toSet() }) {
+        if (ev.kind == Lt2.KIND_CLAIM && !ownKey(ev.pubkey)) {
             val d = now - ev.createdAt * 1000
             if (kotlin.math.abs(d) < 600_000) clockMinMs = minOf(clockMinMs ?: d, d)
         }
@@ -1648,7 +1679,7 @@ class Bridge(
             Lt2.KIND_CLAIM -> {
                 // "ack sent" note of another bridge: a routed ACK for the same y is skipped (PROTOCOL.md 4.3)
                 if (ev.tags.any { it.size >= 2 && it[0] == "ack" }) {
-                    if (ev.pubkey in synchronized(lock) { ownClaimKeys.toSet() }) return
+                    if (ownKey(ev.pubkey)) return
                     val y = ev.tags.firstOrNull { it.size >= 2 && it[0] == "y" }?.get(1)?.takeIf { isLowerHex(it, Lt2.TAG_LEN) } ?: return
                     if (now / 1000 - ev.createdAt > 60 || !ev.verify()) return
                     synchronized(lock) { ackNotes[y] = now }
@@ -1656,11 +1687,11 @@ class Bridge(
                 }
                 if (ev.tags.any { it.size >= 2 && it[0] == "miss" }) return
                 if (ev.tags.any { it.size >= 2 && it[0] == "done" }) {
-                    if (ev.pubkey !in synchronized(lock) { ownClaimKeys.toSet() }) onDoneClaim(ev, now)
+                    if (!ownKey(ev.pubkey)) onDoneClaim(ev, now)
                     return
                 }
                 val c = Lt2.parseClaim(ev) ?: return
-                if (ev.pubkey in synchronized(lock) { ownClaimKeys.toSet() }) return
+                if (ownKey(ev.pubkey)) return
                 if (now / 1000 - ev.createdAt > 60 || !ev.verify()) return
                 // stored whatever the key; whether it counts is decided per entry at election time
                 claims.add(c.y, Election.Claim(ev.pubkey, c.hops, c.proof), now)
@@ -1718,7 +1749,7 @@ class Bridge(
             if (added > 0) persist() // anchors are saved at once: a kill must not cost the next report its lock
             return
         }
-        if (mailbox.add(entry, now, if (entry.timed) c.timedPerViaMax else null, c.mailboxRelayShare)) {
+        if (mailbox.add(entry, now, if (entry.timed) c.timedPerViaMax else null, c.mailboxRelayShare.takeIf { relay != LOCAL })) {
             count(if (entry.timed) "lt_mailbox_added_timed" else "lt_mailbox_added")
             mailboxChanged()
             if (!entry.timed) entry.ys.forEach { late(it, ev.pubkey, now) }
@@ -1738,11 +1769,13 @@ class Bridge(
 
     private fun notForUs(cmd: Mailbox.Command): String? {
         val c = config
+        // the host app's own entries (its owner's node, PROTOCOL.md 4.1): always ours to consider
+        if (cmd.relay == LOCAL) return null
         if (cmd.open) {
             // an ACK entry can never cause a flood: it passes a bridge that serves no open entries (PROTOCOL.md 4.3);
             // so does an anchor, which only names keys, or no ACK entry could ever lock
             if (!c.acceptOpen && !cmd.ack && !cmd.anchor) return "open"
-        } else if (bridgePubkey == null || bridgePubkey !in cmd.p) {
+        } else if (keys.firstMine(cmd.p) == null) {
             return "other bridges"
         }
         val nets = networks()
@@ -1843,6 +1876,7 @@ class Bridge(
         channel: String, dataType: Int, payload: ByteArray, route: Route, profile: String, timed: Boolean = false,
         region: String? = if (route == Route.Flood) regions().firstOrNull() else null, ack: Boolean = false,
         what: String? = null, idKey: String = "xc", id: ByteArray? = null, atMs: Long? = null,
+        entry: Mailbox.Command? = null,
     ): Tx =
         txLock.withLock {
             val now = clock()
@@ -1879,6 +1913,7 @@ class Bridge(
                     "dtype" to dataType, "len" to payload.size, "at" to atMs?.div(1000),
                     "late_ms" to atMs?.let { t - it }, "airtime_s" to ms / 1000, "ok" to r.ok, "error" to r.error)
             }
+            if (entry != null && entry.relay == LOCAL) runCatching { onLocalTx?.invoke(entry.id, what ?: "cmd", how, r.ok, t) }
             if (!r.ok) {
                 drop(profile, "rádio odmietlo" + (r.error?.let { " ($it)" } ?: ""))
                 return@withLock Tx.RADIO
@@ -2110,6 +2145,8 @@ class Bridge(
         /** An awake (non-sleeping) device's last route stays usable this long. */
         const val AWAKE_ROUTE_MS = 3600_000L
 
+        /** The source of the host app's own entries ([onLocalEvent]). */
+        const val LOCAL = "local"
         /** Announcement `adapter`: this bridge talks to the radio through MeshCore Open's Local API. */
         const val ADAPTER = "meshcore-open"
 

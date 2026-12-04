@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.10.4 (runs on the Wio Tracker L1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.14.6, web app 0.5.1 (`pwa/`), Android bridge 0.6.0, Python bridge 0.7.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.10.4 (runs on the Wio Tracker L1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.16.0, web app 0.5.1 (`pwa/`), Android bridge 0.6.0, Python bridge 0.7.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
@@ -124,7 +124,7 @@ The same role builds for the Heltec Wireless Stick Lite V3 (ESP32-S3, SX1262, no
 
 ## Android app
 
-Version 0.14.5, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
+Version 0.15.0, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
 
 1. In MeshCore Open (the jooray/meshcore-open fork with the Local API) turn on the Local API and connect to your companion node.
 2. Open LibreTag. MeshCore Open asks whether to allow it (the fingerprint is in the LibreTag menu), then whether to add the `#libretag` channel.
@@ -136,6 +136,7 @@ Version 0.14.5, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825
 8. **Alarms and alerts:** only "Guard" is an alarm (the tag moved more than 300 m from the guarded spot). Lost mode always notifies. Per tag: "not heard when expected" and low battery (from 25 %: a notification and a Nostr DM to the owner from the tracker's own key, sent by the app; below 10 % the tracker sends the DM itself over the mesh). The menu "Tracker's Nostr contact" shows its npub, and the app sends a welcome DM at pairing.
 9. **Position without GPS:** a report carries up to 5 heard repeaters and the last GPS fix with its time. From these and from the downloaded repeater map (menu "Repeater map", ~60 MB one time, after 30 days it suggests a refresh) the app draws a 68 % and a 95 % area. It is an area, not a point. Reports with Wi-Fi networks (ESP32 tags) can be looked up through BeaconDB, the GrapheneOS proxy (Apple data) or Apple directly. In Settings, "Position from Wi-Fi" picks the service and when to look up: only on tap, in Lost mode, or every report without GPS. Lookups are cached and rate-limited, and reports from your own places are not looked up.
 10. Reports heard by any bridge are also fetched by the app from Nostr relays (kind 4243), so you can see the tracker even outside the range of your own nodes.
+11. **Bridge for other tags** (0.15.0, on by default, menu **Bridge for other tags** to turn it off): while the app is connected to your node, the phone is also a Nostr bridge for everyone's tags, the same bridge as the Android "Nostr bridge" app below, run inside LibreTag on the app's own Local API session (0.16.0; 0.15.0 was a second client). Since 0.16.0 it signs every receipt and announcement with a new key (PROTOCOL.md 4.1, "Ephemeral bridge keys"), and the app's own ACKs and commands from your node go through it, also with the switch off, so each goes out once. It listens on `#libretag`, and on `#nostr` / `#roadstr` only when the radio has them. It stops 15 minutes after the app's node connection drops.
 
 The web app (`pwa/`, published at `cypherpunk.today/libretag/app/`) works over Nostr only: it restores tags from the backup, shows them on a map and sends or cancels commands. It has no USB, no area estimate and no Wi-Fi lookup.
 
@@ -175,6 +176,8 @@ Version 0.6.0. It does what the Python bridge does: LT2 reports and BLE packets 
 1. In MeshCore Open turn on the Local API, open the Nostr bridge and turn on the switch. MeshCore Open asks whether to allow it and whether to add `#nostr` (and `#roadstr`).
 2. Radio → Nostr works right away: Roadstr reports, messages from registered devices, and LibreTag reports from `#libretag`, which the bridge publishes as kind 4243 (it decrypts nothing and does not know the tracker's key; it signs with a random key and does not publish what is already on the relays).
 3. Nostr → radio: commands from kind 4244 for trackers (sent once after a report is caught, and the bridge closest to the tracker transmits) and DMs for registered devices (off by default; in Settings add a device: the tracker's npub and your npub).
+
+The bridge itself is the library module `android-bridge/bridge` (package `app.nostrmesh`); the app module `android-bridge/app` is only its screens and service, and the LibreTag app builds the same module (`android/settings.gradle.kts`).
 
 Build: `cd android-bridge && JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew lint testDebugUnitTest assembleRelease` (the MeshCore Local API library as for the app above)
 

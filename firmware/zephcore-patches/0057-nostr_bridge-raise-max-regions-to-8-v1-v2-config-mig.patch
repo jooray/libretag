@@ -1,0 +1,308 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 3 Dec 2026 09:59:25 +0100
+Subject: [PATCH 57/61] nostr_bridge: raise max regions to 8 (v1->v2 config
+ migration) and fix scoped reply transport codes
+
+---
+ zephcore/app/BridgeMesh.cpp    | 71 +++++++++++++++++---------------
+ zephcore/app/BridgeMesh.h      | 10 +++--
+ zephcore/app/bridge_config.cpp | 75 +++++++++++++++++++++++++++++++++-
+ zephcore/app/bridge_config.h   |  3 +-
+ 4 files changed, 120 insertions(+), 39 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 9643a94..c4fb2d5 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -89,18 +89,24 @@ bool BridgeMesh::onairSeenOrAdd(const uint8_t *data, size_t len)
+ 	return false;
+ }
+ 
+-uint16_t BridgeMesh::primaryRegionCode(const uint8_t *payload, size_t payload_len) const
++const char *BridgeMesh::resolveReplyScope(const Packet *pkt, bool is_direct) const
+ {
+-	if (!_cfg || _cfg->region_count == 0) return 0;
+-	uint8_t rk[32], mac[32];
+-	lt_sha256((const uint8_t *)_cfg->regions[0], strlen(_cfg->regions[0]), rk);
+-	uint8_t msg[MAX_PACKET_PAYLOAD + 1];
+-	if (payload_len > MAX_PACKET_PAYLOAD) return 0;
+-	msg[0] = PAYLOAD_TYPE_GRP_DATA;
+-	memcpy(msg + 1, payload, payload_len);
+-	lt_hmac_sha256(rk, 16, msg, payload_len + 1, mac);
+-	uint16_t code = (uint16_t)mac[0] | ((uint16_t)mac[1] << 8);
+-	return code ? code : 1;
++	if (!_cfg || _cfg->region_count == 0) return nullptr;
++	if (is_direct) {
++		return _cfg->regions[0][0] ? _cfg->regions[0] : nullptr;
++	}
++	if (!pkt->hasTransportCodes()) {
++		return nullptr; /* unscoped flood -> unscoped reply */
++	}
++	const char *regs[BRIDGE_MAX_REGIONS];
++	uint8_t n = _cfg->region_count < BRIDGE_MAX_REGIONS ? _cfg->region_count : BRIDGE_MAX_REGIONS;
++	for (uint8_t i = 0; i < n; i++) {
++		regs[i] = _cfg->regions[i];
++	}
++	const char *matched = lt_bridge_match_scope(pkt->transport_codes[0], PAYLOAD_TYPE_GRP_DATA,
++						    pkt->payload, pkt->payload_len, regs, n);
++	/* Matched region, or narrowest configured region when unknown (PROTOCOL.md 4.3). */
++	return matched ? matched : (_cfg->regions[0][0] ? _cfg->regions[0] : nullptr);
+ }
+ 
+ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+@@ -142,7 +148,7 @@ bool BridgeMesh::sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 
+ bool BridgeMesh::sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 				  const uint8_t *inner, size_t inner_len,
+-				  uint16_t transport_code)
++				  const char *scope)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+@@ -153,9 +159,12 @@ bool BridgeMesh::sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 	}
+ 	pkt->payload_len = (uint16_t)plen;
+ 	pkt->setPathHashSizeAndCount(_cfg ? _cfg->path_hash_size : 2, 0);
+-	if (transport_code) {
++	uint16_t tc = (scope && scope[0])
++		      ? lt_bridge_scope_code(scope, PAYLOAD_TYPE_GRP_DATA, pkt->payload, plen)
++		      : 0;
++	if (tc) {
+ 		pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_TRANSPORT_FLOOD;
+-		pkt->transport_codes[0] = transport_code;
++		pkt->transport_codes[0] = tc;
+ 		pkt->transport_codes[1] = 0;
+ 	} else {
+ 		pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD;
+@@ -252,7 +261,15 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	memcpy(lk->x, inner, 4);
+ 	lk->heard_direct = heard_direct;
+ 	lk->heard_ts = now;
+-	lk->transport_code = pkt->hasTransportCodes() ? pkt->transport_codes[0] : 0;
++	const char *rscope = resolveReplyScope(pkt, is_direct);
++	if (rscope && rscope[0]) {
++		lk->reply_scoped = true;
++		strncpy(lk->reply_scope, rscope, sizeof(lk->reply_scope) - 1);
++		lk->reply_scope[sizeof(lk->reply_scope) - 1] = '\0';
++	} else {
++		lk->reply_scoped = false;
++		lk->reply_scope[0] = '\0';
++	}
+ 	if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
+ 		lk->hash_size = pkt->getPathHashSize();
+ 		lk->hops = hops;
+@@ -407,13 +424,8 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 				     lk.rev_path, lk.hops, lk.hash_size);
+ 		if (ok && now > 0) lk.heard_ts = now; /* R33: renew 48 h TTL on use */
+ 	} else if (po.how == LT_BPLAN_FLOOD) {
+-		uint16_t tc = lk.transport_code;
+-		if (!tc && lk.heard_direct) {
+-			uint8_t tmp[MAX_PACKET_PAYLOAD];
+-			size_t tl = lt_channel_wrap(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tmp, sizeof(tmp));
+-			if (tl) tc = primaryRegionCode(tmp, tl);
+-		}
+-		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tc);
++		const char *scope = lk.reply_scoped ? lk.reply_scope : nullptr;
++		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope);
+ 	}
+ 
+ 	if (ok) {
+@@ -430,7 +442,8 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 					_fb[i].pc_len = LT_CMD_P_LEN;
+ 					_fb[i].group_len = e.group_len;
+ 					memcpy(_fb[i].group, e.group, e.group_len);
+-					_fb[i].transport_code = lk.transport_code;
++					_fb[i].reply_scoped = lk.reply_scoped;
++					memcpy(_fb[i].reply_scope, lk.reply_scope, sizeof(_fb[i].reply_scope));
+ 					break;
+ 				}
+ 			}
+@@ -733,7 +746,7 @@ void BridgeMesh::publishAnnouncement(bool radio_up)
+ 	uint32_t now = nowUnix();
+ 	if (!now || !_cfg) return;
+ 
+-	char tags[256];
++	char tags[384];
+ 	size_t o = 0;
+ 	o += (size_t)snprintf(tags + o, sizeof(tags) - o, "[[\"d\",\"libretag-bridge\"]");
+ 	for (uint8_t i = 0; i < _cfg->region_count && i < BRIDGE_MAX_REGIONS; i++) {
+@@ -779,15 +792,9 @@ void BridgeMesh::tick()
+ 	for (size_t i = 0; i < FB_CAP; i++) {
+ 		if (!_fb[i].used || up_ms < _fb[i].due_ms) continue;
+ 		_fb[i].used = false;
+-		uint16_t tc = _fb[i].transport_code;
+-		if (!tc) {
+-			uint8_t tmp[MAX_PACKET_PAYLOAD];
+-			size_t tl = lt_channel_wrap(_key_libretag, LT_CHANNEL_DATA_TYPE_RETRY,
+-						    _fb[i].pc, _fb[i].pc_len, tmp, sizeof(tmp));
+-			if (tl) tc = primaryRegionCode(tmp, tl);
+-		}
++		const char *scope = _fb[i].reply_scoped ? _fb[i].reply_scope : nullptr;
+ 		if (sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE_RETRY,
+-				     _fb[i].pc, _fb[i].pc_len, tc)) {
++				     _fb[i].pc, _fb[i].pc_len, scope)) {
+ 			_stats.lt_tx_fallbacks++;
+ 		}
+ 	}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 00d8c8d..2296801 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -110,7 +110,8 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+ 		uint8_t rev_path[LT_PATH_MAX * 3];
+-		uint16_t transport_code;
++		bool reply_scoped;
++		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 		uint32_t heard_ts;
+ 	};
+ 	static constexpr size_t LOCK_CAP = 32;
+@@ -124,7 +125,8 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t pc_len;
+ 		uint8_t group[8];
+ 		uint8_t group_len;
+-		uint16_t transport_code;
++		bool reply_scoped;
++		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 	};
+ 	static constexpr size_t FB_CAP = 16;
+ 	FallbackEntry _fb[FB_CAP];
+@@ -164,11 +166,11 @@ class BridgeMesh : public Dispatcher {
+ 			     const uint8_t *path, uint8_t hops, uint8_t hash_size);
+ 	bool sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 			      const uint8_t *inner, size_t inner_len,
+-			      uint16_t transport_code);
++			      const char *scope);
+ 
+ 	void publishAnnouncement(bool radio_up);
+ 	void executeMailboxEntry(MailboxEntry &e, PathLock &lk);
+-	uint16_t primaryRegionCode(const uint8_t *payload, size_t payload_len) const;
++	const char *resolveReplyScope(const Packet *pkt, bool is_direct) const;
+ 
+ protected:
+ 	void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
+index 600a6f2..5b7faab 100644
+--- a/zephcore/app/bridge_config.cpp
++++ b/zephcore/app/bridge_config.cpp
+@@ -19,6 +19,38 @@ static uint32_t calc_crc(const struct BridgeConfig *cfg)
+ 	return crc32_ieee((const uint8_t *)cfg, offsetof(struct BridgeConfig, crc32));
+ }
+ 
++/* Version 1 on-disk layout (BRIDGE_MAX_REGIONS = 4) for lossless upgrade to v2 (8 regions). */
++#define BRIDGE_MAX_REGIONS_V1 4
++struct BridgeConfigV1 {
++	uint32_t magic;
++	uint32_t version;
++	char wifi_ssid[33];
++	char wifi_psk[65];
++	uint8_t nsec[32];
++	uint8_t relay_count;
++	char relays[BRIDGE_MAX_RELAYS][BRIDGE_RELAY_URL_LEN];
++	char preset[8];
++	float freq_mhz;
++	float bw_khz;
++	uint8_t sf;
++	uint8_t cr;
++	int8_t tx_power_dbm;
++	uint8_t path_hash_size;
++	uint8_t region_count;
++	char regions[BRIDGE_MAX_REGIONS_V1][BRIDGE_REGION_NAME_LEN];
++	bool road_uplink;
++	bool road_downlink;
++	bool lt2_open;
++	bool dm4x_uplink;
++	bool note_uplink;
++	bool tls_verify;
++	bool geo_enabled;
++	int32_t geo_lat_e6;
++	int32_t geo_lon_e6;
++	uint16_t geo_radius_km;
++	uint32_t crc32;
++};
++
+ static void generate_nsec(uint8_t nsec[32])
+ {
+ 	uint8_t pk[32];
+@@ -87,7 +119,7 @@ void bridge_config_defaults(struct BridgeConfig *cfg)
+ {
+ 	memset(cfg, 0, sizeof(*cfg));
+ 	cfg->magic = BRIDGE_CFG_MAGIC;
+-	cfg->version = 1;
++	cfg->version = BRIDGE_CFG_VERSION;
+ 	generate_nsec(cfg->nsec);
+ 	bridge_config_reset_relays(cfg);
+ 	bridge_config_apply_preset(cfg, "sk");
+@@ -126,6 +158,45 @@ bool bridge_config_load(struct BridgeConfig *cfg, const char *base_path)
+ 	ssize_t n = fs_read(&f, cfg, sizeof(*cfg));
+ 	fs_close(&f);
+ 
++	if (n == (ssize_t)sizeof(struct BridgeConfigV1)) {
++		struct BridgeConfigV1 v1;
++		memcpy(&v1, cfg, sizeof(v1));
++		uint32_t want = crc32_ieee((const uint8_t *)&v1, offsetof(struct BridgeConfigV1, crc32));
++		if (v1.magic == BRIDGE_CFG_MAGIC && v1.version == 1 && v1.crc32 == want) {
++			memset(cfg, 0, sizeof(*cfg));
++			cfg->magic = BRIDGE_CFG_MAGIC;
++			cfg->version = BRIDGE_CFG_VERSION;
++			memcpy(cfg->wifi_ssid, v1.wifi_ssid, sizeof(cfg->wifi_ssid));
++			memcpy(cfg->wifi_psk, v1.wifi_psk, sizeof(cfg->wifi_psk));
++			memcpy(cfg->nsec, v1.nsec, sizeof(cfg->nsec));
++			cfg->relay_count = v1.relay_count;
++			memcpy(cfg->relays, v1.relays, sizeof(cfg->relays));
++			memcpy(cfg->preset, v1.preset, sizeof(cfg->preset));
++			cfg->freq_mhz = v1.freq_mhz;
++			cfg->bw_khz = v1.bw_khz;
++			cfg->sf = v1.sf;
++			cfg->cr = v1.cr;
++			cfg->tx_power_dbm = v1.tx_power_dbm;
++			cfg->path_hash_size = v1.path_hash_size;
++			cfg->region_count = v1.region_count <= BRIDGE_MAX_REGIONS_V1 ? v1.region_count : BRIDGE_MAX_REGIONS_V1;
++			memcpy(cfg->regions, v1.regions, sizeof(v1.regions));
++			cfg->road_uplink = v1.road_uplink;
++			cfg->road_downlink = v1.road_downlink;
++			cfg->lt2_open = v1.lt2_open;
++			cfg->dm4x_uplink = v1.dm4x_uplink;
++			cfg->note_uplink = v1.note_uplink;
++			cfg->tls_verify = v1.tls_verify;
++			cfg->geo_enabled = v1.geo_enabled;
++			cfg->geo_lat_e6 = v1.geo_lat_e6;
++			cfg->geo_lon_e6 = v1.geo_lon_e6;
++			cfg->geo_radius_km = v1.geo_radius_km;
++			cfg->crc32 = calc_crc(cfg);
++			bridge_config_save(cfg, base_path);
++			LOG_INF("Migrated bridge_cfg v1 -> v2 (%u regions)", (unsigned)cfg->region_count);
++			return true;
++		}
++	}
++
+ 	if (n != (ssize_t)sizeof(*cfg) || cfg->magic != BRIDGE_CFG_MAGIC ||
+ 	    cfg->crc32 != calc_crc(cfg)) {
+ 		LOG_WRN("bridge_cfg invalid/corrupt, resetting to defaults");
+@@ -140,7 +211,7 @@ bool bridge_config_save(const struct BridgeConfig *cfg_in, const char *base_path
+ {
+ 	struct BridgeConfig copy = *cfg_in;
+ 	copy.magic = BRIDGE_CFG_MAGIC;
+-	copy.version = 1;
++	copy.version = BRIDGE_CFG_VERSION;
+ 	copy.crc32 = calc_crc(&copy);
+ 
+ 	char tmp[96], dst[96];
+diff --git a/zephcore/app/bridge_config.h b/zephcore/app/bridge_config.h
+index 281f254..85404aa 100644
+--- a/zephcore/app/bridge_config.h
++++ b/zephcore/app/bridge_config.h
+@@ -12,9 +12,10 @@ extern "C" {
+ #endif
+ 
+ #define BRIDGE_CFG_MAGIC        0x4C544231u /* "LTB1" */
++#define BRIDGE_CFG_VERSION      2u
+ #define BRIDGE_MAX_RELAYS       4
+ #define BRIDGE_RELAY_URL_LEN    96
+-#define BRIDGE_MAX_REGIONS      4
++#define BRIDGE_MAX_REGIONS      8
+ #define BRIDGE_REGION_NAME_LEN  16
+ 
+ struct BridgeConfig {

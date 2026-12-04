@@ -778,6 +778,19 @@ class QuietMeshTest {
     }
 
     @Test
+    fun replyScopeMatchesMacroRegionBetweenKrajAndCountry() {
+        val dg = ByteArray(45) { (it + 1).toByte() }
+        val payload = QuietMesh.channelWrap(dg, Frames.DATA_TYPE_LIBRETAG)
+        val regions = listOf("sk-ba", "sk-tt", "sk-zapad", "sk")
+        val codeZapad = QuietMesh.transportCode("sk-zapad", QuietMesh.PAYLOAD_GRP_DATA, payload)
+        assertEquals("sk-zapad", QuietMesh.replyScope(null, codeZapad, Frames.DATA_TYPE_LIBRETAG, dg, regions))
+        val codeBa = QuietMesh.transportCode("sk-ba", QuietMesh.PAYLOAD_GRP_DATA, payload)
+        assertEquals("sk-ba", QuietMesh.replyScope(null, codeBa, Frames.DATA_TYPE_LIBRETAG, dg, regions))
+        val codeSk = QuietMesh.transportCode("sk", QuietMesh.PAYLOAD_GRP_DATA, payload)
+        assertEquals("sk", QuietMesh.replyScope(null, codeSk, Frames.DATA_TYPE_LIBRETAG, dg, regions))
+    }
+
+    @Test
     fun radioHealth() = runTest {
         val h = RadioHealth(30 * 60_000L, 0)
         assertNull(h.tick(29 * 60_000L))

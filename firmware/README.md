@@ -25,6 +25,14 @@ firmware/tools/zephcore.sh export
 
 We split the commits in the clone by topic (radio, GPS, USB, tracker role), so that rebase conflicts are resolved in small pieces.
 
+## MeshTracker X1 (nRF52840 + LR2021), bench 2026-12-04
+
+- Build: `west build -b meshtracker_x1 zephcore -d build-x1 -- -DEXTRA_CONF_FILE="boards/common/tracker.conf"`. Flash 472868 B (68 %), RAM 115096 B. The partitions are the Wio Tracker L1's, so the same DFU package rules apply (`dfu.py pack ... --board meshtracker_x1`, `dist/libretag-tracker-meshtracker_x1-dfu.zip`).
+- Fix: `tracker.conf` now sets `CONFIG_CRC=y`. The tracker calls `crc32_ieee` and `crc16_ccitt` directly; on the Wio something else pulled the CRC library in, on the X1 the link failed.
+- Flashed on the owner's X1 over serial DFU, not UF2 (the bootloader shows no drive). Results: `version` prints `board meshtracker_x1`, the AG3335M sends NMEA (`nmea=4`), the 8 MB QSPI flash mounts (`fieldlog` 8184 KB free), battery 4372 mV (high-voltage cell), the buzzer answers. The LR2021 hears repeaters (noise about -100 dBm) and a `discover` was answered by two of them (SNR 7.0 and 8.5 dB), so TX and RX work.
+- Entering the bootloader: with LibreTag on it, `dfu serial` (the Android app uses it) reboots into serial DFU as USB `2886:0057` "MeshTracker_X1", and `dfu.py flash` / the app flash it without further steps. With the button held while the cable goes in (the X1 has no reset button) the bootloader shows as `239A:8029` "X1-BOOT" with serial only and does not acknowledge DFU packets until the port is opened once at 1200 baud; Seeed's own command does that (`adafruit-nrfutil dfu serial ... --singlebank --touch 1200`). A 1200 baud touch does nothing on the factory firmware.
+- Not yet seen: a GPS fix (indoors the module reported 0 satellites), a report to a bridge (the tag was not paired), battery life, the button and the LED.
+
 ## 0.10.4: Czech kraje
 
 - In Czechia the tag now floods first in the kraj it is in, like in Slovakia: `cz-pha`, `cz-stc`, `cz-jhc`, `cz-plz`, `cz-kvk`, `cz-ulk`, `cz-lbk`, `cz-hkk`, `cz-pak`, `cz-vys`, `cz-jmk`, `cz-olk`, `cz-zlk`, `cz-msk`, the codes of meshcore.cz. The country row for CZ gets the region `cz`, so the ladder is kraj, `cz`, unscoped (before: unscoped only).

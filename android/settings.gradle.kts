@@ -18,6 +18,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "LibreTag"
 include(":app")
+// The Nostr bridge (shared with the standalone app in ../android-bridge): opt-out "Bridge for other tags"
+include(":bridge")
+project(":bridge").projectDir = file("../android-bridge/bridge")
 
 // MeshCore Local API client (github.com/jooray/meshcore-local-api), pinned to one commit by
 // `meshcoreLocalApi.commit` in gradle.properties. When a checkout of that repository sits next to this

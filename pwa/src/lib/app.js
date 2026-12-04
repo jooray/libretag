@@ -575,12 +575,14 @@ export class App {
       const parsed = s.k0 ? { k0: s.k0, name: s.name, type: s.type, mark: s.mark }
         : { shared: s.share, name: s.name, type: s.type, mark: s.mark };
       const { chain, tag } = makeTag(parsed, [], s.name);
-      this.tags.push({ ...tag, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions: s.positions ?? [], lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
+      const positions = s.positions ?? [];
+      const needAnchor = !s.anchor?.a && positions.length > 0;
+      this.tags.push({ ...tag, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions, lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
         pending: s.pending, lastCommand: s.lastCommand, modeUntil: s.modeUntil,
         modeIntervalS: s.modeIntervalS, intervalMin: s.intervalMin ?? null, updated: s.updated ?? 0, imported: !!s.imported,
         extra: s.extra ?? {}, zones: s.zones ?? [], alarm: s.alarm ?? null, inZone: s.inZone ?? null, syncedTo: s.syncedTo ?? null,
         mbAnchors: s.mbAnchors ?? {}, anchor: s.anchor ?? null, lastAck: s.lastAck ?? null, leftPlace: s.leftPlace ?? null, leftAt: s.leftAt ?? null, guardAlerted: !!s.guardAlerted,
-        counterBackAt: s.counterBackAt ?? null });
+        counterBackAt: s.counterBackAt ?? null, ...(needAnchor ? { _needAnchorReplay: true } : {}) });
     }
     this.emit();
     for (const t of this.tags) this.syncTag(t);
@@ -664,7 +666,7 @@ export class App {
   async _syncTags(tags) {
     if (this.queryMode === 'all') {
       const now = nowS();
-      const since = Math.min(...tags.map((t) => (t.syncedTo ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
+      const since = Math.min(...tags.map((t) => (t.syncedTo && !t._needAnchorReplay ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
       const r = await fetchAllReports(this.pool, this.relays, Math.max(since, now - SYNC_BACK_S), { max: FETCH_ALL_MAX, page: FETCH_PAGE });
       if (!r.overflow) {
         await this._matchAll(tags, r.events);
@@ -687,12 +689,13 @@ export class App {
       items.push({ ev, p, x: bytesToHex(p.slice(0, 4)), used: false });
     }
     for (const t of tags) {
+      if (t._needAnchorReplay) await this._replayAnchorFromItems(t, items);
       t._win = new ReportWindow(t.chain, t.lastN, exactNs(t.positions));
       // the window slides only on rebuild: repeat until a pass finds nothing new
       for (let pass = 0; pass < 40; pass++) {
         let n = 0;
         for (const it of items) {
-          if (it.used || !t._win.table.has(it.x)) continue;
+          if (it.used || (!t._win.table.has(it.x) && !t._win.second.has(it.x))) continue;
           if (await this._onEvent(t, it.ev, false, it.p)) { it.used = true; n++; }
         }
         t._win.rebuild();
@@ -797,16 +800,59 @@ export class App {
     this._subs.set(t.id, sub);
   }
 
+  /**
+   * Reconstruct the quiet-mesh anchor after upgrading from a pre-0.5 cache (positions stored without j/anchor).
+   * Replays exact relay copies of already-known counters in chronological order without touching alarms or commands.
+   */
+  async _replayAnchorFromItems(t, items) {
+    const win = new ReportWindow(t.chain, t.lastN, []);
+    let a = emptyAnchor();
+    let prev = null;
+    for (const it of items) {
+      if (!win.table.has(it.x) && !win.second.has(it.x)) continue;
+      const tm = reportTimeMs(it.ev);
+      if (tm.until != null) continue;
+      const hit = (await win.open(it.p, false, false, tm.at)) ?? (await win.openSecond(it.p, tm.at));
+      if (!hit || hit.n > t.lastN) continue;
+      const pos = { n: hit.n, receivedAt: tm.at, ...hit.report, j: hit.j, x: it.x };
+      const standing = still(prev, pos);
+      const gap = prev ? tm.at - prev.receivedAt : 0;
+      a = anchorOnReport(a, hit.n, hit.j, tm.at, !!hit.report.sync, false, standing, gap >= 24 * 3600_000);
+      for (const g of [a.a, ...(a.cands ?? [])]) if (g && g.n === hit.n && !(g.vias ?? []).includes(it.x)) g.vias = [...(g.vias ?? []), it.x].slice(-5);
+      const saved = t.positions.find((p) => p.n === hit.n);
+      if (saved && saved.j == null) { saved.j = hit.j; saved.x = it.x; }
+      if (!prev || hit.n > prev.n) prev = pos;
+    }
+    if (a.a || a.cands.length || Object.keys(a.seen).length) t.anchor = a;
+    delete t._needAnchorReplay;
+  }
+
   /** Opens one relay event for a tag. true when it carried a new report. */
   async _onEvent(t, ev, live, decoded = null) {
     let p = decoded;
     if (!p) { try { p = b64decode(ev.content); } catch { return false; } }
     if (p.length !== REPORT_P_LEN && p.length !== REPORT_P_LEN_STEALTH) return false;
     const tm = reportTimeMs(ev);
-    const hit = await this._window(t).open(p, live, tm.until != null);
-    if (!hit) return false;
-    await this._addReport(t, hit.n, hit.report, tm.at, tm.until, hit.j, bytesToHex(p.slice(0, 4)), live);
+    const win = this._window(t);
+    const hit = await win.open(p, live, tm.until != null, tm.at);
+    if (hit) {
+      await this._addReport(t, hit.n, hit.report, tm.at, tm.until, hit.j, bytesToHex(p.slice(0, 4)), live);
+      return true;
+    }
+    if (tm.until != null) return false;
+    const sec = await win.openSecond(p, tm.at);
+    if (!sec) return false;
+    await this._onSecondCopy(t, sec.n, sec.j, tm.at, !!sec.report.sync, bytesToHex(p.slice(0, 4)));
     return true;
+  }
+
+  /** Second copy of an already-opened report (e.g. a flood copy after a hello copy): updates anchor and vias (P8). */
+  async _onSecondCopy(t, n, j, receivedAt, sync, x) {
+    t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, sync, false, true, false);
+    for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) if (g && g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
+    this.persist();
+    this.emit();
+    if (t.pending && this.firstSyncDone.has(t.id)) this.publishPending(t).catch(() => {});
   }
 
   /** approxUntil (ms): a bridge drained the report late, the time lies in [receivedAt, approxUntil] (0.8.1) */
@@ -979,11 +1025,17 @@ export class App {
             let ev;
             try { ev = signEntry(entry, t.chain, now); } catch { continue; }
             if (!live()) return;
+            // Subscribe for ephemeral kind 24244 claims before publish(): a fast bridge can claim a
+            // late entry while slower relays are still finishing their OK.
+            const prevYs = pend.ys;
+            pend.ys = [...new Set([...(pend.ys ?? []), ...entry.ys])].slice(-400);
+            this._watchClaims();
             const ok = await this.publish([ev]);
             if (ok) {
               pend.sent = [...(pend.sent ?? []), ...sentOf([ev])].slice(-60);
-              pend.ys = [...new Set([...(pend.ys ?? []), ...entry.ys])].slice(-400);
               this.persist();
+            } else if (!pend.sentAt) {
+              pend.ys = prevYs;
               this._watchClaims();
             }
             if (!first) { first = { ok, events: 1 }; resolveFirst(first); }

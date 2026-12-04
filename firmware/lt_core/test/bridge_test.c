@@ -159,6 +159,21 @@ static void test_base64_and_commit_and_plan(void)
 	uint8_t rev[4];
 	assert(lt_bridge_reverse_path(p, 2, 2, rev, sizeof(rev)) == 4);
 	assert(rev[0] == 0xCC && rev[1] == 0xDD && rev[2] == 0xAA && rev[3] == 0xBB);
+
+	/* Scope transport codes and reply-scope matching across kraj -> macro -> country */
+	const uint8_t grp[19] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18 };
+	const char *regs[] = { "sk-ba", "sk-tt", "sk-zapad", "sk" };
+	uint16_t c_ba = lt_bridge_scope_code("sk-ba", 0x05, grp, sizeof(grp));
+	uint16_t c_zap = lt_bridge_scope_code("sk-zapad", 0x05, grp, sizeof(grp));
+	uint16_t c_sk = lt_bridge_scope_code("sk", 0x05, grp, sizeof(grp));
+	assert(c_ba != 0 && c_ba == lt_bridge_scope_code("#sk-ba", 0x05, grp, sizeof(grp)));
+	assert(c_zap != 0 && c_zap != c_ba && c_zap != c_sk);
+	assert(strcmp(lt_bridge_match_scope(c_ba, 0x05, grp, sizeof(grp), regs, 4), "sk-ba") == 0);
+	assert(strcmp(lt_bridge_match_scope(c_zap, 0x05, grp, sizeof(grp), regs, 4), "sk-zapad") == 0);
+	assert(strcmp(lt_bridge_match_scope(c_sk, 0x05, grp, sizeof(grp), regs, 4), "sk") == 0);
+	assert(lt_bridge_match_scope(lt_bridge_scope_code("sk-ke", 0x05, grp, sizeof(grp)), 0x05, grp, sizeof(grp), regs, 4) == NULL);
+	assert(lt_bridge_scope_code(NULL, 0x05, grp, sizeof(grp)) == 0);
+	assert(lt_bridge_scope_code("", 0x05, grp, sizeof(grp)) == 0);
 }
 
 int main(void)

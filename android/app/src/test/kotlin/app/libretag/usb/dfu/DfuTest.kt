@@ -133,6 +133,13 @@ class DfuTest {
         assertTrue(DfuDevices.isBootloader(0x2886, 0x9999, "TRACKER L1"))
         assertTrue(!DfuDevices.isBootloader(0x2fe3, 0x0007, "LibreTag Tracker"))
         assertTrue(!DfuDevices.isBootloader(0x2886, 0x9999, "Something else"))
+        // MeshTracker X1 (bench 2026-12-04): serial DFU after `dfu serial`, and the button-and-cable mode
+        assertTrue(DfuDevices.isBootloader(0x2886, 0x0057, "MeshTracker_X1"))
+        assertTrue(DfuDevices.isBootloader(0x239A, 0x8029, "X1-BOOT"))
+        assertEquals("meshtracker_x1", DfuDevices.boardOf(0x2886, 0x0057, "MeshTracker_X1"))
+        assertEquals("meshtracker_x1", DfuDevices.boardOf(0x239A, 0x8029, "X1-BOOT"))
+        assertEquals("wio_tracker_l1", DfuDevices.boardOf(0x2886, 0x1667, "TRACKER L1"))
+        assertNull(DfuDevices.boardOf(0x239A, 0x0029, null))
     }
 
     // --- transfer against a simulated bootloader (hci_transport.c receive side)

@@ -16,7 +16,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NostrMeshBridge"
-include(":app")
+include(":app", ":bridge")
 
 // MeshCore Local API client (github.com/jooray/meshcore-local-api), pinned to one commit by
 // `meshcoreLocalApi.commit` in gradle.properties. When a checkout of that repository sits next to this

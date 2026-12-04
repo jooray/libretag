@@ -11,7 +11,7 @@ import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-/** Flash layout of the Wio Tracker L1 build (zephcore/boards/common/nrf52_partitions_sdv7.dtsi). */
+/** Flash layout of the Wio Tracker L1 and MeshTracker X1 builds (zephcore/boards/common/nrf52_partitions_sdv7.dtsi). */
 object FlashLayout {
     /** after MBR + S140 7.3.0: the bootloader's CODE_REGION_1_START, Zephyr's code_partition */
     const val APP_START = 0x27000
@@ -49,7 +49,8 @@ class DfuPackage(val image: ByteArray, val initPacket: ByteArray, val version: S
     val imageSha256: String get() = sha256Hex(image)
 
     companion object {
-        const val BOARD = "wio_tracker_l1"
+        /** Boards with a bundled build; both have the same nRF52840 flash layout (S140 7.3.0 bootloader). */
+        val BOARDS = setOf("wio_tracker_l1", "meshtracker_x1")
 
         fun sha256Hex(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
@@ -97,7 +98,7 @@ class DfuPackage(val image: ByteArray, val initPacket: ByteArray, val version: S
             val lt = files["libretag.json"]?.let { runCatching { Json.parseToJsonElement(String(it)).jsonObject }.getOrNull() }
                 ?: throw DfuPackageException("no libretag.json")
             val board = lt["board"]?.jsonPrimitive?.contentOrNull ?: ""
-            if (board != BOARD) throw DfuPackageException("package is for board '$board'")
+            if (board !in BOARDS) throw DfuPackageException("package is for board '$board'")
             val version = lt["version"]?.jsonPrimitive?.contentOrNull ?: throw DfuPackageException("no version")
             lt["size"]?.jsonPrimitive?.intOrNull?.let { if (it != bin.size) throw DfuPackageException("size does not match libretag.json") }
             lt["sha256"]?.jsonPrimitive?.contentOrNull?.let { if (!it.equals(sha256Hex(bin), true)) throw DfuPackageException("sha256 does not match libretag.json") }

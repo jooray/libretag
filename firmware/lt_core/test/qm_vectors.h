@@ -93,16 +93,17 @@ static const struct qsched QV_SCHED[] = {
 };
 struct qrow { double lat, lon, r_km; const char *scope; const char *net; };
 static const struct qrow QV_ROWS[] = {{48.735, 21.29, 2.0, "sk-test2", "sk"}, {48.7, 21.25, 12.0, "sk-test", "sk"}, {48.7, 21.25, 12.0, "hu-test", "hu"}};
-struct qarea { const char *name; uint8_t has_fix; double lat, lon; const char *net; uint8_t border; const char *country; const char *area; uint8_t nlev; const char *lev[3]; };
+struct qarea { const char *name; uint8_t has_fix; double lat, lon; const char *net; uint8_t border; const char *macro; const char *country; const char *area; uint8_t nlev; const char *lev[4]; };
 static const struct qarea QV_AREAS[] = {
-	{"centre of sk-test", 1, 48.7, 21.25, "sk", 0, "sk", "sk-test", 3, {"sk-test", "sk", NULL}},
-	{"inside sk-test2 (state row first)", 1, 48.736, 21.289, "sk", 0, "sk", "sk-test2", 3, {"sk-test2", "sk", NULL}},
-	{"8 km north, inside sk-test", 1, 48.772, 21.25, "sk", 0, "sk", "sk-test", 3, {"sk-test", "sk", NULL}},
-	{"20 km east, outside", 1, 48.7, 21.523, "sk", 0, "sk", NULL, 2, {"sk", NULL, NULL}},
-	{"centre, home network hu", 1, 48.7, 21.25, "hu", 0, NULL, "hu-test", 2, {"hu-test", NULL, NULL}},
-	{"centre, home network at: no row", 1, 48.7, 21.25, "at", 0, NULL, NULL, 1, {NULL, NULL, NULL}},
-	{"inside, same-radio border: country level skipped", 1, 48.64, 21.25, "sk", 1, "sk", "sk-test", 2, {"sk-test", NULL, NULL}},
-	{"no fix ever", 0, 0, 0, "sk", 0, "sk", NULL, 2, {"sk", NULL, NULL}},
+	{"centre of sk-test", 1, 48.7, 21.25, "sk", 0, NULL, "sk", "sk-test", 3, {"sk-test", "sk", NULL, NULL}},
+	{"centre of sk-test with macro-region", 1, 48.7, 21.25, "sk", 0, "sk-vychod", "sk", "sk-test", 4, {"sk-test", "sk-vychod", "sk", NULL}},
+	{"inside sk-test2 (state row first)", 1, 48.736, 21.289, "sk", 0, NULL, "sk", "sk-test2", 3, {"sk-test2", "sk", NULL, NULL}},
+	{"8 km north, inside sk-test", 1, 48.772, 21.25, "sk", 0, NULL, "sk", "sk-test", 3, {"sk-test", "sk", NULL, NULL}},
+	{"20 km east, outside", 1, 48.7, 21.523, "sk", 0, NULL, "sk", NULL, 2, {"sk", NULL, NULL, NULL}},
+	{"centre, home network hu", 1, 48.7, 21.25, "hu", 0, NULL, NULL, "hu-test", 2, {"hu-test", NULL, NULL, NULL}},
+	{"centre, home network at: no row", 1, 48.7, 21.25, "at", 0, NULL, NULL, NULL, 1, {NULL, NULL, NULL, NULL}},
+	{"inside, same-radio border: country level skipped", 1, 48.64, 21.25, "sk", 1, NULL, "sk", "sk-test", 2, {"sk-test", NULL, NULL, NULL}},
+	{"no fix ever", 0, 0, 0, "sk", 0, NULL, "sk", NULL, 2, {"sk", NULL, NULL, NULL}},
 };
 struct qlad { uint8_t kind; uint8_t evidence, important; uint32_t now; int8_t wide; uint8_t lvl; uint8_t widened; uint32_t widened_at; };
 static const struct qlad QV_LADDER[] = {

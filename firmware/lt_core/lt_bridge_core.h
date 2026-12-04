@@ -104,6 +104,17 @@ lt_plan_out_t lt_bridge_plan(const lt_plan_in_t *in);
 size_t lt_bridge_reverse_path(const uint8_t *path, uint8_t count, uint8_t hash_size,
 			      uint8_t *out, size_t cap);
 
+/* Compute MeshCore transport code for a flood scope name ("sk-ba" or "#sk-ba") and GRP_DATA payload.
+ * Returns 0 when scope is NULL or empty (unscoped). */
+uint16_t lt_bridge_scope_code(const char *scope, uint8_t payload_type,
+			      const uint8_t *payload, size_t payload_len);
+
+/* Match a received packet's transport code against configured regions (narrowest first).
+ * Returns the first matching region name, or NULL if none matches. */
+const char *lt_bridge_match_scope(uint16_t rx_code, uint8_t payload_type,
+				  const uint8_t *payload, size_t payload_len,
+				  const char *const *regions, size_t region_count);
+
 #ifdef __cplusplus
 }
 #endif

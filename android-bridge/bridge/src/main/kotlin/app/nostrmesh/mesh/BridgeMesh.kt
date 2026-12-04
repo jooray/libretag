@@ -1,7 +1,6 @@
 package app.nostrmesh.mesh
 
 import android.util.Log
-import app.nostrmesh.BuildConfig
 import app.nostrmesh.bridge.LoRaPreset
 import app.nostrmesh.bridge.Route
 import app.nostrmesh.bridge.RxMeta
@@ -74,7 +73,12 @@ class BridgeMesh(
     private val scope: CoroutineScope,
     private val channel: String,
     private val dataTypes: List<Int>,
-) {
+    /** What MeshCore Open / Hub shows in its approval dialog and client list. */
+    private val clientName: String,
+    private val clientVersion: String,
+    /** Ask the user to add a missing extra channel (the standalone app); false: subscribe only those the radio has. */
+    private val joinExtraChannels: Boolean = true,
+) : BridgeRadio {
     private val keyStore = object : KeyStore {
         override fun load() = settings.meshIdentity
         override fun save(value: String) { settings.meshIdentity = value }
@@ -90,14 +94,14 @@ class BridgeMesh(
     }
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Disconnected)
-    val state: StateFlow<SessionState> = _state.asStateFlow()
+    override val state: StateFlow<SessionState> = _state.asStateFlow()
 
     // emit() suspends when full, so a replay burst slows the reader instead of being dropped.
     private val _datagrams = MutableSharedFlow<MeshEvent.ChannelData>(extraBufferCapacity = 256)
-    val datagrams: SharedFlow<MeshEvent.ChannelData> = _datagrams.asSharedFlow()
+    override val datagrams: SharedFlow<MeshEvent.ChannelData> = _datagrams.asSharedFlow()
 
     /** LoRa preset from `radio.stats` (only servers with `radio_stats`), else null. */
-    @Volatile var preset: LoRaPreset? = null
+    @Volatile override var preset: LoRaPreset? = null
         private set
 
     var extraChannels: Map<String, List<Int>> = emptyMap()
@@ -108,18 +112,19 @@ class BridgeMesh(
     private var jobs: List<Job> = emptyList()
 
     /** `hello.capabilities` of the current connection; empty while there is none. */
-    val capabilities: Set<String> get() = session.capabilities
+    override val capabilities: Set<String> get() = session.capabilities
 
     /** When the server last sent anything (watchdog). */
-    val lastActivityMs: Long get() = session.lastActivityMs
+    override val lastActivityMs: Long get() = session.lastActivityMs
 
     /** What MeshCore Open shows in its approval dialog. Loads or creates the key: call off the main thread. */
     val fingerprint: String get() = session.fingerprint
 
     private fun newSession() = MeshApiSession(
         MeshApiSession.Config(
-            clientName = "Nostr Mesh Bridge",
-            clientVersion = BuildConfig.VERSION_NAME,
+            clientName = clientName,
+            clientVersion = clientVersion,
+            joinExtraChannels = joinExtraChannels,
             channel = channel,
             dataTypes = dataTypes,
             extraChannels = extraChannels,
@@ -132,7 +137,7 @@ class BridgeMesh(
     )
 
     @Synchronized
-    fun start() {
+    override fun start() {
         if (running) return
         running = true
         val s = session
@@ -150,7 +155,7 @@ class BridgeMesh(
     }
 
     @Synchronized
-    fun stop() {
+    override fun stop() {
         running = false
         session.stop()
         jobs.forEach { it.cancel() }
@@ -160,14 +165,14 @@ class BridgeMesh(
 
     /** Watchdog: drop the connection and start a fresh one. */
     @Synchronized
-    fun restart() {
+    override fun restart() {
         stop()
         start()
     }
 
     /** New extra channels: a new session (restarted when running). True when they changed. */
     @Synchronized
-    fun setExtraChannels(extras: Map<String, List<Int>>): Boolean {
+    override fun setExtraChannels(extras: Map<String, List<Int>>): Boolean {
         if (extras == extraChannels) return false
         val wasRunning = running
         if (wasRunning) stop()
@@ -188,8 +193,8 @@ class BridgeMesh(
      * Sends on any subscribed channel. False when not connected or refused. A [route] other than
      * flood needs `tx_path_data`: without it the library sends nothing (an older server would flood).
      */
-    suspend fun sendData(
-        channel: String, dataType: Int, payload: ByteArray, route: Route = Route.Flood, region: String? = null,
+    override suspend fun sendData(
+        channel: String, dataType: Int, payload: ByteArray, route: Route, region: String?,
     ): TxResult {
         val s = session
         if (s.state.value !is SessionState.Connected) {
@@ -216,14 +221,14 @@ class BridgeMesh(
     }
 
     /** `radio.stats` as a probe of the radio itself (servers with `radio_stats`); null when not offered. */
-    suspend fun probe(): Boolean? {
+    override suspend fun probe(): Boolean? {
         val s = session
         if (Capabilities.RADIO_STATS !in s.capabilities) return null
         return s.client?.radioStats()?.isOk == true
     }
 
     /** MeshCore Open's own word on its radio: `device.connected`, or the NoRadio state. */
-    val radioConnected: Boolean?
+    override val radioConnected: Boolean?
         get() = when (state.value) {
             SessionState.NoRadio -> false
             is SessionState.Connected -> session.device.value?.connected ?: true

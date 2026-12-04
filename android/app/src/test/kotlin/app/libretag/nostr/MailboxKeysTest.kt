@@ -92,4 +92,17 @@ class MailboxKeysTest {
         assertTrue(!a.all().first { it.id == "old" }.cancelled)
         assertTrue(!a.all().first { it.id == "w900" }.cancelled)
     }
+
+    @Test
+    fun keyForReturnsCounterAndSkipsCancelled() {
+        val f = tmp.root.resolve("mailbox_keys.json")
+        val a = MailboxKeys(f)
+        a.add(MailboxKey("t1", -1, "e1", "", 5_000, ys = listOf("aabbccdd"), n = 8374), 1_000)
+        a.add(MailboxKey("t1", -1, "e2", "", 5_000, ys = listOf("11223344"), n = 8375), 1_000)
+        assertEquals(8374L, a.keyFor("aabbccdd")?.n)
+        assertEquals(8375L, a.keyFor("11223344")?.n)
+        a.obsolete("t1", -1, 8375)
+        assertNull(a.keyFor("aabbccdd"))
+        assertEquals(8375L, a.keyFor("11223344")?.n)
+    }
 }

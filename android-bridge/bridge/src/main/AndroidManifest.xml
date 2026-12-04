@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- R24: timed mailbox entries leave at `at` by an exact alarm and a wake lock -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <queries>
+        <!-- Local API hosts: MeshCore Hub (MeshCore Open with the Local API), then MeshCore Open -->
+        <package android:name="today.cypherpunk.meshcorehub" />
+        <package android:name="com.meshcore.meshcore_open" />
+    </queries>
+
+    <application>
+        <receiver
+            android:name="app.nostrmesh.TimedAlarm"
+            android:exported="false" />
+    </application>
+</manifest>

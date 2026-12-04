@@ -85,8 +85,8 @@ class SettingsActivity : AppCompatActivity() {
         })
         renderDevices()
 
-        section("Flood región", "Prázdne = nastavenie rádia v MeshCore Open.")
-        region = field("napr. sk").also { it.setText(st.meshRegion) }
+        section("Flood regióny", "Od najužšieho po krajinu (kraj, oblasť sk-zapad/sk-stred/sk-vychod, krajina sk). Prázdne = nastavenie rádia v MeshCore Open.")
+        region = field("napr. sk-ba, sk-zapad, sk").also { it.setText(st.meshRegion) }
 
         section("Rádio (rozpočet airtime)", "SF/BW kHz/CR, ak ho MeshCore server sám neuvedie. Most vlastným vysielaním minie najviac 0,1 % času za hodinu.")
         preset = field("7/62.5/5").also { it.setText(st.loraPreset.toString()) }
@@ -181,7 +181,7 @@ class SettingsActivity : AppCompatActivity() {
             )
             val err = when {
                 Bech32.pubkey(dev.pubkey) == null -> pub
-                dev.owner != null && Bech32.pubkey(dev.owner) == null -> owner
+                dev.owner?.let { Bech32.pubkey(it) == null } == true -> owner
                 else -> null
             }
             if (err != null) {

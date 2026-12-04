@@ -6,12 +6,14 @@ adapter = "companion_serial"      # or "kiss" (node flashed with the KISS modem 
 port = "/dev/cu.usbmodem1101"     # Linux: /dev/ttyACM0
 channels = ["#nostr", "#roadstr", "#libretag"]
 add_channels = false              # true: add missing hashtag channels to free slots on the node
-# regions = ["sk-test", "sk"]     # flood scopes this bridge serves, narrow first (the bridge's kraj, the
-                                  # neighbouring kraje it hears tags from, e.g. ["sk-ba", "sk-tt", "sk"], then the
-                                  # country; the last is the country scope of blind LOST entries). Replies go
-                                  # in the scope of the report they answer. local_api: names from the node's
-                                  # catalogue (regions.list), checked at start. KISS scopes its floods itself;
-                                  # companion serial floods in the node's own scope.
+# regions = ["sk-test", "sk"]     # flood scopes this bridge serves, narrow first: the bridge's kraj and
+                                  # neighbouring kraje it hears tags from, its macro-region if the country has
+                                  # one (Slovakia: sk-zapad, sk-stred, sk-vychod; e.g. ["sk-ba", "sk-tt",
+                                  # "sk-zapad", "sk"]), then the country (the last is the country scope of
+                                  # blind LOST entries). Replies go in the scope of the report they answer.
+                                  # local_api: names from the node's catalogue (regions.list), checked at
+                                  # start. KISS scopes its floods itself; companion serial floods in the
+                                  # node's own scope.
 
 [bridge]                          # stable identity (PROTOCOL.md 4.1): signs claims, receipts, announcements
 # key = "bridge.key"              # make it with: uv run nostrmesh bridge-key -o bridge.key (mode 600)

@@ -88,6 +88,9 @@ export default {
 
   'eff.next': 'Takes effect with the next report (~{t})',
   'eff.check': 'Takes effect at the next check (~{t})',
+  'eff.schedule_unknown': 'Listens on its check schedule (exact time not known yet)',
+  'eff.schedule_unknown_by': 'Listens on its check schedule (exact time not known yet; latest {t})',
+  'eff.interval_unknown_by': 'Set the interval below to show hourly listen times (latest {t})',
   'eff.quiet': 'Takes effect with the next check-in ({t})',
   'eff.silent': 'Takes effect when {name} is heard again (expected {every})',
   'eff.first': 'Takes effect with its first report',

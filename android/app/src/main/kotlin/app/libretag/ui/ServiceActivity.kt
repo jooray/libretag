@@ -122,12 +122,12 @@ class ServiceActivity : ScreenActivity() {
             else -> getString(R.string.svc_fw_ok, v)
         }, when {
             ble && older -> getString(R.string.blecon_fw_cable)
-            BundledFirmware.available && older -> getString(R.string.fw_service_sub, BundledFirmware.version)
+            BundledFirmware.availableFor(conn.board) && older -> getString(R.string.fw_service_sub, BundledFirmware.version)
             older -> getString(R.string.svc_fw_later)
             else -> conn.board ?: conn.productName
         }).apply { setOnLongClickListener { consoleDialog(); true } })
         if (ble) { /* firmware updates need the cable */ }
-        else if (BundledFirmware.available) pad(hbox {
+        else if (BundledFirmware.availableFor(conn.board)) pad(hbox {
             addView(button(getString(R.string.fw_title), if (older) Btn.FILLED else Btn.OUTLINED, R.drawable.ic_chip) { openUpdate() })
         })
         else if (older) pad(hbox { addView(button(getString(R.string.svc_fw_update), Btn.TONAL, R.drawable.ic_open) { updateGuide() }) })

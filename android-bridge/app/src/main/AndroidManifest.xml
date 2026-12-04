@@ -51,10 +51,6 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".TimedAlarm"
-            android:exported="false" />
-
         <service
             android:name=".BridgeService"
             android:exported="false"

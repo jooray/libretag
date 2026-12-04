@@ -753,7 +753,7 @@ void lt_sched_on_reboot(lt_sched_t *s);
 /* --- bridge areas and the scope ladder (PROTOCOL.md 2.7) --- */
 #define LT_AREA_SCOPE_MAX 6     /* SET_AREA carries 6 B */
 #define LT_AREA_ROWS 4          /* rows in the state file */
-#define LT_LEVELS_MAX 3
+#define LT_LEVELS_MAX 4
 typedef struct {
 	int32_t lat_e7, lon_e7;     /* centre */
 	uint8_t radius_km;
@@ -766,9 +766,9 @@ typedef struct {
  * lt_subregion_next in lt_region.h). */
 const lt_area_t *lt_area_at(bool has_fix, int32_t lat_e7, int32_t lon_e7, const lt_area_t *rows, size_t n,
                             const char *home_net);
-/* Flood scopes narrow to wide into out (NULL = unscoped, always last). Returns the count (1..3). */
-size_t lt_levels(const char *area_scope, const char *country_scope, bool same_radio_border,
-                 const char *out[LT_LEVELS_MAX]);
+/* Flood scopes narrow to wide into out (NULL = unscoped, always last). Returns the count (1..4). */
+size_t lt_levels(const char *area_scope, const char *macro_scope, const char *country_scope,
+                 bool same_radio_border, const char *out[LT_LEVELS_MAX]);
 /* SET_AREA arguments (14 B) <-> a row. Returns the slot (0..3, bit 7 = delete) or -1 when invalid. */
 int lt_set_area_decode(const uint8_t args[14], lt_area_t *row);
 void lt_set_area_encode(uint8_t slot, const lt_area_t *row, uint8_t args[14]);

@@ -1,0 +1,396 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Fri, 4 Dec 2026 10:56:00 +0100
+Subject: [PATCH 60/61] nostr_bridge: compact pk-deduped anchor table, expiry
+ eviction, RX backpressure
+
+---
+ zephcore/app/BridgeMesh.cpp | 183 +++++++++++++++++++++++++++---------
+ zephcore/app/BridgeMesh.h   |  20 +++-
+ zephcore/app/NostrPool.cpp  |  35 ++++---
+ 3 files changed, 177 insertions(+), 61 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index ae33472..6b775a7 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -29,6 +29,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	memset(&_stats, 0, sizeof(_stats));
+ 	memset(_dedup_ids, 0, sizeof(_dedup_ids));
+ 	memset(_onair_hashes, 0, sizeof(_onair_hashes));
++	memset(_anchors, 0, sizeof(_anchors));
+ 	memset(_mb, 0, sizeof(_mb));
+ 	memset(_locks, 0, sizeof(_locks));
+ 	memset(_fb, 0, sizeof(_fb));
+@@ -70,9 +71,9 @@ uint32_t BridgeMesh::nowUnix() const
+ bool BridgeMesh::dedupSeenOrAdd(const uint8_t id[32])
+ {
+ 	for (size_t i = 0; i < DEDUP_CAP; i++) {
+-		if (memcmp(_dedup_ids[i], id, 32) == 0) return true;
++		if (memcmp(_dedup_ids[i], id, 16) == 0) return true;
+ 	}
+-	memcpy(_dedup_ids[_dedup_pos], id, 32);
++	memcpy(_dedup_ids[_dedup_pos], id, 16);
+ 	_dedup_pos = (_dedup_pos + 1) % DEDUP_CAP;
+ 	return false;
+ }
+@@ -253,13 +254,22 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	else _stats.lt_rx_flood++;
+ 
+ 	/* Store / update path lock for this report's x tag */
+-	PathLock *lk = &_locks[0];
++	PathLock *lk = nullptr;
+ 	for (size_t i = 0; i < LOCK_CAP; i++) {
+-		if (!_locks[i].used || memcmp(_locks[i].x, inner, 4) == 0) {
++		if (_locks[i].used && memcmp(_locks[i].x, inner, 4) == 0) {
+ 			lk = &_locks[i];
+ 			break;
+ 		}
+-		if (_locks[i].heard_ts < lk->heard_ts) lk = &_locks[i];
++	}
++	if (!lk) {
++		lk = &_locks[0];
++		for (size_t i = 0; i < LOCK_CAP; i++) {
++			if (!_locks[i].used) {
++				lk = &_locks[i];
++				break;
++			}
++			if (_locks[i].heard_ts < lk->heard_ts) lk = &_locks[i];
++		}
+ 	}
+ 	memset(lk, 0, sizeof(*lk));
+ 	lk->used = true;
+@@ -319,11 +329,38 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		}
+ 	}
+ 
+-	/* Lock mailbox keys against commitment c and trigger matching untimed entries */
++	/* Lock mailbox keys against commitment c (anchors first, then untimed entries) */
+ 	if (inner_len == LT_REPORT_P_LEN) {
++		for (size_t i = 0; i < ANCHOR_CAP; i++) {
++			AnchorEntry &a = _anchors[i];
++			if (a.y_count == 0) continue;
++			if (now > 0 && a.expires_ts > 0 && now > a.expires_ts) {
++				a.y_count = 0;
++				continue;
++			}
++			bool match_y = false;
++			for (uint8_t k = 0; k < a.y_count; k++) {
++				if (memcmp(a.y_tags[k], inner, 4) == 0) {
++					match_y = true;
++					break;
++				}
++			}
++			if (!match_y) continue;
++			if (!lt_bridge_commit_check(a.pk, inner, inner_len)) continue;
++
++			memcpy(lk->pk, a.pk, 32);
++			lk->pk_locked = true;
++			_stats.mb_locks++;
++			break;
++		}
++
+ 		for (size_t i = 0; i < MB_CAP; i++) {
+ 			MailboxEntry &e = _mb[i];
+ 			if (!e.used || e.sent) continue;
++			if (now > 0 && e.expires_ts > 0 && now > e.expires_ts) {
++				e.used = false;
++				continue;
++			}
+ 			bool match_y = false;
+ 			for (uint8_t k = 0; k < e.y_count; k++) {
+ 				if (memcmp(e.y_tags[k], inner, 4) == 0) {
+@@ -334,11 +371,13 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			if (!match_y) continue;
+ 			if (!lt_bridge_commit_check(e.author_pk, inner, inner_len)) continue;
+ 
+-			memcpy(lk->pk, e.author_pk, 32);
+-			lk->pk_locked = true;
+-			_stats.mb_locks++;
++			if (!lk->pk_locked) {
++				memcpy(lk->pk, e.author_pk, 32);
++				lk->pk_locked = true;
++				_stats.mb_locks++;
++			}
+ 
+-			if (!e.is_anchor && !e.has_at) {
++			if (!e.has_at) {
+ 				executeMailboxEntry(e, *lk);
+ 			}
+ 		}
+@@ -667,23 +706,9 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	/* Require ["v","2"] */
+ 	if (!strstr(tags_json, "[\"v\",\"2\"]")) return;
+ 
+-	/* Dedup by event id */
+-	for (size_t i = 0; i < MB_CAP; i++) {
+-		if (_mb[i].used && memcmp(_mb[i].ev_id, id, 32) == 0) return;
+-	}
+-
+-	/* Pick a free or oldest slot */
+-	MailboxEntry *slot = &_mb[0];
+-	for (size_t i = 0; i < MB_CAP; i++) {
+-		if (!_mb[i].used) {
+-			slot = &_mb[i];
+-			break;
+-		}
+-		if (_mb[i].sent) {
+-			slot = &_mb[i];
+-		}
+-	}
++	uint32_t now = nowUnix();
+ 
++	/* Parse tags into temporary entry first */
+ 	MailboxEntry e;
+ 	memset(&e, 0, sizeof(e));
+ 	e.used = true;
+@@ -698,17 +723,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	memcpy(e.author_pk, pk, 32);
+ 	e.expires_ts = created_at + 48u * 3600u;
+ 
+-	if (content_len == 0) {
+-		e.is_anchor = true;
+-	} else {
+-		int dlen = lt_base64_decode(content, content_len, e.payload, sizeof(e.payload));
+-		if (dlen != LT_ACK_LEN && dlen != (2 * LT_ACK_LEN) && dlen != LT_CMD_P_LEN) {
+-			return;
+-		}
+-		e.payload_len = (uint8_t)dlen;
+-	}
+-
+-	/* Parse ["y","<8hex>"], ["via","<8hex>"], ["at","<num>"], ["p","<64hex>"], ["g","<str>"] */
++	/* Parse ["y","<8hex>"], ["via","<8hex>"], ["at","<num>"], ["p","<64hex>"], ["g","<str>"], ["expiration","<num>"] */
+ 	const char *p = tags_json;
+ 	while ((p = strstr(p, "[\"")) != NULL) {
+ 		p += 2;
+@@ -719,6 +734,9 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		} else if (strncmp(p, "at\",\"", 5) == 0) {
+ 			e.at_ts = (uint32_t)strtoul(p + 5, NULL, 10);
+ 			e.has_at = (e.at_ts > 0);
++		} else if (strncmp(p, "expiration\",\"", 13) == 0) {
++			uint32_t exp = (uint32_t)strtoul(p + 13, NULL, 10);
++			if (exp > 0) e.expires_ts = exp;
+ 		} else if (strncmp(p, "p\",\"", 4) == 0) {
+ 			if (lt_hex_decode(p + 4, e.target_p, 32)) e.has_target_p = true;
+ 		} else if (strncmp(p, "g\",\"", 4) == 0) {
+@@ -732,16 +750,90 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		}
+ 	}
+ 
++	if (e.y_count == 0) return;
++	/* Drop entries explicitly targeted at a different bridge */
++	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
++	/* Drop already-expired entries */
++	if (now > 0 && e.expires_ts > 0 && now >= e.expires_ts) return;
++
++	/* Branch A: empty-content anchor -> store compactly in _anchors[], deduped by pk */
++	if (content_len == 0) {
++		AnchorEntry *slot = nullptr;
++		AnchorEntry *oldest = &_anchors[0];
++		for (size_t i = 0; i < ANCHOR_CAP; i++) {
++			AnchorEntry &a = _anchors[i];
++			if (a.y_count > 0 && memcmp(a.pk, pk, 32) == 0) {
++				/* Merge y_tags and keep the later expiration */
++				if (e.expires_ts > a.expires_ts) a.expires_ts = e.expires_ts;
++				for (uint8_t k = 0; k < e.y_count && a.y_count < 5; k++) {
++					bool dup = false;
++					for (uint8_t m = 0; m < a.y_count; m++) {
++						if (memcmp(a.y_tags[m], e.y_tags[k], 4) == 0) {
++							dup = true;
++							break;
++						}
++					}
++					if (!dup) {
++						memcpy(a.y_tags[a.y_count++], e.y_tags[k], 4);
++					}
++				}
++				return;
++			}
++			if (a.y_count == 0 || (now > 0 && a.expires_ts > 0 && now >= a.expires_ts)) {
++				a.y_count = 0;
++				if (!slot) slot = &a;
++			} else if (a.expires_ts < oldest->expires_ts) {
++				oldest = &a;
++			}
++		}
++		if (!slot) slot = oldest;
++		memcpy(slot->pk, pk, 32);
++		memcpy(slot->y_tags, e.y_tags, sizeof(slot->y_tags));
++		slot->y_count = e.y_count;
++		slot->expires_ts = e.expires_ts;
++
++		uint32_t cnt = 0;
++		for (size_t i = 0; i < ANCHOR_CAP; i++) if (_anchors[i].y_count > 0) cnt++;
++		for (size_t i = 0; i < MB_CAP; i++) if (_mb[i].used && !_mb[i].sent) cnt++;
++		_stats.mb_entries = cnt;
++		return;
++	}
++
++	/* Branch B: payload entry (ACK or command) -> _mb[] */
++	for (size_t i = 0; i < MB_CAP; i++) {
++		if (_mb[i].used && memcmp(_mb[i].ev_id, id, 32) == 0) return;
++	}
++
++	int dlen = lt_base64_decode(content, content_len, e.payload, sizeof(e.payload));
++	if (dlen != LT_ACK_LEN && dlen != (2 * LT_ACK_LEN) && dlen != LT_CMD_P_LEN) {
++		return;
++	}
++	e.payload_len = (uint8_t)dlen;
++
++	/* Pick unused / sent / expired slot, else evict the earliest-expiring entry */
++	MailboxEntry *slot = nullptr;
++	MailboxEntry *oldest = &_mb[0];
++	for (size_t i = 0; i < MB_CAP; i++) {
++		bool expired = (now > 0 && _mb[i].expires_ts > 0 && now >= _mb[i].expires_ts);
++		if (!_mb[i].used || _mb[i].sent || expired) {
++			slot = &_mb[i];
++			break;
++		}
++		if (_mb[i].expires_ts < oldest->expires_ts) {
++			oldest = &_mb[i];
++		}
++	}
++	if (!slot) slot = oldest;
+ 	*slot = e;
+ 
+-	/* Count active mailbox entries */
++	/* Count active anchors + unsent mailbox entries */
+ 	uint32_t cnt = 0;
++	for (size_t i = 0; i < ANCHOR_CAP; i++) if (_anchors[i].y_count > 0) cnt++;
+ 	for (size_t i = 0; i < MB_CAP; i++) if (_mb[i].used && !_mb[i].sent) cnt++;
+ 	_stats.mb_entries = cnt;
+ 
+ 	/* Late entry check: if report was heard within last 40 s and key is locked, execute now */
+-	uint32_t now = nowUnix();
+-	if (!e.is_anchor && !e.has_at && now > 0) {
++	if (!e.has_at && now > 0) {
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+ 			if (!_locks[i].used || !_locks[i].pk_locked) continue;
+ 			if (now > _locks[i].heard_ts + 40u) continue;
+@@ -877,7 +969,12 @@ void BridgeMesh::tick()
+ 	if (now > 0) {
+ 		for (size_t i = 0; i < MB_CAP; i++) {
+ 			MailboxEntry &e = _mb[i];
+-			if (!e.used || e.sent || !e.has_at || e.is_anchor) continue;
++			if (!e.used || e.sent) continue;
++			if (e.expires_ts > 0 && now >= e.expires_ts) {
++				e.used = false;
++				continue;
++			}
++			if (!e.has_at) continue;
+ 			if (now < e.at_ts) continue;
+ 			if (now > e.at_ts + 20u) {
+ 				e.sent = true; /* missed window */
+@@ -885,7 +982,9 @@ void BridgeMesh::tick()
+ 			}
+ 			if (e.has_via) {
+ 				for (size_t j = 0; j < LOCK_CAP; j++) {
+-					if (_locks[j].used && memcmp(_locks[j].x, e.via, 4) == 0) {
++					if (_locks[j].used && _locks[j].pk_locked &&
++					    memcmp(_locks[j].pk, e.author_pk, 32) == 0 &&
++					    memcmp(_locks[j].x, e.via, 4) == 0) {
+ 						executeMailboxEntry(e, _locks[j]);
+ 						break;
+ 					}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index dc54511..58ac803 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -61,18 +61,25 @@ class BridgeMesh : public Dispatcher {
+ 	static constexpr size_t DEDUP_CAP = 128;
+ 	static constexpr size_t ONAIR_CAP = 32;
+ #endif
+-	uint8_t _dedup_ids[DEDUP_CAP][32];
++	uint8_t _dedup_ids[DEDUP_CAP][16];
+ 	size_t _dedup_pos;
+ 
+ 	/* On-air ACK/CMD payload hash dedup ring */
+ 	uint8_t _onair_hashes[ONAIR_CAP][16];
+ 	size_t _onair_pos;
+ 
+-	/* LT2 signed mailbox (kind 4244) */
++	/* Compact LT2 anchor table (kind 4244 empty-content events), deduplicated by author pk */
++	struct AnchorEntry {
++		uint8_t pk[32];
++		uint8_t y_tags[5][4];
++		uint32_t expires_ts;
++		uint8_t y_count; /* 0 = unused */
++	};
++
++	/* LT2 signed mailbox payload entries (kind 4244 ACKs & commands) */
+ 	struct MailboxEntry {
+ 		bool used;
+ 		bool is_ack;
+-		bool is_anchor;
+ 		bool fb_allowed;
+ 		bool has_at;
+ 		bool has_via;
+@@ -93,10 +100,13 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t payload_len;
+ 	};
+ #ifdef CONFIG_ESP_SPIRAM
+-	static constexpr size_t MB_CAP = 128;
++	static constexpr size_t ANCHOR_CAP = 384;
++	static constexpr size_t MB_CAP = 32;
+ #else
+-	static constexpr size_t MB_CAP = 64;
++	static constexpr size_t ANCHOR_CAP = 176;
++	static constexpr size_t MB_CAP = 16;
+ #endif
++	AnchorEntry _anchors[ANCHOR_CAP];
+ 	MailboxEntry _mb[MB_CAP];
+ 
+ 	/* Key locks & heard report paths */
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 0bc5322..a867e9b 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -143,7 +143,7 @@ static void send_subscriptions(struct relay_conn *c)
+ 
+ 	char req[340];
+ 	int n = snprintf(req, sizeof(req),
+-		"[\"REQ\",\"lt2\",{\"kinds\":[4244],\"since\":%lu,\"limit\":120},"
++		"[\"REQ\",\"lt2\",{\"kinds\":[4244],\"since\":%lu,\"limit\":400},"
+ 		"{\"kinds\":[5],\"#k\":[\"4244\"],\"since\":%lu,\"limit\":50},"
+ 		"{\"kinds\":[24244],\"since\":%lu,\"limit\":30}]",
+ 		(unsigned long)since_48h, (unsigned long)since_48h, (unsigned long)since_60s);
+@@ -248,19 +248,26 @@ static bool connect_relay(struct relay_conn *c)
+ static void push_rx_event(const char *msg, size_t len)
+ {
+ 	if (len == 0 || len >= NOSTR_MAX_EVENT_JSON) return;
+-	k_mutex_lock(&g_rx_lock, K_FOREVER);
+-	uint8_t next = (uint8_t)((g_rx_head + 1) % NOSTR_RX_QUEUE_LEN);
+-	if (next != g_rx_tail) {
+-		memcpy(g_rx_ring[g_rx_head], msg, len);
+-		g_rx_ring[g_rx_head][len] = '\0';
+-		g_rx_len[g_rx_head] = (uint16_t)len;
+-		g_rx_head = next;
+-		g_stats.rx_events++;
+-	}
+-	k_mutex_unlock(&g_rx_lock);
+-
+-	if (g_rx_ev) {
+-		k_event_post(g_rx_ev, g_rx_bit);
++	for (int tries = 0; tries < 50; tries++) {
++		k_mutex_lock(&g_rx_lock, K_FOREVER);
++		uint8_t next = (uint8_t)((g_rx_head + 1) % NOSTR_RX_QUEUE_LEN);
++		if (next != g_rx_tail) {
++			memcpy(g_rx_ring[g_rx_head], msg, len);
++			g_rx_ring[g_rx_head][len] = '\0';
++			g_rx_len[g_rx_head] = (uint16_t)len;
++			g_rx_head = next;
++			g_stats.rx_events++;
++			k_mutex_unlock(&g_rx_lock);
++			if (g_rx_ev) {
++				k_event_post(g_rx_ev, g_rx_bit);
++			}
++			return;
++		}
++		k_mutex_unlock(&g_rx_lock);
++		if (g_rx_ev) {
++			k_event_post(g_rx_ev, g_rx_bit);
++		}
++		k_msleep(2);
+ 	}
+ }
+ 

@@ -168,7 +168,7 @@ uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key</code></pre><butto
 adapter = "companion_serial"    # or "kiss", or "local_api"
 port = "/dev/ttyACM0"           # macOS: /dev/cu.usbmodem1101
 add_channels = true
-regions = ["sk-ke", "sk"]       # your area first, then the country
+regions = ["sk-ke", "sk-vychod", "sk"]  # kraj, macro-region, country
 
 [bridge]
 key = "bridge.key"              # next to bridge.toml
@@ -180,7 +180,7 @@ publish = ["wss://nostr.cypherpunk.today", "wss://relay.primal.net"]
 [airtime]                       # must match the node's radio preset
 sf = 7
 bw_hz = 62500
-cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Skopírované">Kopírovať</button></div><ul class="plain"><li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od užšej: najprv oblasť, potom krajina. Na Slovensku sú oblasti <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code>, <code>sk-za</code>, <code>sk-bb</code>, <code>sk-ke</code> a <code>sk-po</code> a krajina je <code>sk</code>. V Česku sú to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a krajina je <code>cz</code>. Uveď svoj kraj a susedné, z ktorých počuješ tagy. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li><li><code>[airtime]</code> sa musí zhodovať s presetom uzla. Príklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset prečíta z uzla a upozorní, keď sa konfigurácia líši.</li><li><code>[relays]</code>: predvolené sú tie isté relaye, ktoré používa aplikácia a most pre Android.</li></ul></li>
+cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Skopírované">Kopírovať</button></div><ul class="plain"><li><code>regions</code> uvádza oblasti zaplavenia, ktoré most obsluhuje, od najužšej: najprv kraj a susedné kraje, potom oblasť (ak ju krajina má), nakoniec krajinu. Na Slovensku sú kraje <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (oblasť <code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>) a krajina je <code>sk</code>. V Česku sú to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a krajina je <code>cz</code>. Uveď svoj kraj, susedné, z ktorých počuješ tagy, svoju oblasť a krajinu. Most ich uvádza vo svojom ohlásení a na hlásenie odpovedá v jeho oblasti.</li><li><code>[airtime]</code> sa musí zhodovať s presetom uzla. Príklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset prečíta z uzla a upozorní, keď sa konfigurácia líši.</li><li><code>[relays]</code>: predvolené sú tie isté relaye, ktoré používa aplikácia a most pre Android.</li></ul></li>
         <li><h3>Spusti ho raz ručne</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Skopírované">Kopírovať</button></div><p>Sleduj log minútu či dve (čo hľadať, je <a href="#check">nižšie</a>) a potom ho zastav cez Ctrl-C.</p></li>
         <li><h3>Spusti ho ako službu</h3><p><code>host/deploy/</code> obsahuje dve šablóny. Nič ich za teba nenainštaluje. Jednotka systemd reštartuje most 30&nbsp;s po poruche a nikdy to nevzdá. Na Linuxe:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
@@ -220,7 +220,7 @@ west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type=
         <li><h3>Nastav Wi-Fi, preset a oblasti cez USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
-uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk
+uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk-zapad,sk
 uv run nostrmesh hw status</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Skopírované">Kopírovať</button></div><p>Dosku raz nastav cez USB sériovú linku príkazom <code>nostrmesh hw</code> z priečinka <code>~/libre-tag/host</code>: vyhľadaj Wi-Fi siete, ulož prihlasovacie údaje, nastav rádiový preset a oblasti zaplavenia a over stav. Potom ju odpoj a napájaj z bežnej USB nabíjačky.</p></li>
       </ol>
       <p class="note">Stav: experimentálne. Počítaj s drobnými muškami a aktualizáciami firmvéru, kým táto rola dozrie. Plánujeme aj nastavenie cez USB-OTG priamo z aplikácie LibreTag na Androide, takže na prvé nastavenie nebude treba ani počítač.</p>
@@ -293,7 +293,7 @@ Rules:
 
 5. Config. mkdir -p ~/.config/nostrmesh. If ~/.config/nostrmesh/bridge.toml already exists, do not overwrite it: show me the changes you would make and ask. Otherwise copy ~/libre-tag/host/bridge.example.toml to ~/.config/nostrmesh/bridge.toml and set:
    - [radio] adapter = "companion_serial", port = the port from step 3, add_channels = true
-   - [radio] regions: ask me for my area scope and my country scope, narrow first, for example ["sk-ke", "sk"]. Slovak area scopes are sk-ba, sk-tt, sk-tn, sk-nr, sk-za, sk-bb, sk-ke and sk-po; the country scope is sk. Czech area scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz.
+   - [radio] regions: ask me for my area scopes and my country scope, narrow first, for example ["sk-ke", "sk-vychod", "sk"] or ["sk-ba", "sk-tt", "sk-zapad", "sk"]. Slovak kraj scopes are sk-ba, sk-tt, sk-tn, sk-nr (macro-region sk-zapad), sk-za, sk-bb (sk-stred), sk-ke, sk-po (sk-vychod); the country scope is sk. Czech kraj scopes are cz-pha, cz-stc, cz-jhc, cz-plz, cz-kvk, cz-ulk, cz-lbk, cz-hkk, cz-pak, cz-vys, cz-jmk, cz-olk, cz-zlk and cz-msk; the country scope is cz (no intermediate macro-regions).
    - [airtime] sf, bw_hz, cr: the example has SF7, 62.5 kHz, CR 4/5 (the preset in Slovakia, Czechia and Hungary; Czechia uses 869.432 MHz, Slovakia and Hungary 869.618 MHz). Ask me to confirm that my node uses it, or to give you the right values.
    - [bridge] key = "bridge.key" and name = a short name I choose (suggest one without my name or address).
    - Leave [relays] and every other section at the defaults.

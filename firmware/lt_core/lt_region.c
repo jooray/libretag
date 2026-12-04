@@ -109,6 +109,13 @@ const char *lt_subregion_scope(const char *home_net, uint8_t idx)
 	return s && idx >= 1 && idx <= s->n ? s->scopes[idx] : NULL;
 }
 
+const char *lt_subregion_macro(const char *home_net, uint8_t idx)
+{
+	const lt_subgrid_t *s = subgrid_of(home_net);
+
+	return s && s->macros && idx >= 1 && idx <= s->n ? s->macros[idx] : NULL;
+}
+
 static const float dirs8[8][2] = {{1, 0}, {0.7071f, 0.7071f}, {0, 1}, {-0.7071f, 0.7071f},
                                   {-1, 0}, {-0.7071f, -0.7071f}, {0, -1}, {0.7071f, -0.7071f}};
 

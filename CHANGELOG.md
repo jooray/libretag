@@ -2,6 +2,42 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.16.0: one connection, one sender, new keys for every receipt
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.5 (unchanged) |
+| Android app | 0.16.0 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged behaviour, built from the shared module) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged, compatible) |
+| Web app | 0.5.1 (unchanged) |
+
+The bridge inside the app now uses the app's own Local API session, so MeshCore Open has one LibreTag client again. The app no longer sends its own ACKs and commands to the radio itself: it hands its signed mailbox events, and the ACKs meant only for its own node, to that bridge, which sends each packet once (zero-hop, to a tag its node heard directly). This works with **Bridge for other tags** turned off as well; off, the bridge publishes nothing. The phone bridge signs every receipt and announcement with a new key and still answers to its older keys in `p` for 50 h (PROTOCOL.md 4.1, "Ephemeral bridge keys"). The app names such bridges without an announcement. Other bridges need no change. Release notes: `docs/release-notes/app-0.16.0.md`.
+
+## 0.15.0: the app is a bridge for other tags
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.5 (unchanged) |
+| Android app | 0.15.0 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged behaviour, built from the shared module) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.1 (unchanged) |
+
+While the app is connected to your node, the phone now also works as a Nostr bridge for everyone's tags: it publishes the LibreTag reports its radio hears (kind 4243) and sends commands and ACKs from the mailbox to tags near it, with the same limits, receipts and announcements as the Android bridge. It is on by default and turned off in the menu, **Bridge for other tags**. The bridge code moved from `android-bridge/app` into the library module `android-bridge/bridge`, which the standalone bridge app and LibreTag both build. MeshCore Hub needs no change: the bridge is a second Local API client ("LibreTag bridge") that MeshCore Open asks to allow once. Release notes: `docs/release-notes/app-0.15.0.md`.
+
+## 0.14.7: firmware for the MeshTracker X1 in the app
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.5 (new build for the X1) |
+| Android app | 0.14.7 |
+| Android bridge ("Nostr bridge") | 0.6.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.0 (unchanged) |
+| Web app | 0.5.1 (unchanged) |
+
+The tracker firmware now builds and runs on the Seeed SenseCAP MeshTracker X1 (`meshtracker_x1`). Boot, GPS NMEA, the QSPI log and the battery work, and the LR2021 radio heard repeaters and was heard by them. The app has a firmware package for each board (Wio Tracker L1 and X1) and installs the right one over the USB cable. Release notes: `docs/release-notes/app-0.14.7.md`.
+
 ## 0.14.6: interface and web app fixes
 
 | Part | Version |

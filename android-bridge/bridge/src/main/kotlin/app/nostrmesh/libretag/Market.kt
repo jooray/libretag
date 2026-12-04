@@ -25,6 +25,8 @@ object Market {
     const val MAX_P_TAGS = 8
     const val RECEIPT_TTL_S = 48L * 3600
     const val ANNOUNCE_TTL_S = 7L * 86400
+    /** An ephemeral key announces once, then the next announcement (hourly) takes over. */
+    const val EPHEMERAL_ANNOUNCE_TTL_S = 3L * 3600
     /** `direct_max_hops` (SPEC 3.2): a path of at most two repeaters; 0 turns direct routing off. */
     const val DIRECT_MAX_HOPS = QuietMesh.PATH_MAX_HOPS
 
@@ -68,14 +70,16 @@ object Market {
      * A receipt (PROTOCOL.md 4.1, 0.10.0) only for a report heard directly: on a DIRECT route
      * (`["route", "direct"]`, no hop count, the bridge does not know it) or as a flood with 0 hops (`["hops", "0"]`).
      */
-    fun receiptTags(x: String, direct: Boolean, heardAtS: Long): List<List<String>> =
+    /** [ephemeral]: the receipt's key is fresh, used for this report only (PROTOCOL.md 4.1 "Ephemeral bridge keys"). */
+    fun receiptTags(x: String, direct: Boolean, heardAtS: Long, ephemeral: Boolean = false): List<List<String>> =
         listOf(listOf("y", x), if (direct) listOf("route", "direct") else listOf("hops", "0"),
-            listOf("expiration", (heardAtS + RECEIPT_TTL_S).toString()))
+            listOf("expiration", (heardAtS + RECEIPT_TTL_S).toString())) +
+            (if (ephemeral) listOf(listOf("ephemeral", "1")) else emptyList())
 
     fun announceTags(
         network: String, nowS: Long, regions: List<String> = emptyList(), preset: List<Long>? = null,
         relays: List<String> = emptyList(), acceptOpen: Boolean = true, receipts: Boolean = true, anchorLeadS: Long = 60,
-        lateMaxS: Long = 40, radio: Pair<String, Long>? = null,
+        lateMaxS: Long = 40, radio: Pair<String, Long>? = null, ephemeral: Boolean = false,
     ): List<List<String>> {
         val tags = mutableListOf(listOf("d", network), listOf("k", Lt2.KIND_COMMAND.toString()))
         regions.filter { it.isNotEmpty() }.forEach { tags += listOf("region", it) } // narrow first (0.10.0)
@@ -86,7 +90,10 @@ object Market {
         tags += listOf("signed", anchorLeadS.toString(), lateMaxS.toString())
         tags += listOf("open", if (acceptOpen) "1" else "0")
         tags += listOf("receipts", if (receipts) "1" else "0")
-        tags += listOf("expiration", (nowS + ANNOUNCE_TTL_S).toString())
+        // an ephemeral key announces once: it lives until the next announcement plus slack, and its absence later
+        // says nothing about the bridge being offline
+        if (ephemeral) tags += listOf("ephemeral", "1")
+        tags += listOf("expiration", (nowS + if (ephemeral) EPHEMERAL_ANNOUNCE_TTL_S else ANNOUNCE_TTL_S).toString())
         return tags
     }
 

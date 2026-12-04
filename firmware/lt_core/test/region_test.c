@@ -220,6 +220,39 @@ int main(void)
 		CHECK(lt_subregion_next("sk", tt, E7(48.2082), E7(16.3738), LT_SUBREGION_MARGIN_M) == 0); /* left */
 		CHECK(lt_subregion_next("hu", tt, lat, in200, LT_SUBREGION_MARGIN_M) == 0);
 		CHECK(lt_subregion_scope("sk", 0) == NULL && lt_subregion_scope("sk", 9) == NULL);
+		CHECK(lt_subregion_macro("sk", 0) == NULL && lt_subregion_macro("sk", 9) == NULL);
+	}
+	/* macro-regions: SK kraje -> sk-zapad / sk-stred / sk-vychod; CZ has none */
+	{
+		struct {
+			double lat, lon;
+			const char *net, *kraj, *macro;
+		} macros[] = {
+			{48.1486, 17.1077, "sk", "sk-ba", "sk-zapad"}, /* Bratislava */
+			{48.3774, 17.5872, "sk", "sk-tt", "sk-zapad"},
+			{48.8945, 18.0444, "sk", "sk-tn", "sk-zapad"},
+			{48.3069, 18.0864, "sk", "sk-nr", "sk-zapad"},
+			{49.2231, 18.7394, "sk", "sk-za", "sk-stred"},
+			{48.7395, 19.1532, "sk", "sk-bb", "sk-stred"},
+			{48.9975, 21.2393, "sk", "sk-po", "sk-vychod"},
+			{48.7164, 21.2611, "SK", "sk-ke", "sk-vychod"},
+			{50.0875, 14.4213, "cz", "cz-pha", NULL},
+			{49.1951, 16.6068, "cz", "cz-jmk", NULL},
+		};
+		for (size_t i = 0; i < sizeof(macros) / sizeof(macros[0]); i++) {
+			uint8_t idx = lt_subregion_at(macros[i].net, E7(macros[i].lat), E7(macros[i].lon));
+			const char *k = lt_subregion_scope(macros[i].net, idx);
+			const char *m = lt_subregion_macro(macros[i].net, idx);
+			CHECK(k && !strcmp(k, macros[i].kraj));
+			CHECK((m == NULL) == (macros[i].macro == NULL) && (!m || !strcmp(m, macros[i].macro)));
+		}
+		const char *lv[LT_LEVELS_MAX];
+		size_t nl = lt_levels("sk-ba", "sk-zapad", "sk", false, lv);
+		CHECK(nl == 4 && !strcmp(lv[0], "sk-ba") && !strcmp(lv[1], "sk-zapad") && !strcmp(lv[2], "sk") && lv[3] == NULL);
+		nl = lt_levels("sk-zapad", "sk-zapad", "sk", false, lv);
+		CHECK(nl == 3 && !strcmp(lv[0], "sk-zapad") && !strcmp(lv[1], "sk") && lv[2] == NULL);
+		nl = lt_levels("cz-jmk", NULL, "cz", false, lv);
+		CHECK(nl == 3 && !strcmp(lv[0], "cz-jmk") && !strcmp(lv[1], "cz") && lv[2] == NULL);
 	}
 
 	printf("grid: %u x %u, %u countries, %u presets\n", lt_country_grid.rows, lt_country_grid.cols,

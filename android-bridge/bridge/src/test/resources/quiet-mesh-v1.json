@@ -1540,6 +1540,7 @@
     "lat": 48.7,
     "lon": 21.25,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": false,
     "area": "sk-test",
     "levels": [
@@ -1549,10 +1550,26 @@
     ]
    },
    {
+    "name": "centre of sk-test with macro-region",
+    "lat": 48.7,
+    "lon": 21.25,
+    "home_network": "sk",
+    "macro": "sk-vychod",
+    "same_radio_border": false,
+    "area": "sk-test",
+    "levels": [
+     "sk-test",
+     "sk-vychod",
+     "sk",
+     null
+    ]
+   },
+   {
     "name": "inside sk-test2 (state row first)",
     "lat": 48.736,
     "lon": 21.289,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": false,
     "area": "sk-test2",
     "levels": [
@@ -1566,6 +1583,7 @@
     "lat": 48.772,
     "lon": 21.25,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": false,
     "area": "sk-test",
     "levels": [
@@ -1579,6 +1597,7 @@
     "lat": 48.7,
     "lon": 21.523,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": false,
     "area": null,
     "levels": [
@@ -1591,6 +1610,7 @@
     "lat": 48.7,
     "lon": 21.25,
     "home_network": "hu",
+    "macro": null,
     "same_radio_border": false,
     "area": "hu-test",
     "levels": [
@@ -1603,6 +1623,7 @@
     "lat": 48.7,
     "lon": 21.25,
     "home_network": "at",
+    "macro": null,
     "same_radio_border": false,
     "area": null,
     "levels": [
@@ -1614,6 +1635,7 @@
     "lat": 48.64,
     "lon": 21.25,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": true,
     "area": "sk-test",
     "levels": [
@@ -1626,6 +1648,7 @@
     "lat": null,
     "lon": null,
     "home_network": "sk",
+    "macro": null,
     "same_radio_border": false,
     "area": null,
     "levels": [

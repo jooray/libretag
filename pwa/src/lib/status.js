@@ -198,7 +198,7 @@ export function statusOf(tag, now = Date.now()) {
   if (p.lowBatt || (p.battery != null && p.battery <= LOW_BATTERY_PCT)) return { ...base, kind: 'LOW_BATTERY' };
   if (p.mode === 'TRACK' && live) return { ...base, kind: 'TRACKING', until: tag.modeUntil, intervalS: tag.modeIntervalS ?? inferredTrackIntervalS(tag.positions) };
   if (p.quiet) {
-    const plan = checkPlan(tag);
+    const plan = checkPlan(tag, now);
     const nc = nextCheck(plan, now);
     return { ...base, kind: 'QUIET', quietWhere: p.quietReason,
       nextCheckAt: nc && (next == null || nc.at < next) ? nc.at : null,
@@ -207,7 +207,7 @@ export function statusOf(tag, now = Date.now()) {
   // left a place a while ago and not at one again: an event, shown as a neutral state
   const left = tag.leftPlace && tag.leftAt && !tag.inZone && now - tag.leftAt >= 0 && now - tag.leftAt < LEFT_SHOW_MS
     ? { ...base, kind: 'LEFT', leftPlace: tag.leftPlace, leftAt: tag.leftAt } : base;
-  const plan = checkPlan(tag);
+  const plan = checkPlan(tag, now);
   const nc = nextCheck(plan, now);
   if (nc && (next == null || nc.at < next) && !left.missed) return { ...left, nextCheckAt: nc.at, checkEveryS: plan.intervalMin * 60 };
   return left;
@@ -330,6 +330,10 @@ export function effectText(tag, s, now = Date.now()) {
   if (s.kind === 'WAITING') return t('eff.first');
   if (s.kind === 'SILENT') return t('eff.silent', { name: tag.name, every: every(s.intervalS ?? 3600) });
   if (s.nextCheckAt) return t('eff.check', { t: clock(s.nextCheckAt, now) });
+  if (scheduleUnknown(tag, now)) return s.nextAt ? t('eff.schedule_unknown_by', { t: clock(s.nextAt, now) }) : t('eff.schedule_unknown');
+  if (intervalMinOf(tag) == null && s.nextAt && !lastPos(tag)?.quiet && (lastPos(tag)?.nextInS ?? 0) >= 12 * 3600) {
+    return t('eff.interval_unknown_by', { t: clock(s.nextAt, now) });
+  }
   if ((s.kind === 'QUIET' || s.approx) && s.nextAt) return t('eff.quiet', { t: clock(s.nextAt, now) });
   if (s.nextAt) return t('eff.next', { t: clock(s.nextAt, now) });
   return t('eff.first');

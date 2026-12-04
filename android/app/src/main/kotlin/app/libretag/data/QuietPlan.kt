@@ -239,6 +239,18 @@ object QuietPlan {
         return until
     }
 
+    /** Whether an "ack sent" note for entry counter [keyN] (timed when [timedNote]) matches [a]. */
+    fun ackNoteApplies(a: AckRec?, keyN: Long, timedNote: Boolean): Boolean =
+        a != null && a.noteAt == null && (timedNote || keyN < 0 || a.n == keyN)
+
+    /** Record a live ACK before publishing: preserve any note already recorded for the same report. */
+    fun recordLiveAck(cur: AckRec?, next: AckRec): AckRec =
+        if (cur != null && cur.n == next.n && cur.noteAt != null) cur else next
+
+    /** Roll back a pre-recorded live ACK when no relay accepted it, unless a bridge note already arrived. */
+    fun rollbackLiveAck(cur: AckRec?, sent: AckRec, prev: AckRec?): AckRec? =
+        if (cur != null && cur.n == sent.n && cur.at == sent.at && cur.noteAt == null) prev else cur
+
     /**
      * "<Tag> is heard but does not get the answers": the app ACKed the last two reports live and no
      * bridge said it sent one ([Tracker.acksNoNote]), or floods keep coming from the same place

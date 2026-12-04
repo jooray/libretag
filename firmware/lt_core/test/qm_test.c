@@ -308,11 +308,11 @@ static void test_areas(void)
 		const struct qarea *v = &QV_AREAS[i];
 		const lt_area_t *a = lt_area_at(v->has_fix, (int32_t)(v->lat * 1e7 + 0.5), (int32_t)(v->lon * 1e7 + 0.5), rows,
 					       nr, v->net);
-		const char *lev[3];
+		const char *lev[LT_LEVELS_MAX];
 		size_t nl;
 
 		CHECK((a == NULL) == (v->area == NULL) && (!a || !strcmp(a->scope, v->area)), "area: %s", v->name);
-		nl = lt_levels(a ? a->scope : NULL, v->country, v->border, lev);
+		nl = lt_levels(a ? a->scope : NULL, v->macro, v->country, v->border, lev);
 		CHECK(nl == v->nlev, "levels: %s (%zu)", v->name, nl);
 		for (size_t l = 0; l < nl && l < v->nlev; l++) {
 			CHECK((lev[l] == NULL) == (v->lev[l] == NULL) && (!lev[l] || !strcmp(lev[l], v->lev[l])), "level %zu: %s", l,

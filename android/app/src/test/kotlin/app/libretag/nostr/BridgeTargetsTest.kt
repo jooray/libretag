@@ -63,6 +63,18 @@ class BridgeTargetsTest {
         assertEquals("sk", t.r)
     }
 
+    @Test fun ephemeralReceiptsNeedNoAnnouncement() {
+        // a phone bridge (PROTOCOL.md 4.1): a fresh key per receipt, ["ephemeral","1"], never announced
+        val ev = NostrEvent.sign(key(3), now - 600, BridgeTargets.RECEIPT_KIND,
+            listOf(listOf("y", y(9)), listOf("hops", "0"), listOf("ephemeral", "1"), listOf("expiration", (now + 47 * 3600).toString())), "")
+        val r = BridgeTargets.parseReceipt(ev, now)!!
+        assertTrue(r.ephemeral)
+        assertFalse(rc(1, y(9)).ephemeral)
+        val t = BridgeTargets.untimed(listOf(rc(1, y(9)), r), emptyList(), recent, now)
+        assertEquals(listOf(pk(3)), t.p)
+        assertNull(t.r)
+    }
+
     @Test fun noneHeardIsOpen() {
         val t = BridgeTargets.untimed(listOf(rc(1, "ffff0000")), listOf(ann(1)), recent, now)
         assertTrue(t.open); assertNull(t.r)

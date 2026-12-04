@@ -58,6 +58,7 @@ typedef struct {
 	const uint16_t *rows;       /* grid.rows + 1 offsets into runs */
 	const uint16_t *runs;
 	const char *const *scopes;  /* [0] = NULL, [1..n] the scope names */
+	const char *const *macros;  /* optional macro-region per subregion ([0] = NULL, [1..n] or NULL) */
 	uint8_t n;
 } lt_subgrid_t;
 
@@ -72,6 +73,8 @@ extern const size_t lt_subgrid_count;
 uint8_t lt_subregion_at(const char *home_net, int32_t lat_e7, int32_t lon_e7);
 /* The scope of a region index, NULL for 0 or out of range. */
 const char *lt_subregion_scope(const char *home_net, uint8_t idx);
+/* The macro-region scope above a region index (e.g. sk-ba -> sk-zapad), NULL when none or out of range. */
+const char *lt_subregion_macro(const char *home_net, uint8_t idx);
 /* The region to use after a new fix, with hysteresis: the tag stays in `cur` while the fix, or a
  * point margin_m or margin_m/2 away from it in one of 8 directions, is in `cur`; otherwise it takes
  * the region at the fix. cur = 0: the region at the fix, at once. */

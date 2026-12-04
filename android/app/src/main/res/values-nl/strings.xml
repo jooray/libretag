@@ -270,6 +270,13 @@
     <string name="menu_nostr_key">Mijn Nostr-sleutel en back-up</string>
     <string name="menu_connections">Verbindingen</string>
     <string name="menu_support">Steun het project</string>
+    <string name="menu_bridge">Brug voor andermans trackers</string>
+    <string name="bridge_text">Zolang je node verbonden is, werkt deze telefoon ook als brug voor de trackers van anderen. Meldingen die je radio opvangt, stuurt hij door naar Nostr-relays (ze zijn versleuteld, dus de telefoon kan ze niet lezen) en opdrachten van hun eigenaren geeft hij door aan trackers bij jou in de buurt. Het kost wat mobiele data en een deel van de zendtijd van je radio, binnen vaste grenzen. Je eigen trackers worden vanaf je node bediend, of de brug nu aan of uit staat.</string>
+    <string name="bridge_state_on">Aan. Tot nu toe: %1$d naar relays gestuurd, %2$d via de radio gestuurd.</string>
+    <string name="bridge_state_waiting">Aan. Start zodra je node verbonden is.</string>
+    <string name="bridge_state_off">Uit.</string>
+    <string name="bridge_turn_off">Uitzetten</string>
+    <string name="bridge_turn_on">Aanzetten</string>
     <string name="menu_get_tag">Een tracker aanschaffen</string>
     <string name="menu_about">Over</string>
     <string name="menu_known">Bekende apparaten</string>

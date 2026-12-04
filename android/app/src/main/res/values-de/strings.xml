@@ -270,6 +270,13 @@
     <string name="menu_nostr_key">Mein Nostr-Schlüssel und Backup</string>
     <string name="menu_connections">Verbindungen</string>
     <string name="menu_support">Projekt unterstützen</string>
+    <string name="menu_bridge">Brücke für fremde Tracker</string>
+    <string name="bridge_text">Solange dein Node verbunden ist, dient dieses Handy auch als Brücke für die Tracker anderer Leute. Meldungen, die dein Funkgerät hört, leitet es an Nostr-Relays weiter (sie sind verschlüsselt, das Handy kann sie nicht lesen) und gibt Befehle der Besitzer an Tracker in deiner Nähe weiter. Es braucht etwas mobile Daten und einen Teil der Sendezeit deines Funkgeräts, jeweils in festen Grenzen. Deine eigenen Tracker werden von deinem Node bedient, egal ob die Brücke an oder aus ist.</string>
+    <string name="bridge_state_on">An. Bisher: %1$d an Relays gesendet, %2$d per Funk gesendet.</string>
+    <string name="bridge_state_waiting">An. Startet, sobald dein Node verbunden ist.</string>
+    <string name="bridge_state_off">Aus.</string>
+    <string name="bridge_turn_off">Ausschalten</string>
+    <string name="bridge_turn_on">Einschalten</string>
     <string name="menu_get_tag">Tracker besorgen</string>
     <string name="menu_about">Info</string>
     <string name="menu_known">Bekannte Geräte</string>

@@ -23,6 +23,14 @@ describe('copies on air (0, 1, 9, 10, 11)', () => {
         expect([hit.n, hit.j]).toEqual([c.n, cp.j]);
         expect(hit.report.sync).toBe(true);
       }
+      // P8: a second copy (flood after hello) of the same counter opens via openSecond
+      if (c.copies.length >= 2) {
+        const w2 = new L.ReportWindow(chain, c.n - 1);
+        const first = await w2.open(hexToBytes(c.copies[0].p), true, false, 1000);
+        expect(first.j).toBe(c.copies[0].j);
+        const second = await w2.openSecond(hexToBytes(c.copies[1].p), 11_000);
+        expect([second.n, second.j]).toEqual([c.n, c.copies[1].j]);
+      }
     }
   });
 });

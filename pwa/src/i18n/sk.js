@@ -88,6 +88,9 @@ export default {
 
   'eff.next': 'Prejaví sa pri ďalšom hlásení (~{t})',
   'eff.check': 'Prejaví sa pri ďalšej kontrole (~{t})',
+  'eff.schedule_unknown': 'Počúva podľa plánu kontrol (presný čas zatiaľ nie je známy)',
+  'eff.schedule_unknown_by': 'Počúva podľa plánu kontrol (presný čas zatiaľ nie je známy; najneskôr {t})',
+  'eff.interval_unknown_by': 'Nastav interval nižšie, aby bolo vidno hodinové kontroly (najneskôr {t})',
   'eff.quiet': 'Prejaví sa pri ďalšom kontrolnom hlásení ({t})',
   'eff.silent': 'Prejaví sa, keď sa {name} znova ozve (očakávané {every})',
   'eff.first': 'Prejaví sa pri prvom hlásení',

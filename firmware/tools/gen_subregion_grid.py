@@ -38,33 +38,33 @@ from scipy import ndimage
 
 RES = 0.005
 HALO_M = 5000.0
-# net, ISO3 of the input, (lat0, lat1, lon0, lon1), [(geoBoundaries shapeISO, MeshCore scope)], source
+# net, ISO3 of the input, (lat0, lat1, lon0, lon1), [(geoBoundaries shapeISO, MeshCore scope, macro or None)], source
 NETS = [
     ("sk", "SVK", (47.65, 49.70, 16.75, 22.65), [
-        ("SK-BL", "sk-ba"),  # Bratislavsky
-        ("SK-TA", "sk-tt"),  # Trnavsky
-        ("SK-TC", "sk-tn"),  # Trenciansky
-        ("SK-NI", "sk-nr"),  # Nitriansky
-        ("SK-ZI", "sk-za"),  # Zilinsky
-        ("SK-BC", "sk-bb"),  # Banskobystricky
-        ("SK-PV", "sk-po"),  # Presovsky
-        ("SK-KI", "sk-ke"),  # Kosicky
+        ("SK-BL", "sk-ba", "sk-zapad"),  # Bratislavsky -> Zapadne Slovensko
+        ("SK-TA", "sk-tt", "sk-zapad"),  # Trnavsky
+        ("SK-TC", "sk-tn", "sk-zapad"),  # Trenciansky
+        ("SK-NI", "sk-nr", "sk-zapad"),  # Nitriansky
+        ("SK-ZI", "sk-za", "sk-stred"),  # Zilinsky -> Stredne Slovensko
+        ("SK-BC", "sk-bb", "sk-stred"),  # Banskobystricky
+        ("SK-PV", "sk-po", "sk-vychod"), # Presovsky -> Vychodne Slovensko
+        ("SK-KI", "sk-ke", "sk-vychod"), # Kosicky
     ], "SVK-ADM1-25762395, OpenStreetMap, ODbL 1.0"),
     ("cz", "CZE", (48.50, 51.10, 12.00, 18.95), [
-        ("CZ-10", "cz-pha"),  # Hlavni mesto Praha
-        ("CZ-20", "cz-stc"),  # Stredocesky
-        ("CZ-31", "cz-jhc"),  # Jihocesky
-        ("CZ-32", "cz-plz"),  # Plzensky
-        ("CZ-41", "cz-kvk"),  # Karlovarsky
-        ("CZ-42", "cz-ulk"),  # Ustecky
-        ("CZ-51", "cz-lbk"),  # Liberecky
-        ("CZ-52", "cz-hkk"),  # Kralovehradecky
-        ("CZ-53", "cz-pak"),  # Pardubicky
-        ("CZ-63", "cz-vys"),  # Vysocina
-        ("CZ-64", "cz-jmk"),  # Jihomoravsky
-        ("CZ-71", "cz-olk"),  # Olomoucky
-        ("CZ-72", "cz-zlk"),  # Zlinsky
-        ("CZ-80", "cz-msk"),  # Moravskoslezsky
+        ("CZ-10", "cz-pha", None),  # Hlavni mesto Praha
+        ("CZ-20", "cz-stc", None),  # Stredocesky
+        ("CZ-31", "cz-jhc", None),  # Jihocesky
+        ("CZ-32", "cz-plz", None),  # Plzensky
+        ("CZ-41", "cz-kvk", None),  # Karlovarsky
+        ("CZ-42", "cz-ulk", None),  # Ustecky
+        ("CZ-51", "cz-lbk", None),  # Liberecky
+        ("CZ-52", "cz-hkk", None),  # Kralovehradecky
+        ("CZ-53", "cz-pak", None),  # Pardubicky
+        ("CZ-63", "cz-vys", None),  # Vysocina
+        ("CZ-64", "cz-jmk", None),  # Jihomoravsky
+        ("CZ-71", "cz-olk", None),  # Olomoucky
+        ("CZ-72", "cz-zlk", None),  # Zlinsky
+        ("CZ-80", "cz-msk", None),  # Moravskoslezsky
     ], "CZE-ADM1-73172107, Czech Office for Surveying, Mapping and Cadastre, CC BY 4.0"),
 ]
 assert all(len(n[3]) < 16 for n in NETS)
@@ -80,7 +80,7 @@ def rings(geom):
 def raster(path, net, bounds, scopes):
     LAT0, LAT1, LON0, LON1 = bounds
     gj = json.loads(Path(path).read_text())
-    idx_of = {iso: i + 1 for i, (iso, _) in enumerate(scopes)}
+    idx_of = {iso: i + 1 for i, (iso, _, _) in enumerate(scopes)}
     nrows = round((LAT1 - LAT0) / RES)
     ncols = round((LON1 - LON0) / RES)
     assert ncols < 4096
@@ -151,7 +151,11 @@ def main(paths):
     for path, (net, _, bounds, scopes, _src) in zip(paths, NETS):
         nrows, ncols, offsets, words = raster(path, net, bounds, scopes)
         total += 2 * (len(words) + len(offsets))
-        out.append(f"static const char *const {net}_scopes[] = {{NULL, " + ", ".join(f'"{s}"' for _, s in scopes) + "};")
+        out.append(f"static const char *const {net}_scopes[] = {{NULL, " + ", ".join(f'"{s}"' for _, s, _ in scopes) + "};")
+        has_macros = any(m for _, _, m in scopes)
+        if has_macros:
+            out.append(f"static const char *const {net}_macros[] = {{NULL, " +
+                       ", ".join(f'"{m}"' if m else "NULL" for _, _, m in scopes) + "};")
         out.append("")
         out.append(f"static const uint16_t {net}_rows[{len(offsets)}] = {{")
         for i in range(0, len(offsets), 16):
@@ -162,8 +166,9 @@ def main(paths):
             out.append("\t" + ", ".join(f"0x{v:04x}" for v in words[i:i + 12]) + ",")
         out += ["};", ""]
         LAT0, _, LON0, _ = bounds
+        macros_ref = f"{net}_macros" if has_macros else "NULL"
         entries.append(f'\t{{"{net}", {{{LAT0 * 1e7:.0f}, {LON0 * 1e7:.0f}, {RES * 1e7:.0f}, {nrows}, {ncols}}}, '
-                       f"{net}_rows, {net}_runs, {net}_scopes, {len(scopes)}}},")
+                       f"{net}_rows, {net}_runs, {net}_scopes, {macros_ref}, {len(scopes)}}},")
         print(f"{net}: {nrows}x{ncols} cells, {len(words)} runs, {2 * (len(words) + len(offsets))} B", file=sys.stderr)
     out += ["const lt_subgrid_t lt_subgrids[] = {"] + entries + ["};", f"const size_t lt_subgrid_count = {len(NETS)};", ""]
     dst = Path(__file__).resolve().parents[1] / "lt_core" / "lt_subregion_grid.c"

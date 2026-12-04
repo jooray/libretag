@@ -132,8 +132,8 @@ T["en"] = {
 
     "hw_h": "Hardware",
     "hw_p": "LibreTag firmware is a set of patches on top of ZephCore. Two Seeed boards matter.",
-    "x1_role": "Planned, not yet run",
-    "x1_p": "A card-sized tracker with dual-band GNSS, USB-C and an IP66 body. It is the board LibreTag is designed around. ZephCore supports it, but nobody has run LibreTag firmware on one yet. The Seeed listing mentions Meshtastic, because that is the firmware it ships with.",
+    "x1_role": "Runs, field tests ahead",
+    "x1_p": "A card-sized tracker with dual-band GNSS, USB-C and an IP66 body. It is the board LibreTag is designed around. LibreTag firmware now runs on it: it boots, and its LR2021 radio talks to MeshCore repeaters in both directions. Road tests with a GPS fix and a battery are still ahead. The Seeed listing mentions Meshtastic, because that is the firmware it ships with.",
     "x1_dl": "<dt>Chip</dt><dd>nRF52840 and a LR2021 radio</dd><dt>Battery</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>none</dd>",
     "l1_role": "Tested",
     "l1_p": "The board LibreTag is developed and tested on. LibreTag firmware runs on it today. It is larger than the X1 and has a display, so it suits a car or a bag better than a pocket. You flash the firmware by copying a .uf2 file onto a USB drive that appears.",
@@ -285,8 +285,8 @@ T["sk"] = {
 
     "hw_h": "Hardvér",
     "hw_p": "Firmvér LibreTag je séria záplat na ZephCore. Dôležité sú dve dosky od Seeed.",
-    "x1_role": "Plánované, zatiaľ nespustené",
-    "x1_p": "Tracker veľkosti kreditnej karty s dvojpásmovým GNSS, USB-C a telom s krytím IP66. Je to doska, okolo ktorej je LibreTag navrhnutý. ZephCore ju podporuje, ale firmvér LibreTag na nej zatiaľ nikto nespustil. Ponuka Seeed spomína Meshtastic, lebo s ním sa predáva.",
+    "x1_role": "Beží, skúšky v teréne ešte prídu",
+    "x1_p": "Tracker veľkosti kreditnej karty s dvojpásmovým GNSS, USB-C a telom s krytím IP66. Je to doska, okolo ktorej je LibreTag navrhnutý. Firmvér LibreTag na nej už beží: naštartuje a rádio LR2021 komunikuje s opakovačmi MeshCore v oboch smeroch. Skúšky na ceste s polohou GPS a batériou ešte len prídu. Ponuka Seeed spomína Meshtastic, lebo s ním sa predáva.",
     "x1_dl": "<dt>Čip</dt><dd>nRF52840 a rádio LR2021</dd><dt>Batéria</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>nemá</dd>",
     "l1_role": "Otestované",
     "l1_p": "Doska, na ktorej sa LibreTag vyvíja a testuje. Firmvér LibreTag na nej beží už dnes. Je väčšia než X1 a má displej, takže sa hodí skôr do auta či tašky než do vrecka. Firmvér nahráš skopírovaním súboru .uf2 na USB disk, ktorý sa objaví.",

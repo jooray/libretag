@@ -62,7 +62,10 @@ class MeshLinkTest {
     @Test fun reportsAndCommandsOnLibretag() {
         val c = MeshLink.config("ws://127.0.0.1:8787/api/v1")
         assertEquals("#libretag", c.channel)
-        assertEquals(listOf(0xFF4C), c.dataTypes)
+        // 0.15.0: the bridge reads the same session: fallback floods, #nostr and #roadstr without asking for them
+        assertEquals(listOf(0xFF4C, 0xFF6C), c.dataTypes)
+        assertEquals(setOf("#nostr", "#roadstr"), c.extraChannels.keys)
+        assertEquals(false, c.joinExtraChannels)
         assertEquals("LibreTag", c.clientName)
     }
 

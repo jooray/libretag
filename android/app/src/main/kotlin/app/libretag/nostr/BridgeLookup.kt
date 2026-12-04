@@ -30,6 +30,15 @@ class BridgeLookup(
     }
 
     private val known = ConcurrentHashMap<String, List<Announcement>>()
+    /** Keys of ephemeral receipts (PROTOCOL.md 4.1) -> until when their receipt lives (unix s): bridges without an announcement. */
+    private val ephemeral = ConcurrentHashMap<String, Long>()
+
+    private fun noteEphemeral(receipts: List<Receipt>) {
+        for (r in receipts) if (r.ephemeral) ephemeral.merge(r.pubkey, r.expires + EPHEMERAL_SLACK_S, ::maxOf)
+        if (ephemeral.size > 4_000) { val nowS = now(); ephemeral.entries.removeIf { it.value <= nowS } }
+    }
+
+    private fun isEphemeral(pk: String, nowS: Long) = (ephemeral[pk] ?: 0L) > nowS
     /** pubkeys asked about with no announcement found: when (s), so a claim spammer costs one query per key */
     private val unknown = ConcurrentHashMap<String, Long>()
 
@@ -66,7 +75,8 @@ class BridgeLookup(
                 put("#y", buildJsonArray { add(JsonPrimitive(y)) })
             }), timeoutMs)
         } ?: emptyList()).mapNotNull { o -> NostrEvent.fromJson(o)?.let { BridgeTargets.parseReceipt(it, nowS) } }
-            .map { it.pubkey }.distinct().filter { validKnown(it, nowS).isNotEmpty() }
+            .also { noteEphemeral(it) }
+            .map { it.pubkey }.distinct().filter { validKnown(it, nowS).isNotEmpty() || isEphemeral(it, nowS) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -92,6 +102,9 @@ class BridgeLookup(
                 put("kinds", buildJsonArray { add(JsonPrimitive(BridgeTargets.RECEIPT_KIND)) })
                 put("#y", buildJsonArray { ys.forEach { add(JsonPrimitive(it)) } })
             }), timeoutMs).mapNotNull { o -> NostrEvent.fromJson(o)?.let { BridgeTargets.parseReceipt(it, nowS) } }
+            noteEphemeral(receipts)
+            // a bridge with ephemeral keys (a phone) says nothing about being up: "all offline" cannot be told then
+            if (receipts.any { it.ephemeral }) return emptyList()
             val authors = receipts.map { it.pubkey }.distinct()
             if (authors.isEmpty()) return emptyList()
             val anns = fetchAnnouncements(authors, timeoutMs, nowS)
@@ -112,6 +125,7 @@ class BridgeLookup(
                 put("#y", buildJsonArray { recent.keys.forEach { add(JsonPrimitive(it)) } })
             }), timeoutMs).mapNotNull { o -> NostrEvent.fromJson(o)?.let { BridgeTargets.parseReceipt(it, nowS) } }
                 .distinctBy { it.pubkey to it.y }
+            noteEphemeral(receipts)
             val authors = receipts.map { it.pubkey }.distinct()
             if (authors.isEmpty()) return View(emptyList(), emptyList(), recent)
             remember(fetchAnnouncements(authors, timeoutMs, nowS))
@@ -151,7 +165,7 @@ class BridgeLookup(
     /** The key has a valid announcement (cached, or asked of the relays once). */
     suspend fun isBridge(pubkey: String, timeoutMs: Long = QUERY_TIMEOUT_MS): Boolean {
         val nowS = now()
-        if (validKnown(pubkey, nowS).isNotEmpty()) return true
+        if (validKnown(pubkey, nowS).isNotEmpty() || isEphemeral(pubkey, nowS)) return true
         if (!isLowerHex(pubkey, 32)) return false
         unknown[pubkey]?.let { if (nowS - it < UNKNOWN_RECHECK_S) return false }
         unknown[pubkey] = nowS
@@ -180,6 +194,8 @@ class BridgeLookup(
             .filter { it.pubkey in authors }
 
     companion object {
+        /** An ephemeral key stays a known bridge a little past its receipt (claims and notes for entries naming it). */
+        const val EPHEMERAL_SLACK_S = 2 * 3600L
         const val QUERY_TIMEOUT_MS = 5_000L
         const val UNKNOWN_RECHECK_S = 600L
         private const val UNKNOWN_MAX = 2_000

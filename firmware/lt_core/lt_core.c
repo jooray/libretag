@@ -1890,13 +1890,24 @@ const lt_area_t *lt_area_at(bool has_fix, int32_t lat_e7, int32_t lon_e7, const 
 	return NULL;
 }
 
-size_t lt_levels(const char *area_scope, const char *country_scope, bool same_radio_border,
-                 const char *out[LT_LEVELS_MAX])
+static bool level_has(const char *const *out, size_t n, const char *scope)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (out[i] && !strcmp(out[i], scope)) return true;
+	}
+	return false;
+}
+
+size_t lt_levels(const char *area_scope, const char *macro_scope, const char *country_scope,
+                 bool same_radio_border, const char *out[LT_LEVELS_MAX])
 {
 	size_t n = 0;
 
 	if (area_scope && area_scope[0]) out[n++] = area_scope;
-	if (country_scope && country_scope[0] && !same_radio_border && !(n && !strcmp(out[0], country_scope))) {
+	if (macro_scope && macro_scope[0] && !level_has(out, n, macro_scope)) {
+		out[n++] = macro_scope;
+	}
+	if (country_scope && country_scope[0] && !same_radio_border && !level_has(out, n, country_scope)) {
 		out[n++] = country_scope;
 	}
 	out[n++] = NULL;
