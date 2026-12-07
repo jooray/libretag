@@ -468,6 +468,10 @@ object ConsoleCommands {
     const val ANCHOR_LIST = "anchor list"
     const val ANCHOR_CLEAR = "anchor clear"
     const val BLE_PAIR = "blepair"
+    const val IDLE = "idle"
+
+    fun track(intervalS: Int, durationMin: Int) = "track ${intervalS.coerceIn(120, 86400)} ${durationMin.coerceIn(1, 10080)}"
+    fun buzz(seconds: Int = 10) = "buzz ${seconds.coerceIn(1, 60)}"
 
     /** IDLE interval in minutes */
     fun interval(min: Int) = "interval ${min.coerceIn(1, 1440)}"

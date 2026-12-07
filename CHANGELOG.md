@@ -2,6 +2,18 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.16.3: USB history timestamps and direct USB console commands
+
+| Part | Version |
+|---|---|
+| Android app | 0.16.3 |
+| Everything else | unchanged (Android bridge 0.6.1, Python bridge 0.7.1, web app 0.5.4, tracker firmware 0.10.6) |
+
+- **No false silence after USB history sync:** when merging history records read over USB, `fixTime` is now used as `receivedAt` only when `HAS_FIX` is set (without a fix, `fixTime` carries the stale timestamp of the previous GPS fix). Records without a fresh fix interpolate their time from neighbouring counters, and already stored stale USB records are repaired automatically on launch.
+- **Instant commands over USB cable:** when a tag is connected over the USB (or BLE) console, **Track**, **Normal** (`idle`), and **Beep** (`buzz`) execute directly on the console instead of waiting for the next radio check slot, with automatic fallback to mesh/mailbox if the console command fails.
+
+Release notes: `docs/release-notes/app-0.16.3.md`.
+
 ## 0.16.2: anchors follow bridges, command lifecycle and bridge reliability fixes
 
 | Part | Version |

@@ -182,6 +182,7 @@ class LibreTagApp : Application() {
         app.libretag.keys.Secrets.box = app.libretag.keys.KeystoreKey.box()
         if (app.libretag.keys.Secrets.box == null) DiagLog.w(TAG, "Keystore unavailable: secrets stay unwrapped")
         store = TrackerStore(this)
+        repairUsbNoFixTimes()
         prefs = AppPrefs(this)
         foldGlobalAlerts()
         applyTheme()
@@ -933,26 +934,53 @@ class LibreTagApp : Application() {
             val quiet = j == LibreTag.J_HIST_SILENT
             if (!quiet && n in have) return@mapNotNull null
             if (quiet && ((n to r.fixTime) in quietHave || !r.hasFix)) return@mapNotNull null
-            // the record has no receive time: the fix time, else interpolate later by counter
-            val fixMs = if (r.fixTime > 0) r.fixTime * 1000 else 0L
+            // the record has no receive time: use fix time ONLY when it actually has a fresh fix,
+            // else interpolate later by counter (without HAS_FIX, fixTime is the stale last fix!)
+            val fixMs = if (r.hasFix && r.fixTime > 0) r.fixTime * 1000 else 0L
             positionOf(n, r, null, 0.0, if (quiet) VIA_USB_QUIET else "usb", fixMs)
         }
         if (add.isEmpty()) return 0
+        val nowMs = System.currentTimeMillis()
         store.updateTracker(id) { cur ->
             val merged = (cur.positions + add).sortedWith(compareBy({ it.n >= 0 }, { it.n }, { if (it.via == VIA_USB_QUIET) 0 else 1 }))
             // records without a time get the time of their neighbours by counter
-            val fixed = fillTimes(merged)
+            val fixed = fillTimes(merged, cur.reportPeriodMin * 60_000L, nowMs)
             cur.copy(positions = fixed.takeLast(TrackerStore.MAX_HISTORY), lastN = maxOf(cur.lastN, add.filter { it.via == "usb" }.maxOfOrNull { it.n } ?: -1),
-                historyAdded = add.size, lastHistorySync = System.currentTimeMillis())
+                historyAdded = add.size, lastHistorySync = nowMs)
         }
         forgetWindow(id)
         scope.launch { ensureEstimates(id) }
         return add.size
     }
 
-    private fun fillTimes(list: List<Position>): List<Position> {
+    /**
+     * Self-heal older USB history records where !hasFix copied the stale fixTime into receivedAt
+     * (making a newer counter appear hours/days older than an earlier one and triggering false silence).
+     */
+    private fun repairUsbNoFixTimes() {
+        val nowMs = System.currentTimeMillis()
+        for (t in store.trackers.value) {
+            val ps = t.positions
+            var maxSeen = 0L
+            var needsFix = false
+            val cleared = ps.map { p ->
+                val staleUsb = p.via == "usb" && !p.hasFix && p.fixTime > 0 &&
+                    p.receivedAt == p.fixTime * 1000L && p.receivedAt < maxSeen
+                if (p.receivedAt > maxSeen && !staleUsb) maxSeen = p.receivedAt
+                if (staleUsb) { needsFix = true; p.copy(receivedAt = 0L) } else p
+            }
+            if (needsFix) {
+                val fixed = fillTimes(cleared, t.reportPeriodMin * 60_000L, nowMs)
+                store.updateTracker(t.id) { cur -> cur.copy(positions = fixed, silentAlerted = false) }
+                DiagLog.i(TAG, "${t.name}: repaired stale USB no-fix timestamp(s)")
+            }
+        }
+    }
+
+    private fun fillTimes(list: List<Position>, periodMs: Long = 3_600_000L, nowMs: Long = System.currentTimeMillis()): List<Position> {
         if (list.none { it.receivedAt == 0L }) return list
         val known = list.filter { it.receivedAt > 0 && it.n >= 0 }
+        val stepMs = periodMs.coerceAtLeast(60_000L)
         return list.map { p ->
             if (p.receivedAt > 0 || known.isEmpty()) p else {
                 val before = known.lastOrNull { it.n < p.n }
@@ -960,8 +988,8 @@ class LibreTagApp : Application() {
                 val t = when {
                     before != null && after != null -> before.receivedAt +
                         (after.receivedAt - before.receivedAt) * (p.n - before.n) / maxOf(1, after.n - before.n)
-                    before != null -> before.receivedAt + (p.n - before.n) * 3_600_000L
-                    after != null -> after.receivedAt - (after.n - p.n) * 3_600_000L
+                    before != null -> minOf(nowMs, before.receivedAt + (p.n - before.n) * stepMs)
+                    after != null -> after.receivedAt - (after.n - p.n) * stepMs
                     else -> 0L
                 }
                 p.copy(receivedAt = t)
@@ -1400,6 +1428,51 @@ class LibreTagApp : Application() {
      */
     fun queueCommand(id: String, kind: CommandKind, arg: Int = 0, checkS: Int = 0, reportEvery: Int = 0, durationMin: Int = 0,
                      ackPatience: Int = 0, blind: Boolean = false) {
+        val current = store.get(id)
+        // If this tag is connected over USB/BLE console right now and the command has a direct
+        // console equivalent (TRACK, NORMAL, BEEP), execute it immediately instead of queuing.
+        if (current != null && usb.tagFor(current)) {
+            val ivS = if (arg > 0) arg else Status.TRACK_INTERVAL_S
+            val durMin = if (durationMin > 0) durationMin else CommandKind.TRACK_MIN
+            val consoleCmd = when (kind) {
+                CommandKind.TRACK -> app.libretag.usb.ConsoleCommands.track(ivS, durMin)
+                CommandKind.NORMAL -> app.libretag.usb.ConsoleCommands.IDLE
+                CommandKind.BEEP -> app.libretag.usb.ConsoleCommands.buzz(10)
+                else -> null
+            }
+            if (consoleCmd != null) {
+                scope.launch {
+                    val res = runCatching { usb.command(consoleCmd) }.getOrNull()
+                    if (res != null && app.libretag.usb.ConsoleParsers.isOk(res)) {
+                        val now = System.currentTimeMillis()
+                        var old: PendingCommand? = null
+                        store.updateTracker(id) { cur ->
+                            old = cur.pending
+                            val seq = app.libretag.data.QuietPlan.pickSeq(cur.last?.cmdSeq, cur.cmdSeq) { random.nextInt(it) }
+                            val result = CommandResult(kind.name.lowercase(), seq, now, now)
+                            when (kind) {
+                                CommandKind.TRACK -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result,
+                                    modeUntil = now + durMin * 60_000L, modeIntervalS = ivS)
+                                CommandKind.NORMAL -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result,
+                                    modeUntil = null, modeIntervalS = null)
+                                else -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result)
+                            }
+                        }
+                        old?.let { deleteMailbox(id, it.seq) }
+                        DiagLog.ev("cmd_console", "tag" to id, "kind" to kind.name, "cmd" to consoleCmd)
+                        return@launch
+                    }
+                    // Console failed (e.g. cable just unplugged): fall back to normal mesh/mailbox queue
+                    queueCommandOverMesh(id, kind, arg, checkS, reportEvery, durationMin, ackPatience, blind)
+                }
+                return
+            }
+        }
+        queueCommandOverMesh(id, kind, arg, checkS, reportEvery, durationMin, ackPatience, blind)
+    }
+
+    private fun queueCommandOverMesh(id: String, kind: CommandKind, arg: Int = 0, checkS: Int = 0, reportEvery: Int = 0, durationMin: Int = 0,
+                                     ackPatience: Int = 0, blind: Boolean = false) {
         var queued: PendingCommand? = null
         var replaced: PendingCommand? = null
         val now = System.currentTimeMillis()
