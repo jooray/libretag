@@ -149,6 +149,7 @@
     "hold": 4,
     "more": false,
     "routed": false,
+    "keep_anchor": false,
     "tag": "a473ae15",
     "pa": "a473ae155a836bde29954b4fe0",
     "channel_payload": "04c4fc2763513364e369be7893da8840df518f",
@@ -161,6 +162,7 @@
     "hold": 4,
     "more": false,
     "routed": false,
+    "keep_anchor": false,
     "tag": "79c769a8",
     "pa": "79c769a8474454c2fbf7d7692e",
     "channel_payload": "04a2ac3d24b3ce0de44fd1bb7f0e7c2a440758",
@@ -173,6 +175,7 @@
     "hold": 0,
     "more": true,
     "routed": false,
+    "keep_anchor": false,
     "tag": "834c6a27",
     "pa": "834c6a27cad8eeeacfdab5fc62",
     "channel_payload": "046932cb162cb5ea31cb59b6e189ebaf9e9b04",
@@ -185,6 +188,7 @@
     "hold": 8,
     "more": true,
     "routed": false,
+    "keep_anchor": false,
     "tag": "ecfc9036",
     "pa": "ecfc903615d8bd373cba9e8d42",
     "channel_payload": "04da54ac8607a31c55f3bee04f15bbd6858ce9",
@@ -197,11 +201,25 @@
     "hold": 15,
     "more": false,
     "routed": false,
+    "keep_anchor": false,
     "tag": "b8e8192d",
     "pa": "b8e8192d87ce8800f67616947c",
     "channel_payload": "04cb701ebd466c06459195aa251b9ad0eb9bcf",
     "packet": "1a4004cb701ebd466c06459195aa251b9ad0eb9bcf",
     "stealth": "b8e8192d87ce8800f67616947ca0a1a2a3a4a5"
+   },
+   {
+    "n": 302,
+    "k": 0,
+    "hold": 4,
+    "more": false,
+    "routed": false,
+    "keep_anchor": true,
+    "tag": "2bc55985",
+    "pa": "2bc5598504cbe1dbacd34410be",
+    "channel_payload": "04def687efa2c2e347dc747cc8193fd844bc57",
+    "packet": "1a4004def687efa2c2e347dc747cc8193fd844bc57",
+    "stealth": "2bc5598504cbe1dbacd34410bea0a1a2a3a4a5"
    }
   ],
   "invalid": [
@@ -240,12 +258,6 @@
     "n": 300,
     "k": 1,
     "datagram": "79c769a8474454c2fbf7d7692f"
-   },
-   {
-    "why": "reserved bit 6 set",
-    "n": 300,
-    "k": 1,
-    "datagram": "79c769a8070eacaa1407ac6be9"
    },
    {
     "why": "reserved bit 7 set",
@@ -1036,7 +1048,7 @@
    ]
   },
   {
-   "name": "one report lost after the candidate: both grids kept (R32)",
+   "name": "one report lost after the candidate: both grids kept, unknown until settled (S04)",
    "steps": [
     {
      "event": [
@@ -1094,12 +1106,12 @@
        10800000
       ]
      ],
-     "known": true
+     "known": false
     }
    ]
   },
   {
-   "name": "gap of two while standing still: grids kept, still known",
+   "name": "gap of two while standing still: grids kept, unknown until settled (S05)",
    "steps": [
     {
      "event": [
@@ -1133,7 +1145,7 @@
       0
      ],
      "cands": [],
-     "known": true
+     "known": false
     }
    ]
   },
@@ -1289,7 +1301,7 @@
        32400000
       ]
      ],
-     "known": true
+     "known": false
     },
     {
      "event": [

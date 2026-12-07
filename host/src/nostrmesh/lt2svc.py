@@ -85,7 +85,7 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.7.1"  # announced in kind 38244 (0.5: signed mailbox; 0.6: Local API client; 0.7: quiet mesh)
+BRIDGE_VERSION = "0.7.2"  # announced in kind 38244 (0.5: signed mailbox; 0.6: Local API client; 0.7: quiet mesh)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
@@ -699,12 +699,12 @@ class LibreTagService:
             return False
         fb = next((t[1] for t in tags if t[0] == "fb"), "1") != "0"
         blind = any(t[0] == "blind" and t[1] == "1" for t in tags)
-        cap = now + cfg.mailbox_ttl_s
-        exp = next((t[1] for t in tags if t[0] == "expiration"), None)
-        expires = min(int(exp), cap) if exp is not None and exp.isdigit() else cap
         if not isinstance(ev.created_at, int) or ev.created_at > now + cfg.future_max_s:
             stats.inc("lt_spam_future")
             return False
+        cap = min(now, ev.created_at) + (51 * 3600 if anchor else cfg.mailbox_ttl_s)
+        exp = next((t[1] for t in tags if t[0] == "expiration"), None)
+        expires = min(int(exp), cap) if exp is not None and exp.isdigit() else cap
         if expires <= now:
             stats.inc("lt_mailbox_expired")
             return False
@@ -877,18 +877,6 @@ class LibreTagService:
         log.info("LT2 group %s answered (claim from another bridge): %d timed entries dropped", g, n)
 
     # ------------------------------------------------------------ answers (R34) and the fallback
-
-    def _refs(self, g: str, now: float) -> dict[str, float | None]:
-        """Reports a send of group g was for: the x of its sends (untimed and timed) and the vias of its timed
-        entries, with their hearing time (None: a via this bridge did not hear)."""
-        ledger = self.b.ledger
-        out: dict[str, float | None] = dict(self.send_refs.get(g, {}))
-        for e in ledger.group_timed(g):
-            for v in e.via_list:
-                rp = ledger.report_path(v, now - self.cfg.report_path_ttl_s)
-                if out.get(v) is None:
-                    out[v] = rp.heard_at if rp is not None else None
-        return out
 
     def _answer_seen(self, x: str, heard_at: float, now: float) -> None:
         """A live first hearing of report x: is it the tracker's answer to a send of some group? It is when x is

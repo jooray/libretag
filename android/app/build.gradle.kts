@@ -46,8 +46,8 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 58
-        versionName = "0.16.3"
+        versionCode = 59
+        versionName = "0.16.4"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_LATEST", "\"${File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"}\"")

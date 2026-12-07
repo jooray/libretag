@@ -38,7 +38,8 @@ ACK_LEN = 13
 ACK_INFO_HOLD = 0x0F                         # bits 0..3: hold in units of 3 h (0 = every report)
 ACK_INFO_MORE = 0x10                         # a command follows: keep the window open
 ACK_INFO_ROUTED = 0x20                       # routed form: the bridge appended a path
-ACK_INFO_RESERVED = 0xC0
+ACK_INFO_KEEP_ANCHOR = 0x40                  # 0.10.7: confirm link without moving schedule anchor
+ACK_INFO_RESERVED = 0x80
 HOLD_UNIT_S = 3 * 3600
 HOLD_DEFAULT = 4                             # 12 h
 HOLD_MIN_EXTRA_S = 300                       # hold never shorter than one period + 5 min (unless 0)
@@ -145,18 +146,19 @@ def ack_tag(cmd_e: bytes, n: int, k: int) -> bytes:
     return hmac_sha256(cmd_e, b"LT2-ax" + _ck(n, k))[:TAG_LEN]
 
 
-def ack_info(hold: int, more: bool = False, routed: bool = False) -> int:
+def ack_info(hold: int, more: bool = False, routed: bool = False, keep_anchor: bool = False) -> int:
     if not 0 <= hold <= ACK_INFO_HOLD:
         raise ValueError("hold is 0..15 (units of 3 h)")
-    return hold | (ACK_INFO_MORE if more else 0) | (ACK_INFO_ROUTED if routed else 0)
+    return (hold | (ACK_INFO_MORE if more else 0) | (ACK_INFO_ROUTED if routed else 0)
+            | (ACK_INFO_KEEP_ANCHOR if keep_anchor else 0))
 
 
 def ack_seal(cmd_e: bytes, n: int, k: int, hold: int = HOLD_DEFAULT, more: bool = False,
-             routed: bool = False, *, info: int | None = None) -> bytes:
+             routed: bool = False, keep_anchor: bool = False, *, info: int | None = None) -> bytes:
     """Pa(n, k) = xa || ct || mac (13 B). `info` overrides the field (vectors with reserved bits)."""
     ka = ack_key(cmd_e, n, k)
     xa = ack_tag(cmd_e, n, k)
-    i = ack_info(hold, more, routed) if info is None else info & 0xFF
+    i = ack_info(hold, more, routed, keep_anchor) if info is None else info & 0xFF
     ct = bytes([i ^ ka[0]])
     mac = hmac_sha256(ka[16:32], xa + ct)[:8]
     return xa + ct + mac
@@ -167,6 +169,7 @@ class Ack:
     hold: int
     more: bool
     routed: bool
+    keep_anchor: bool = False
     hash_size: int = 0
     path: tuple[bytes, ...] = ()   # routed form: repeater hashes in the order tag to bridge
 
@@ -181,7 +184,8 @@ def ack_open13(cmd_e: bytes, n: int, k: int, pa: bytes) -> Ack | None:
     i = pa[4] ^ ka[0]
     if i & ACK_INFO_RESERVED:
         return None
-    return Ack(hold=i & ACK_INFO_HOLD, more=bool(i & ACK_INFO_MORE), routed=bool(i & ACK_INFO_ROUTED))
+    return Ack(hold=i & ACK_INFO_HOLD, more=bool(i & ACK_INFO_MORE), routed=bool(i & ACK_INFO_ROUTED),
+               keep_anchor=bool(i & ACK_INFO_KEEP_ANCHOR))
 
 
 def path_len_byte(hash_size: int, count: int) -> int:
@@ -420,7 +424,13 @@ class AppAnchor:
         elif m >= 0:
             if n == m + 1:
                 self.cands = [c for c in self.cands if c.n != m]
-            elif n > m + 2 and not (still and not due_in_gap):
+            elif n == m + 2:
+                # Formal model S04: if m was not already confirmed as A, m could have flooded and m+1 (SYNC)
+                # could have been lost; keep grids for sending, but schedule is no longer known with certainty.
+                if self.a is None or self.a.n != m:
+                    self.known = False
+            elif n > m + 2:
+                # Formal model S05: across >= 2 missed reports another client or event may have moved the anchor.
                 self.known = False
         self.seen[n] = t
         self.seen = {k: v for k, v in self.seen.items() if k >= n - 8}
@@ -595,10 +605,11 @@ def plan(kind: str, heard: dict | None, entry_route: str, *, via_path: list[str]
 
 # ---------------------------------------------------------------- ACK entries (PROTOCOL.md 4.3)
 
-def ack_entry_content(cmd_e: bytes, n: int, k: int, form: str, hold: int = HOLD_DEFAULT, more: bool = False) -> str:
+def ack_entry_content(cmd_e: bytes, n: int, k: int, form: str, hold: int = HOLD_DEFAULT, more: bool = False,
+                      keep_anchor: bool = False) -> str:
     """base64 content of an ACK entry: near (13 B near form), both (26 B: near || routed), routed (13 B)."""
-    near = ack_seal(cmd_e, n, k, hold, more, routed=False)
-    routed = ack_seal(cmd_e, n, k, hold, more, routed=True)
+    near = ack_seal(cmd_e, n, k, hold, more, routed=False, keep_anchor=keep_anchor)
+    routed = ack_seal(cmd_e, n, k, hold, more, routed=True, keep_anchor=keep_anchor)
     raw = {"near": near, "both": near + routed, "routed": routed}[form]
     return base64.b64encode(raw).decode()
 
@@ -640,10 +651,12 @@ def vector_copies(keys: Keys) -> list[dict]:
 def vector_acks(keys: Keys) -> dict:
     ce = keys.cmd(epoch(300))
     valid = []
-    for n, k, hold, more in ((300, 0, 4, False), (300, 1, 4, False), (300, 7, 0, True), (301, 0, 8, True),
-                             (300, 0xFFFF, 15, False)):
-        pa = ack_seal(ce, n, k, hold, more)
-        valid.append({"n": n, "k": k, "hold": hold, "more": more, "routed": False, "tag": ack_tag(ce, n, k).hex(),
+    for n, k, hold, more, keep in ((300, 0, 4, False, False), (300, 1, 4, False, False),
+                                   (300, 7, 0, True, False), (301, 0, 8, True, False),
+                                   (300, 0xFFFF, 15, False, False), (302, 0, 4, False, True)):
+        pa = ack_seal(ce, n, k, hold, more, keep_anchor=keep)
+        valid.append({"n": n, "k": k, "hold": hold, "more": more, "routed": False, "keep_anchor": keep,
+                      "tag": ack_tag(ce, n, k).hex(),
                       "pa": pa.hex(), "channel_payload": channel_wrap(pa).hex(),
                       "packet": direct(channel_wrap(pa), [], 2).to_bytes().hex(),
                       "stealth": ack_stealth(pa, bytes(range(0xA0, 0xA6))).hex()})
@@ -656,7 +669,6 @@ def vector_acks(keys: Keys) -> dict:
         {"why": "12 B", "n": 300, "k": 1, "datagram": good[:12].hex()},
         {"why": "14 B", "n": 300, "k": 1, "datagram": (good + b"\x00").hex()},
         {"why": "mac flipped", "n": 300, "k": 1, "datagram": (good[:12] + bytes([good[12] ^ 1])).hex()},
-        {"why": "reserved bit 6 set", "n": 300, "k": 1, "datagram": ack_seal(ce, 300, 1, info=0x44).hex()},
         {"why": "reserved bit 7 set", "n": 300, "k": 1, "datagram": ack_seal(ce, 300, 1, info=0x84).hex()},
     ]
     return {"n_epoch_cmd_key": "cmd of epoch(300)", "valid": valid, "invalid": invalid}
@@ -795,9 +807,9 @@ def vector_app_anchor() -> list[dict]:
         [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 102, 9, 6 * H, True, True)])
     run("next report without SYNC drops the candidate",
         [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 102, 9, 6 * H, False, False)])
-    run("one report lost after the candidate: both grids kept (R32)",
+    run("one report lost after the candidate: both grids kept, unknown until settled (S04)",
         [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 103, 9, 9 * H, False, False)])
-    run("gap of two while standing still: grids kept, still known",
+    run("gap of two while standing still: grids kept, unknown until settled (S05)",
         [("r", 100, 0, 0, False, False), ("r", 104, 9, 12 * H, False, False, True, False)])
     run("gap of two after a move: schedule not known",
         [("r", 100, 0, 0, False, False), ("r", 104, 9, 12 * H, False, False, False, False)])

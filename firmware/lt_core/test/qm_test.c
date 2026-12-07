@@ -108,7 +108,7 @@ static void test_acks(const uint8_t chan[16])
 
 		lt_ack_tag(QV_CMD4, v->n, v->k, xa);
 		CHECK(!memcmp(xa, v->tag, 4), "ack %zu tag", i);
-		lt_ack_seal(QV_CMD4, v->n, v->k, lt_ack_info(v->hold, v->more, v->routed), pa);
+		lt_ack_seal(QV_CMD4, v->n, v->k, lt_ack_info_ex(v->hold, v->more, v->routed, v->keep_anchor), pa);
 		CHECK(!memcmp(pa, v->pa, 13), "ack %zu Pa", i);
 		CHECK(lt_channel_wrap(chan, LT_CHANNEL_DATA_TYPE, pa, 13, cp, sizeof(cp)) == 19 && !memcmp(cp, v->chan, 19),
 		      "ack %zu channel payload", i);
@@ -117,8 +117,9 @@ static void test_acks(const uint8_t chan[16])
 		memcpy(raw + 2, cp, 19);
 		CHECK(lt_packet_set_zero_hop(raw, 21, 2) == 21 && !memcmp(raw, v->packet, 21), "ack %zu packet (21 B)", i);
 		CHECK(lt_ack_open(QV_CMD4, v->n, v->k, v->pa, 13, false, &a) && a.hold == v->hold && a.more == v->more &&
-		      !a.routed, "ack %zu open", i);
-		CHECK(lt_ack_open(QV_CMD4, v->n, v->k, v->stealth, 19, true, &a) && a.hold == v->hold, "ack %zu stealth", i);
+		      !a.routed && a.keep_anchor == (bool)v->keep_anchor, "ack %zu open", i);
+		CHECK(lt_ack_open(QV_CMD4, v->n, v->k, v->stealth, 19, true, &a) && a.hold == v->hold &&
+		      a.keep_anchor == (bool)v->keep_anchor, "ack %zu stealth", i);
 		CHECK(!lt_ack_open(QV_CMD4, v->n, v->k, v->stealth, 19, false, &a), "ack %zu stealth length on channel", i);
 		uint16_t dt = 0;
 		uint8_t dg[32];

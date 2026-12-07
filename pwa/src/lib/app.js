@@ -9,8 +9,8 @@ import { makeTag, tagsFromBackup } from './keys.js';
 import { FIRST_SYNC, NOSTR_REPORT_KIND, REPORT_P_LEN, REPORT_P_LEN_STEALTH, ReportWindow, WINDOW_AHEAD } from './lt2.js';
 import { fetchAllReports, findBeyondWindow } from './sync.js';
 import { CHECK_S_DEFAULT } from './status.js';
-import { ackEntries, ackPlan, moreRepublish, still } from './acks.js';
-import { anchorOnReport, emptyAnchor } from './quietmesh.js';
+import { ackEntries, ackPlan, dueInGap, moreRepublish, still } from './acks.js';
+import { HOLD_DEFAULT, anchorOnConfirmed, anchorOnReport, emptyAnchor } from './quietmesh.js';
 import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut,
   pruneAnchors, sentOf, signEntry } from './mailbox.js';
 import { mergePayloads, plaintextOf } from './merge.js';
@@ -18,7 +18,7 @@ import { checkMnemonic, normalizeMnemonic } from './mnemonic.js';
 import { lazySigner, restoreSession } from './signer.js';
 import { cacheKey, clearCache, openCache, readCacheBlob, saveHandoff, serializeTag, takeHandoff } from './vault.js';
 import { clearSession, loadSession, saveSession } from './session.js';
-import { GUARD_M, guardOf, intervalMinOf, lastPos, mapTarget, reportEveryOf, statusOf, sortTags } from './status.js';
+import { GUARD_M, guardOf, intervalMinOf, lastPos, mapTarget, reportEveryOf, reportPeriodMin, statusOf, sortTags } from './status.js';
 import { exactNs, mergeReport, reportTimeMs, upgrades } from './reports.js';
 import { distanceM, zoneStep } from './geo.js';
 import { counterBack } from './gaps.js';
@@ -817,7 +817,8 @@ export class App {
       const pos = { n: hit.n, receivedAt: tm.at, ...hit.report, j: hit.j, x: it.x };
       const standing = still(prev, pos);
       const gap = prev ? tm.at - prev.receivedAt : 0;
-      a = anchorOnReport(a, hit.n, hit.j, tm.at, !!hit.report.sync, false, standing, gap >= 24 * 3600_000);
+      const holdU = guardOf(t) ? 0 : HOLD_DEFAULT;
+      a = anchorOnReport(a, hit.n, hit.j, tm.at, !!hit.report.sync, false, standing, dueInGap(gap, holdU, reportPeriodMin(t) * 60));
       for (const g of [a.a, ...(a.cands ?? [])]) if (g && g.n === hit.n && !(g.vias ?? []).includes(it.x)) g.vias = [...(g.vias ?? []), it.x].slice(-5);
       const saved = t.positions.find((p) => p.n === hit.n);
       if (saved && saved.j == null) { saved.j = hit.j; saved.x = it.x; }
@@ -883,21 +884,6 @@ export class App {
       t.alarm = { guard: true, at: receivedAt };
       t.guardAlerted = true;
     }
-    // the ACK first (it decides whether the anchor gets a candidate), then the anchor (PROTOCOL.md 2.6, 3.3, 4.3)
-    const ack = isNew && approxUntil == null && x != null && this.firstSyncDone.has(t.id) ? ackPlan(t, prev, pos, Date.now()) : null;
-    if (approxUntil == null && (isNew || upgrade)) {
-      const standing = still(prev, pos);
-      const gap = prev ? receivedAt - prev.receivedAt : 0;
-      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, ack?.live === true, standing, gap >= 24 * 3600_000);
-      for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) {
-        if (!g) continue;
-        if (g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
-        else if (!g.vias?.length) {
-          const pv = [...new Set((t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x))].slice(-5);
-          if (pv.length) g.vias = pv;
-        }
-      }
-    }
     let confirmed = false;
     const pend = t.pending;
     // R5 / P1.6: a newer report than the one the command was queued after, not older than queuedAt (15 s skew), the command's bits, and the mode it asked for
@@ -910,6 +896,8 @@ export class App {
       else if (pend.kind === 'TRACK') { t.modeUntil = receivedAt + (pend.durationMin ?? TRACK_MIN) * 60_000; t.modeIntervalS = pend.intervalS ?? 300; }
       else if (pend.kind === 'NORMAL') { t.modeUntil = null; t.modeIntervalS = null; }
       else if (pend.kind === 'INTERVAL') this._intervalTaken(t, pend);
+      // the send it answered was on one of the grids: that grid is the tag's (R32)
+      if (pend.sentForGrid != null && t.anchor) t.anchor = anchorOnConfirmed(t.anchor, pend.sentForGrid);
       // the tag took it: entries for later checks would only flood the mesh for nothing
       const rest = cancelEvents(pend.sent, t.chain);
       t.pending = null;
@@ -921,6 +909,31 @@ export class App {
       if (pend.reportsSince >= 2) { pend.notConfirmed = true; pend.sentAt = null; }
     }
     if (r.mode === 'IDLE' && isNew && !confirmed) { t.modeUntil = null; t.modeIntervalS = null; }
+    // Settle SYNC / gaps / flood / vias on the new report FIRST, then decide KEEP_ANCHOR against
+    // the post-report anchor, and only add n as a candidate when live ACK does NOT set KEEP_ANCHOR.
+    const updateVias = (anc) => {
+      for (const g of [anc.a, ...(anc.cands ?? [])]) {
+        if (!g) continue;
+        if (g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
+        else if (!g.vias?.length) {
+          const pv = [...new Set((t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x))].slice(-5);
+          if (pv.length) g.vias = pv;
+        }
+      }
+    };
+    const standing = still(prev, pos);
+    const gap = prev ? receivedAt - prev.receivedAt : 0;
+    const holdU = guardOf(t) ? 0 : HOLD_DEFAULT;
+    const due = dueInGap(gap, holdU, reportPeriodMin(t) * 60);
+    if (approxUntil == null && (isNew || upgrade)) {
+      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, false, standing, due);
+      updateVias(t.anchor);
+    }
+    const ack = isNew && approxUntil == null && x != null && this.firstSyncDone.has(t.id) ? ackPlan(t, prev, pos, Date.now()) : null;
+    if (approxUntil == null && (isNew || upgrade) && ack?.live === true && !ack.keepAnchor) {
+      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, true, standing, due);
+      updateVias(t.anchor);
+    }
     this.persist();
     this.emit();
     if (ack) this.publishAck(t, ack).catch(() => {});
@@ -962,7 +975,7 @@ export class App {
     const evs = [];
     for (const e of entries) { try { evs.push(signEntry(e, t.chain, nowSec)); } catch { /* no key */ } }
     const ok = evs.length ? await this.publish(evs) : 0;
-    if (ok) { t.lastAck = { n: plan.n, at: Date.now(), form: plan.form, live: plan.live }; this.persist(); }
+    if (ok) { t.lastAck = { n: plan.n, at: Date.now(), hold: plan.hold, form: plan.form, live: plan.live, keepAnchor: !!plan.keepAnchor }; this.persist(); }
     if (ok && !plan.live) {
       (this._timedAcks ??= new Map()).set(t.id, { plan, sent: sentOf(evs), lastAt: Math.max(...entries.map((e) => e.at ?? 0)) });
       if (t.pending) await this.timedAcksWithMore(t); // a command came in while they went out
@@ -1081,6 +1094,8 @@ export class App {
     const t = this.tags.find((x) => x.pending && !x.pending.sentAt && (x.pending.ys ?? []).some((y) => claimed.includes(y)));
     if (!t) return null;
     t.pending.sentAt = Math.max(ev.created_at * 1000, t.pending.queuedAt);
+    const hit = (t.pending.sent ?? []).find((s) => s.at != null && (s.ys ?? []).some((y) => claimed.includes(y)));
+    if (hit) t.pending.sentForGrid = hit.n;
     this.persist(); this.emit();
     return t.id;
   }

@@ -1325,13 +1325,8 @@ class Bridge(
         val timed = mailbox.groupTimed(g)
         if (timed.isEmpty() || !ev.verify()) return
         val seenS = listOfNotNull(reportPaths.get(x, now)?.heardAtMs?.div(1000), synchronized(lock) { relayReports[x] })
-        val at = t["at"]?.takeIf { it.isNotEmpty() && it.length <= 12 && it.all { c -> c in '0'..'9' } }?.toLong()
-        val evidence = if (mailbox.groupHasUntimedY(g, x)) {
-            seenS.any { it <= now / 1000 + 5 }
-        } else {
-            at != null && at <= now / 1000 && seenS.any { it in (at - 5)..(at + config.ackWindowMs / 1000) } &&
-                timed.any { it.at!! <= at + 5 }
-        }
+        // P1.3: accept done claim ONLY when x is a y of an untimed entry of g AND we have our own evidence of x
+        val evidence = mailbox.groupHasUntimedY(g, x) && seenS.any { it <= now / 1000 + 5 }
         if (!evidence) {
             log(Activity.Direction.INFO, "libretag", "claim „vybavené“ pre skupinu $g bez dôkazu, ignorujem")
             return
@@ -1720,10 +1715,14 @@ class Bridge(
             }
             Lt2.KIND_CLAIM -> {
                 // "ack sent" note of another bridge: a routed ACK for the same y is skipped (PROTOCOL.md 4.3)
-                if (ev.tags.any { it.size >= 2 && it[0] == "ack" }) {
+                val ackForm = ev.tags.firstOrNull { it.size >= 2 && it[0] == "ack" }?.get(1)
+                if (ackForm != null) {
                     if (ownKey(ev.pubkey)) return
+                    if (ackForm != "1" && ackForm != "2") return
                     val y = ev.tags.firstOrNull { it.size >= 2 && it[0] == "y" }?.get(1)?.takeIf { isLowerHex(it, Lt2.TAG_LEN) } ?: return
-                    if (now / 1000 - ev.createdAt > 60 || !ev.verify()) return
+                    if (kotlin.math.abs(now / 1000 - ev.createdAt) > 30) return
+                    if (!(ev.pubkey in peerKeys || isAnnounced(ev.pubkey, now))) return
+                    if (!ev.verify()) return
                     synchronized(lock) { ackNotes[y] = now }
                     return
                 }
@@ -1734,7 +1733,7 @@ class Bridge(
                 }
                 val c = Lt2.parseClaim(ev) ?: return
                 if (ownKey(ev.pubkey)) return
-                if (now / 1000 - ev.createdAt > 60 || !ev.verify()) return
+                if (kotlin.math.abs(now / 1000 - ev.createdAt) > 30 || !ev.verify()) return
                 // stored whatever the key; whether it counts is decided per entry at election time
                 claims.add(c.y, Election.Claim(ev.pubkey, c.hops, c.proof), now)
             }

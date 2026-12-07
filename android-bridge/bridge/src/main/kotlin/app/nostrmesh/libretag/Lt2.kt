@@ -735,7 +735,8 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
             if (group != null && !isLowerHex(group, GROUP_BYTES)) return null
             val createdMs = ev.createdAt * 1000
             if (createdMs > nowMs + futureMaxMs) return null
-            val maxExp = minOf(createdMs, nowMs) + Lt2.COMMAND_MAX_TTL_MS
+            val maxTtlMs = if (ev.content.isEmpty()) 51 * 3600_000L else Lt2.COMMAND_MAX_TTL_MS
+            val maxExp = minOf(createdMs, nowMs) + maxTtlMs
             val exp = ev.tags.firstOrNull { it.size >= 2 && it[0] == "expiration" }?.get(1)?.toLongOrNull()?.times(1000)
             val expiresAt = minOf(exp ?: maxExp, maxExp)
             if (expiresAt <= nowMs) return null

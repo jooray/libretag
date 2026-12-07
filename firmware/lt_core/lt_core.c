@@ -1666,6 +1666,7 @@ bool lt_ack_open(const uint8_t cmd_e[32], uint32_t n, uint16_t k, const uint8_t 
 	a->hold = info & LT_ACK_HOLD;
 	a->more = (info & LT_ACK_MORE) != 0;
 	a->routed = (info & LT_ACK_ROUTED) != 0;
+	a->keep_anchor = (info & LT_ACK_KEEP_ANCHOR) != 0;
 	size_t rest = len - LT_ACK_LEN;
 	if (!a->routed) {
 		return stealth ? len == LT_ACK_STEALTH_NEAR_LEN : rest == 0;

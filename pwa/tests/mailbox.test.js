@@ -5,7 +5,7 @@ import { b64decode, bytesToHex, hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
 import {
-  ANCHOR_AHEAD, anchorCounters, anchorEntries, anchorTtlS, buildCommand, cancelEvents, keyFor, lateReport, mailboxEntries,
+  ANCHOR_AHEAD, anchorCounters, anchorEntries, anchorTtlS, buildCommand, cancelEvents, checkSlotEntries, keyFor, lateReport, mailboxEntries,
   mailboxEvents, newGroup, nextSeq, pruneAnchors, sentOf, signEntry,
 } from '../src/lib/mailbox.js';
 
@@ -198,5 +198,26 @@ describe('cancelling a command (NIP-09 with the derived mailbox keys)', () => {
     const a = newGroup(), b = newGroup();
     expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(a).not.toBe(b);
+  });
+});
+
+describe('short check window disables timed fallback (P2.7)', () => {
+  it('sets fb=0 on all timed entries when 1 <= check_s < 15, keeps fallback at >= 15', async () => {
+    const pt = buildCommand('LOST', 7);
+    const makeTag = (checkS) => ({
+      chain,
+      lastN: 200,
+      intervalMin: 15,
+      extra: { check_s: checkS },
+      anchor: { a: { n: 200, t0: NOW * 1000, vias: ['aabbccdd'] }, cands: [], lastN: 200, seen: {}, known: true },
+      positions: [pos({ n: 200, receivedAt: NOW * 1000 })],
+    });
+    const shortEntries = await checkSlotEntries(makeTag(10), pt, NOW, [['g', '0123456789abcdef']], 'LOST', NOW + 3600);
+    expect(shortEntries.length).toBeGreaterThan(0);
+    expect(shortEntries.every((e) => e.tags.some((t) => t[0] === 'fb' && t[1] === '0'))).toBe(true);
+
+    const normalEntries = await checkSlotEntries(makeTag(15), pt, NOW, [['g', '0123456789abcdef']], 'LOST', NOW + 3600);
+    expect(normalEntries.length).toBeGreaterThan(0);
+    expect(normalEntries.every((e) => !e.tags.some((t) => t[0] === 'fb' && t[1] === '0'))).toBe(true);
   });
 });

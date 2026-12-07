@@ -27,6 +27,9 @@ docs/audit-*.md
 docs/internal/board/.decision-board/
 
 # owner-only agent instructions and idea notes (not public)
+# Lean 4 build artifacts
+/formal/lean/.lake/
+
 /AGENTS.md
 /CLAUDE.md
 docs/review-*-ideas.md

@@ -1,0 +1,6 @@
+name = "libretag-formal"
+version = "0.1.0"
+defaultTargets = ["LibreTag"]
+
+[[lean_lib]]
+name = "LibreTag"

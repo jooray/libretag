@@ -877,9 +877,11 @@ class LibreTagApp : Application() {
         val needNode = via == "mesh" && nodeDirect && ack?.path != "node"
         val needNostr = via == "nostr" && ack == null
         if (needNode || needNostr) {
-            ackReport(now, n, j, now.last ?: pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x)
-            // a live ACK went out now: the tag anchors on n, so n is a candidate grid (PROTOCOL.md 2.6)
-            val sent = store.get(t.id)?.lastAck?.let { it.n == n && !it.timed } == true
+            val prevPos = now.positions.lastOrNull { it.n in 0 until n && it.via != VIA_USB_QUIET }
+            val keepAnchor = app.libretag.data.QuietPlan.shouldKeepAnchor(now, j, now.last ?: pos, prevPos, System.currentTimeMillis(), now.holdNow)
+            ackReport(now, n, j, now.last ?: pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x, keepAnchor = keepAnchor)
+            // a live ACK went out now: unless KEEP_ANCHOR was set, the tag anchors on n, so n is a candidate grid (PROTOCOL.md 2.6)
+            val sent = store.get(t.id)?.lastAck?.let { it.n == n && !it.timed && !it.keepAnchor } == true
             if (sent && ack?.let { !it.timed } != true) store.updateTracker(t.id) { cur ->
                 val before = cur.anchor
                 val after = app.libretag.data.QuietPlan.liveAckOnSecond(before, n, j, gridTime(via, receivedAtMs), r.sync) { gn, gt -> gridFor(cur, gn, gt) }
@@ -1052,13 +1054,15 @@ class LibreTagApp : Application() {
         // 0.12: the counter went back (tag-diagnosis 4.3); a boot report; the phone's clock (4.6)
         val back = !isNew && app.libretag.data.CounterGaps.counterBack((store.get(t.id) ?: t).positions, pos)
         if (via == "mesh" && r.hasFix && r.fixTime > 0 && System.currentTimeMillis() - receivedAtMs < 60_000L) noteClock(receivedAtMs - r.fixTime * 1000 - 5_000L)
-        val prevPos = (store.get(t.id) ?: t).last
+        val prevCur = store.get(t.id) ?: t
+        val prevPos = prevCur.last
         // the ACK decision comes first: the anchor needs to know whether a live ACK goes out (R1)
         val ageMs = reportAgeMs(via, receivedAtMs)
         val standing = app.libretag.data.QuietPlan.still(prevPos, pos)
         val choice = app.libretag.data.QuietPlan.ackChoice(isNew, pos.approx, t.canCommand && chainFor(t)?.canCommand == true, j,
             via == "mesh", nodeDirect, nodeRxMeta, mesh.canZeroHop, ageMs)
         val liveAck = choice.way == app.libretag.data.QuietPlan.AckWay.NODE || choice.way == app.libretag.data.QuietPlan.AckWay.NOSTR
+        var keepAnchor = false
         var upgrade = false
         val batt = r.batteryPct
         val low = r.lowBatt || (batt != null && batt <= LOW_BATT_PCT)
@@ -1160,18 +1164,29 @@ class LibreTagApp : Application() {
             // the anchor (PROTOCOL.md 2.6): never on an approximate time, never from an older report (R8)
             if ((isNew || upgrade) && !pos.approx) {
                 val gap = prevPos?.let { receivedAtMs - it.receivedAt } ?: 0L
+                val gt = gridTime(via, receivedAtMs)
+                val due = app.libretag.data.QuietPlan.dueInGap(gap, cur.holdNow, cur.reportPeriodMin * 60L)
+                val gridFn = { gn: Long, t0: Long -> gridFor(cur.copy(intervalMin = intervalMin), gn, t0) }
                 val before = anchor
-                anchor = app.libretag.data.QuietPlan.anchorAfter(anchor, n, j, gridTime(via, receivedAtMs), r.sync, liveAck,
-                    still = standing, dueInGap = app.libretag.data.QuietPlan.dueInGap(gap, cur.holdNow, cur.reportPeriodMin * 60L), x = x) { gn, gt ->
-                    gridFor(cur.copy(intervalMin = intervalMin), gn, gt)
-                }
-                if (anchor != before) logAnchor(cur.id, anchor, n - cur.lastN, if (r.sync) "sync" else if (pos.flood) "flood" else if (liveAck) "live_ack" else "report")
+                // Settle SYNC / gaps / flood / vias on the new report BEFORE deciding KEEP_ANCHOR,
+                // so a SYNC that clears cands lets KEEP_ANCHOR reactivate immediately and a gap or
+                // SYNC-miss that marks known=false triggers re-anchoring instead of keeping unknown.
+                val postReport = app.libretag.data.QuietPlan.anchorAfter(anchor, n, j, gt, r.sync, liveAck = false,
+                    still = standing, dueInGap = due, x = x, grid = gridFn)
+                keepAnchor = liveAck && app.libretag.data.QuietPlan.shouldKeepAnchor(
+                    cur.copy(anchor = postReport), j, pos, prevPos, System.currentTimeMillis(), cur.holdNow)
+                anchor = if (liveAck && !keepAnchor) {
+                    app.libretag.data.QuietPlan.anchorAfter(postReport, n, j, gt, r.sync, liveAck = true,
+                        still = standing, dueInGap = due, x = x, grid = gridFn)
+                } else postReport
+                if (anchor != before) logAnchor(cur.id, anchor, n - cur.lastN, if (r.sync) "sync" else if (pos.flood) "flood" else if (liveAck && !keepAnchor) "live_ack" else "report")
             }
-            // the last ACK: settled by SYNC in the next report, or by a note and a hello (A2)
+            // the last ACK: settled by SYNC in the next report, or by a note/keepAnchor and a hello (or routed keepAnchor) (A2)
             val lastAck = cur.lastAck?.let { a ->
                 if (!isNew || a.settled != null || n != a.n + 1) a
                 else if (r.sync) a.copy(settled = "sync")
-                else if (a.noteAt != null && j == app.libretag.proto.QuietMesh.J_NEAR) a.copy(settled = "next_zero_hop")
+                else if ((a.noteAt != null || a.keepAnchor) && j == app.libretag.proto.QuietMesh.J_NEAR) a.copy(settled = "next_zero_hop")
+                else if (a.keepAnchor && j == app.libretag.proto.QuietMesh.J_ROUTED) a.copy(settled = "next_routed")
                 else a.copy(settled = "no")
             }
             val acksNoNote = if (!isNew) cur.acksNoNote else cur.lastAck?.let { a ->
@@ -1280,7 +1295,7 @@ class LibreTagApp : Application() {
         // P9: in this order, 150 ms apart: the ACK, the command's entries, then the anchors (PROTOCOL.md 4.3)
         scope.launch {
             if (choice.way != app.libretag.data.QuietPlan.AckWay.SKIP)
-                ackReport(now, n, j, pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x, choice = choice)
+                ackReport(now, n, j, pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x, choice = choice, keepAnchor = keepAnchor)
             if (p != null) publishMailbox(now, p, timedOnly = !isNew)
             // anchors for the next reports (PROTOCOL.md 4.2), renewed as reports arrive
             if (isNew) { ownNodeAnchors(now); maintainAnchors(now) }
@@ -1890,7 +1905,7 @@ class LibreTagApp : Application() {
         }
         if (entries.isNotEmpty()) publishEntries(t, p.seq, entries.toList(), localOnly, maxExpS)
         entries.clear()
-        val view = if (localOnly) app.libretag.nostr.BridgeLookup.View.EMPTY else bridgeView(t, chain, Status.checkPlan(t)?.n)
+        val view = if (localOnly) app.libretag.nostr.BridgeLookup.View.EMPTY else bridgeView(t, chain, Status.sendGrids(t).firstOrNull()?.n)
         // 4.1: name the bridges that heard the tag; a lost tag may be anywhere, so its entries stay open
         val untimed = if (lost) app.libretag.nostr.Targets.OPEN else view.untimed(System.currentTimeMillis() / 1000)
         if (!timedOnly) for (k in 1..app.libretag.proto.QuietMesh.UNTIMED_AHEAD) {
@@ -1953,13 +1968,19 @@ class LibreTagApp : Application() {
             val g = grids.first()
             if (bridge != null) {
                 val ce = chain.cmd(LibreTag.epoch(g.n))
-                if (ce != null) {
+                val vias = g.vias.ifEmpty { listOfNotNull(chain.view(LibreTag.epoch(g.n))?.let { LibreTag.bytesToHex(LibreTag.reportTag(it, g.n, LibreTag.J_HOME)) }) }
+                val gridUntilS = minOf(untilS, g.t0 / 1000 + 25 * 3600L - 60L)
+                if (ce != null && vias.isNotEmpty()) {
                     val ks = app.libretag.proto.QuietMesh.slotKey(ce, g.n)
-                    g.offsetsS.withIndex().filter { g.t0 / 1000 + it.value + 1 > nowS + 5 }.take(BLIND_TRIES).forEach { (i, off) ->
+                    g.offsetsS.withIndex().filter {
+                        val atS = g.t0 / 1000 + it.value + 1
+                        atS > nowS + 5 && atS <= gridUntilS
+                    }.take(BLIND_TRIES).forEach { (i, off) ->
                         val k = i + 1
                         val atS = app.libretag.proto.QuietMesh.slotSendAt(g.t0 / 1000, off)
                         val tags = listOf(listOf("y", LibreTag.bytesToHex(app.libretag.proto.QuietMesh.slotCommandTag(ks, k))),
-                            listOf("v", "2"), listOf("route", "flood"), listOf("p", bridge), listOf("blind", "1"), listOf("at", atS.toString()))
+                            listOf("v", "2"), listOf("route", "flood"), listOf("p", bridge), listOf("blind", "1"), listOf("at", atS.toString())) +
+                            vias.map { listOf("via", it) }
                         out += MailboxEntry(g.n, tags, app.libretag.proto.QuietMesh.sealSlotCommand(ks, k, cmd), atS, CHECK_SLOT_TTL_S, k = k, grid = true)
                     }
                 }
@@ -2050,7 +2071,7 @@ class LibreTagApp : Application() {
      * on the relays at once, else (late) timed entries for the next slots. Never a flood.
      */
     private suspend fun ackReport(t0: Tracker, n: Long, j: Int, pos: Position, receivedAtMs: Long, viaNode: Boolean, nodeDirect: Boolean,
-                                  x: String?, choice: app.libretag.data.QuietPlan.AckChoice? = null) {
+                                  x: String?, choice: app.libretag.data.QuietPlan.AckChoice? = null, keepAnchor: Boolean = false) {
         val t = store.get(t0.id) ?: return
         if (t.lastN != n) return
         val c = choice ?: app.libretag.data.QuietPlan.ackChoice(true, pos.approx, t.canCommand, j, viaNode, nodeDirect, nodeRxMeta,
@@ -2058,9 +2079,9 @@ class LibreTagApp : Application() {
         val hold = t.holdNow
         val more = moreFor(t)
         when (c.way) {
-            app.libretag.data.QuietPlan.AckWay.NODE -> if (x == null || !nodeAckEntry(t, n, x, hold, more, receivedAtMs))
+            app.libretag.data.QuietPlan.AckWay.NODE -> if (x == null || !nodeAckEntry(t, n, x, hold, more, receivedAtMs, keepAnchor))
                 timedAcks(t, n, c.form, hold, more, receivedAtMs, "node_failed")
-            app.libretag.data.QuietPlan.AckWay.NOSTR -> if (x == null || !liveAckEntry(t, n, j, c.form, hold, more, x, receivedAtMs))
+            app.libretag.data.QuietPlan.AckWay.NOSTR -> if (x == null || !liveAckEntry(t, n, j, c.form, hold, more, x, receivedAtMs, keepAnchor))
                 timedAcks(t, n, c.form, hold, more, receivedAtMs, "relay_refused")
             app.libretag.data.QuietPlan.AckWay.TIMED -> timedAcks(t, n, c.form, hold, more, receivedAtMs, c.why)
             app.libretag.data.QuietPlan.AckWay.SKIP -> DiagLog.ev("ack", "tag" to t.id, "n" to n, "skip" to c.why)
@@ -2116,24 +2137,24 @@ class LibreTagApp : Application() {
      * bridge sends it zero-hop after 100 to 600 ms unless it heard the same Pa from another bridge first. Never
      * published: the relays carry it only when the node did not hear the copy (a live ACK entry, then).
      */
-    private suspend fun nodeAckEntry(t: Tracker, n: Long, x: String, hold: Int, more: Boolean, reportAt: Long): Boolean {
+    private suspend fun nodeAckEntry(t: Tracker, n: Long, x: String, hold: Int, more: Boolean, reportAt: Long, keepAnchor: Boolean = false): Boolean {
         val ce = chainFor(t)?.cmd(LibreTag.epoch(n)) ?: return false
         val nowS = System.currentTimeMillis() / 1000
         val form = app.libretag.proto.QuietMesh.Form.NEAR
         val tags = listOf(listOf("v", "2"), listOf("a", "1"), listOf("y", x), listOf("route", app.libretag.proto.QuietMesh.ackRoute(form)),
             listOf("expiration", (nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S).toString()))
         val ev = NostrEvent.sign(LibreTag.mailboxSk(ce, n), nowS, LibreTag.NOSTR_COMMAND_KIND, tags,
-            app.libretag.proto.QuietMesh.ackEntryContent(ce, n, 0, form, hold, more))
+            app.libretag.proto.QuietMesh.ackEntryContent(ce, n, 0, form, hold, more, keepAnchor))
         val xa = LibreTag.bytesToHex(app.libretag.proto.QuietMesh.ackTag(ce, n, 0))
         keepKey(t, ACK_SEQ, ev, nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S, nowS, n)
-        localAcks[ev.id] = app.libretag.data.AckRec(n, 0L, hold, "near", "node", timed = false, reportAt = reportAt, xa = xa)
+        localAcks[ev.id] = app.libretag.data.AckRec(n, 0L, hold, "near", "node", timed = false, reportAt = reportAt, xa = xa, keepAnchor = keepAnchor)
         DiagLog.ev("ack", "tag" to t.id, "n" to n, "xa" to xa, "form" to "near", "timed" to false, "k" to 0, "path" to "node",
-            "hold" to hold, "more" to more, "report_age_ms" to System.currentTimeMillis() - reportAt, "id" to ev.id)
+            "hold" to hold, "more" to more, "keep_anchor" to keepAnchor, "report_age_ms" to System.currentTimeMillis() - reportAt, "id" to ev.id)
         // recorded at once: a relay copy of the same report arriving before the bridge's 100 to 600 ms jitter is over
         // must not add an ACK entry for another bridge (two ACKs on air)
         store.updateTracker(t.id) { cur ->
             if (cur.lastN != n || cur.lastAck?.n == n) cur
-            else cur.copy(lastAck = app.libretag.data.AckRec(n, System.currentTimeMillis(), hold, "near", "node", timed = false, reportAt = reportAt, xa = xa))
+            else cur.copy(lastAck = app.libretag.data.AckRec(n, System.currentTimeMillis(), hold, "near", "node", timed = false, reportAt = reportAt, xa = xa, keepAnchor = keepAnchor))
         }
         toOwnNode(ev.toJson())
         // no send from the node within a few seconds (radio refused, another bridge's ACK heard first): timed entries
@@ -2178,7 +2199,7 @@ class LibreTagApp : Application() {
      * record, p the bridge of the last routed ACK) for copy 11. `p` from a receipt only within 500 ms.
      * If no bridge says it sent it within 10 s, timed entries follow.
      */
-    private suspend fun liveAckEntry(t: Tracker, n: Long, j: Int, form: app.libretag.proto.QuietMesh.Form, hold: Int, more: Boolean, x: String, reportAt: Long): Boolean {
+    private suspend fun liveAckEntry(t: Tracker, n: Long, j: Int, form: app.libretag.proto.QuietMesh.Form, hold: Int, more: Boolean, x: String, reportAt: Long, keepAnchor: Boolean = false): Boolean {
         val ce = chainFor(t)?.cmd(LibreTag.epoch(n)) ?: return false
         val nowS = System.currentTimeMillis() / 1000
         val routedForm = form == app.libretag.proto.QuietMesh.Form.ROUTED
@@ -2186,14 +2207,14 @@ class LibreTagApp : Application() {
         val tags = listOf(listOf("v", "2"), listOf("a", "1"), listOf("y", x), listOf("route", app.libretag.proto.QuietMesh.ackRoute(form))) +
             listOfNotNull(t.routedVia?.takeIf { routedForm }?.let { listOf("via", it) }) + p.map { listOf("p", it) } +
             listOf(listOf("expiration", (nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S).toString()))
-        val content = app.libretag.proto.QuietMesh.ackEntryContent(ce, n, 0, form, hold, more)
+        val content = app.libretag.proto.QuietMesh.ackEntryContent(ce, n, 0, form, hold, more, keepAnchor)
         val ev = NostrEvent.sign(LibreTag.mailboxSk(ce, n), nowS, LibreTag.NOSTR_COMMAND_KIND, tags, content)
         val xa = LibreTag.bytesToHex(app.libretag.proto.QuietMesh.ackTag(ce, n, 0))
         // Record lastAck before publishCount() (.awaitAll() across relays): a fast bridge's kind 24244
         // "ack sent" note can arrive while slower relays are still finishing their OK, and must not be
         // overwritten with noteAt = null.
         val sentAt = System.currentTimeMillis()
-        val pendingAck = app.libretag.data.AckRec(n, sentAt, hold, form.wire, "nostr", reportAt = reportAt, xa = xa)
+        val pendingAck = app.libretag.data.AckRec(n, sentAt, hold, form.wire, "nostr", reportAt = reportAt, xa = xa, keepAnchor = keepAnchor)
         var prevAck: app.libretag.data.AckRec? = null
         store.updateTracker(t.id) { cur ->
             prevAck = cur.lastAck
@@ -2202,7 +2223,7 @@ class LibreTagApp : Application() {
         keepKey(t, ACK_SEQ, ev, nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S, nowS, n)
         val ok = relays.publishCount(ev.toJson(), app.libretag.nostr.RelayPool.ONCE)
         DiagLog.ev("ack", "tag" to t.id, "n" to n, "xa" to xa, "form" to form.wire, "timed" to false, "k" to 0, "path" to "nostr",
-            "p" to p.firstOrNull()?.take(16), "hold" to hold, "more" to more, "report_age_ms" to System.currentTimeMillis() - reportAt,
+            "p" to p.firstOrNull()?.take(16), "hold" to hold, "more" to more, "keep_anchor" to keepAnchor, "report_age_ms" to System.currentTimeMillis() - reportAt,
             "id" to ev.id, "relays_ok" to ok)
         if (ok == 0) {
             var gotNote = false
@@ -2269,6 +2290,7 @@ class LibreTagApp : Application() {
             val atS = app.libretag.proto.QuietMesh.slotSendAt(g.t0 / 1000, g.offsetsS[k - 1])
             val xa = LibreTag.bytesToHex(app.libretag.proto.QuietMesh.ackTag(ce, n, k))
             val vias = g.vias.ifEmpty { listOfNotNull(chain.view(LibreTag.epoch(g.n))?.let { LibreTag.bytesToHex(LibreTag.reportTag(it, g.n, LibreTag.J_HOME)) }) }
+            if (vias.isEmpty()) continue
             val exp = atS + app.libretag.proto.QuietMesh.ACK_TIMED_TTL_S
             val tags = listOf(listOf("v", "2"), listOf("a", "1"), listOf("y", xa), listOf("route", app.libretag.proto.QuietMesh.ackRoute(form)),
                 listOf("at", atS.toString())) + vias.map { listOf("via", it) } + listOf(listOf("expiration", exp.toString()))

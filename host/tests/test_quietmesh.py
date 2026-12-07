@@ -82,9 +82,10 @@ def test_acks_valid():
     for a in V["acks"]["valid"]:
         pa = bytes.fromhex(a["pa"])
         assert len(pa) == 13 and pa[:4].hex() == a["tag"]
-        assert q.ack_seal(CE, a["n"], a["k"], a["hold"], a["more"]) == pa
+        ka = bool(a.get("keep_anchor", False))
+        assert q.ack_seal(CE, a["n"], a["k"], a["hold"], a["more"], a["routed"], ka) == pa
         got = q.ack_open(CE, a["n"], a["k"], pa)
-        assert got == q.Ack(a["hold"], a["more"], False)
+        assert got == q.Ack(a["hold"], a["more"], a["routed"], ka)
         assert channel_unwrap(bytes.fromhex(a["channel_payload"])) == pa
         raw = bytes.fromhex(a["packet"])
         assert len(raw) == 21 and raw[0] == 0x1A and raw[1] == 0x40

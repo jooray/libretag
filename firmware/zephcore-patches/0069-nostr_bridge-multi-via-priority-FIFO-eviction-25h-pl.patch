@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Mon, 7 Dec 2026 13:53:39 +0100
+Subject: [PATCH 69/70] nostr_bridge: multi-via, priority FIFO eviction, 25h
+ plausibility, ACK-first order, multi-e delete
+
+---
+ zephcore/app/BridgeMesh.cpp | 251 ++++++++++++++++++++++++------------
+ zephcore/app/BridgeMesh.h   |  17 ++-
+ 2 files changed, 177 insertions(+), 91 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index e1e2ae9..fa7107c 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -52,7 +52,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	  _cfg(nullptr), _rtc(&rtc),
+ 	  _last_snr(0.0f), _last_rssi(0.0f),
+ 	  _last_announce_ms(0), _announced_once(false),
+-	  _dedup_pos(0), _onair_pos(0), _sref_pos(0), _done_pos(0)
++	  _dedup_pos(0), _onair_pos(0), _mb_seq(0), _sref_pos(0), _done_pos(0)
+ {
+ 	memset(&_stats, 0, sizeof(_stats));
+ 	memset(_dedup_ids, 0, sizeof(_dedup_ids));
+@@ -169,7 +169,8 @@ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 
+ bool BridgeMesh::sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 				 const uint8_t *inner, size_t inner_len,
+-				 const uint8_t *path, uint8_t hops, uint8_t hash_size)
++				 const uint8_t *path, uint8_t hops, uint8_t hash_size,
++				 uint32_t delay_ms)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+@@ -183,13 +184,13 @@ bool BridgeMesh::sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 	pkt->payload_len = (uint16_t)plen;
+ 	pkt->setPathHashSizeAndCount(hash_size, hops);
+ 	memcpy(pkt->path, path, path_bytes);
+-	sendPacket(pkt, 0, 0);
++	sendPacket(pkt, 0, delay_ms);
+ 	return true;
+ }
+ 
+ bool BridgeMesh::sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 				  const uint8_t *inner, size_t inner_len,
+-				  const char *scope)
++				  const char *scope, uint32_t delay_ms)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+@@ -210,7 +211,7 @@ bool BridgeMesh::sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 	} else {
+ 		pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD;
+ 	}
+-	sendPacket(pkt, 0, 0);
++	sendPacket(pkt, 0, delay_ms);
+ 	return true;
+ }
+ 
+@@ -410,31 +411,38 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			break;
+ 		}
+ 
+-		for (size_t i = 0; i < MB_CAP; i++) {
+-			MailboxEntry &e = _mb[i];
+-			if (!e.used || e.sent) continue;
+-			if (now > 0 && e.expires_ts > 0 && now > e.expires_ts) {
+-				e.used = false;
+-				continue;
+-			}
+-			bool match_y = false;
+-			for (uint8_t k = 0; k < e.y_count; k++) {
+-				if (memcmp(e.y_tags[k], inner, 4) == 0) {
+-					match_y = true;
+-					break;
++		/* Two passes: ACKs first, then commands 300 ms AFTER the ACK's scheduled TX delay (PROTOCOL.md 4.3) */
++		int32_t max_ack_delay = -1;
++		for (int pass = 0; pass < 2; pass++) {
++			for (size_t i = 0; i < MB_CAP; i++) {
++				MailboxEntry &e = _mb[i];
++				if (!e.used || e.sent) continue;
++				if ((pass == 0) != e.is_ack) continue;
++				if (now > 0 && e.expires_ts > 0 && now > e.expires_ts) {
++					e.used = false;
++					continue;
+ 				}
+-			}
+-			if (!match_y) continue;
+-			if (!lt_bridge_commit_check(e.author_pk, inner, inner_len)) continue;
++				bool match_y = false;
++				for (uint8_t k = 0; k < e.y_count; k++) {
++					if (memcmp(e.y_tags[k], inner, 4) == 0) {
++						match_y = true;
++						break;
++					}
++				}
++				if (!match_y) continue;
++				if (!lt_bridge_commit_check(e.author_pk, inner, inner_len)) continue;
+ 
+-			if (!lk->pk_locked) {
+-				memcpy(lk->pk, e.author_pk, 32);
+-				lk->pk_locked = true;
+-				_stats.mb_locks++;
+-			}
++				if (!lk->pk_locked) {
++					memcpy(lk->pk, e.author_pk, 32);
++					lk->pk_locked = true;
++					_stats.mb_locks++;
++				}
+ 
+-			if (!e.has_at) {
+-				executeMailboxEntry(e, *lk);
++				if (!e.has_at) {
++					uint32_t cmd_delay = (pass == 1 && max_ack_delay >= 0) ? ((uint32_t)max_ack_delay + 300u) : 0u;
++					int32_t d = executeMailboxEntry(e, *lk, cmd_delay);
++					if (pass == 0 && d > max_ack_delay) max_ack_delay = d;
++				}
+ 			}
+ 		}
+ 		uint32_t na = 0;
+@@ -541,21 +549,33 @@ void BridgeMesh::onLiveReportAnswer(const uint8_t x[4], uint32_t now)
+ 	}
+ }
+ 
+-void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
++bool BridgeMesh::authorHasLock(const uint8_t pk[32]) const
+ {
+-	if (!_cfg) return;
+-	if (!e.is_ack && !_cfg->lt2_open && !e.has_target_p) return;
+-	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
++	for (size_t i = 0; i < LOCK_CAP; i++) {
++		if (_locks[i].used && _locks[i].pk_locked && memcmp(_locks[i].pk, pk, 32) == 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
++int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t cmd_delay_ms)
++{
++	if (!_cfg) return -1;
++	if (!e.is_ack && !_cfg->lt2_open && !e.has_target_p) return -1;
++	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return -1;
+ 
+ 	uint32_t now = nowUnix();
+-	/* For a DIRECT arrival (j=11 routed copy), resolve the stored path from `via` (PROTOCOL.md 4.3). */
++	/* For a DIRECT arrival (j=11 routed copy), resolve the stored path from any `via` (PROTOCOL.md 4.3). */
+ 	PathLock *path_lk = &lk;
+-	if (!lk.has_path && e.has_via) {
+-		for (size_t i = 0; i < LOCK_CAP; i++) {
+-			if (_locks[i].used && _locks[i].has_path &&
+-			    memcmp(_locks[i].x, e.via, 4) == 0) {
+-				path_lk = &_locks[i];
+-				break;
++	if (!lk.has_path && e.via_count > 0) {
++		for (size_t i = 0; i < LOCK_CAP && path_lk == &lk; i++) {
++			if (!_locks[i].used || !_locks[i].has_path) continue;
++			for (uint8_t v = 0; v < e.via_count; v++) {
++				if (memcmp(_locks[i].x, e.vias[v], 4) == 0) {
++					path_lk = &_locks[i];
++					break;
++				}
+ 			}
+ 		}
+ 	}
+@@ -575,7 +595,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	lt_plan_out_t po = lt_bridge_plan(&pi);
+ 	if (po.how == LT_BPLAN_SKIP) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x skipped by plan", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+-		return;
++		return -1;
+ 	}
+ 
+ 	const uint8_t *tx_buf = e.payload;
+@@ -587,6 +607,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		if (po.how == LT_BPLAN_PATH) {
+ 			/* E-7c: 2 s claim round before transmitting a routed ACK */
+ 			if (po.need_claim_round) {
++				bool queued = false;
+ 				for (size_t i = 0; i < PACK_CAP; i++) {
+ 					if (!_pack[i].used) {
+ 						_pack[i].used = true;
+@@ -599,15 +620,17 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 						_pack[i].hops = path_lk->hops;
+ 						memcpy(_pack[i].tag_path, path_lk->tag_path, sizeof(_pack[i].tag_path));
+ 						memcpy(_pack[i].rev_path, path_lk->rev_path, sizeof(_pack[i].rev_path));
++						queued = true;
+ 						break;
+ 					}
+ 				}
++				if (!queued) return -1;
+ 				if (now > 0) path_lk->heard_ts = now;
+ 				e.sent = true;
+-				return;
++				return 2000;
+ 			}
+ 			size_t rlen = lt_ack_routed(pa, path_lk->hash_size, path_lk->tag_path, path_lk->hops, routed_buf);
+-			if (!rlen) return;
++			if (!rlen) return -1;
+ 			tx_buf = routed_buf;
+ 			tx_len = rlen;
+ 		} else {
+@@ -619,21 +642,25 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	if (onairSeen(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x already on air", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+ 		e.sent = true;
+-		return;
++		return -1;
+ 	}
+ 
+ 	bool ok = false;
++	uint32_t tx_delay_ms = 0u;
+ 	if (po.how == LT_BPLAN_ZERO_HOP) {
+-		/* PROTOCOL.md 4.3: near ACK waits 100-600 ms so the tag is in RX and peer bridges hear it */
+-		uint32_t delay_ms = e.is_ack ? (150u + (sys_rand32_get() % 350u)) : 0u;
+-		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, delay_ms);
++		/* PROTOCOL.md 4.3: live near ACK waits 150-499 ms jitter; timed near ACK goes at 0 ms;
++		 * commands after an ACK wait cmd_delay_ms (ack_delay + 300 ms) so the MORE ACK arrives first. */
++		tx_delay_ms = e.is_ack ? (e.has_at ? 0u : (150u + (sys_rand32_get() % 350u))) : cmd_delay_ms;
++		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tx_delay_ms);
+ 	} else if (po.how == LT_BPLAN_PATH) {
++		tx_delay_ms = e.is_ack ? 0u : cmd_delay_ms;
+ 		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len,
+-				     path_lk->rev_path, path_lk->hops, path_lk->hash_size);
++				     path_lk->rev_path, path_lk->hops, path_lk->hash_size, tx_delay_ms);
+ 		if (ok && now > 0) path_lk->heard_ts = now; /* R33: renew 48 h TTL on use */
+ 	} else if (po.how == LT_BPLAN_FLOOD) {
++		tx_delay_ms = cmd_delay_ms;
+ 		const char *scope = lk.reply_scoped ? lk.reply_scope : nullptr;
+-		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope);
++		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope, tx_delay_ms);
+ 	}
+ 
+ 	bridge_diag("LT %s y=%02x%02x%02x%02x how=%d ok=%d", e.is_ack ? "ack" : "cmd",
+@@ -662,7 +689,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 			for (size_t i = 0; i < FB_CAP; i++) {
+ 				if (!_fb[i].used) {
+ 					_fb[i].used = true;
+-					_fb[i].due_ms = k_uptime_get() + 12000;
++					_fb[i].due_ms = k_uptime_get() + (int64_t)tx_delay_ms + 12000;
+ 					memcpy(_fb[i].pc, tx_buf, LT_CMD_P_LEN);
+ 					_fb[i].pc_len = LT_CMD_P_LEN;
+ 					_fb[i].has_group = e.has_group;
+@@ -675,7 +702,9 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 				}
+ 			}
+ 		}
++		return (int32_t)tx_delay_ms;
+ 	}
++	return -1;
+ }
+ 
+ void BridgeMesh::handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len)
+@@ -911,8 +940,15 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		p += 2;
+ 		if (strncmp(p, "y\",\"", 4) == 0 && e.y_count < 5) {
+ 			if (lt_hex_decode(p + 4, e.y_tags[e.y_count], 4)) e.y_count++;
+-		} else if (strncmp(p, "via\",\"", 6) == 0) {
+-			if (lt_hex_decode(p + 6, e.via, 4)) e.has_via = true;
++		} else if (strncmp(p, "via\",\"", 6) == 0 && e.via_count < 3) {
++			uint8_t v[4];
++			if (lt_hex_decode(p + 6, v, 4)) {
++				bool dup = false;
++				for (uint8_t k = 0; k < e.via_count; k++) {
++					if (memcmp(e.vias[k], v, 4) == 0) { dup = true; break; }
++				}
++				if (!dup) memcpy(e.vias[e.via_count++], v, 4);
++			}
+ 		} else if (strncmp(p, "at\",\"", 5) == 0) {
+ 			e.at_ts = (uint32_t)strtoul(p + 5, NULL, 10);
+ 			e.has_at = (e.at_ts > 0);
+@@ -941,6 +977,26 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	/* Drop timed entries belonging to an already-closed command group */
+ 	if (e.has_at && e.has_group && isGroupDone(e.group)) return;
+ 
++	/* P2.11: timed entries must carry at least one `via`, not be stale (> 60 s past),
++	 * and lie within [-60 s, +25 h] of a matching locked `via`. */
++	if (e.has_at) {
++		if (e.via_count == 0) return;
++		if (now > 0) {
++			if (now > e.at_ts + 60u) return;
++			for (uint8_t v = 0; v < e.via_count; v++) {
++				for (size_t j = 0; j < LOCK_CAP; j++) {
++					if (!_locks[j].used || !_locks[j].pk_locked) continue;
++					if (memcmp(_locks[j].pk, e.author_pk, 32) != 0) continue;
++					if (memcmp(_locks[j].x, e.vias[v], 4) == 0 && _locks[j].heard_ts > 0 &&
++					    (e.at_ts > _locks[j].heard_ts + 25u * 3600u ||
++					     e.at_ts + 60u < _locks[j].heard_ts)) {
++						return;
++					}
++				}
++			}
++		}
++	}
++
+ 	/* Branch A: empty-content anchor -> store compactly in _anchors[], deduped by pk */
+ 	if (content_len == 0) {
+ 		AnchorEntry *slot = nullptr;
+@@ -1001,20 +1057,26 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	}
+ 	e.payload_len = (uint8_t)dlen;
+ 
+-	/* Pick unused / sent / expired slot, else evict the earliest-expiring entry */
++	/* Priority + FIFO eviction (PROTOCOL.md 4 & Lean evictOnePriority_keeps_owner):
++	 * prefer unused/sent/expired slots, then oldest unlocked (spam) entry, else oldest entry. */
++	e.seq = ++_mb_seq;
+ 	MailboxEntry *slot = nullptr;
+-	MailboxEntry *oldest = &_mb[0];
++	MailboxEntry *oldest_unlocked = nullptr;
++	MailboxEntry *oldest_any = &_mb[0];
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		bool expired = (now > 0 && _mb[i].expires_ts > 0 && now >= _mb[i].expires_ts);
+ 		if (!_mb[i].used || _mb[i].sent || expired) {
+ 			slot = &_mb[i];
+ 			break;
+ 		}
+-		if (_mb[i].expires_ts < oldest->expires_ts) {
+-			oldest = &_mb[i];
++		if (_mb[i].seq < oldest_any->seq) oldest_any = &_mb[i];
++		if (!authorHasLock(_mb[i].author_pk)) {
++			if (!oldest_unlocked || _mb[i].seq < oldest_unlocked->seq) {
++				oldest_unlocked = &_mb[i];
++			}
+ 		}
+ 	}
+-	if (!slot) slot = oldest;
++	if (!slot) slot = oldest_unlocked ? oldest_unlocked : oldest_any;
+ 	*slot = e;
+ 
+ 	/* Count active anchors + unsent mailbox entries */
+@@ -1053,15 +1115,18 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 
+ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ {
+-	const char *p = strstr(tags_json, "[\"e\",\"");
+-	if (!p) return;
+-	uint8_t eid[32];
+-	if (!lt_hex_decode(p + 6, eid, 32)) return;
+-	for (size_t i = 0; i < MB_CAP; i++) {
+-		if (_mb[i].used && !_mb[i].sent &&
+-		    memcmp(_mb[i].ev_id, eid, 32) == 0 &&
+-		    memcmp(_mb[i].author_pk, pk, 32) == 0) {
+-			_mb[i].used = false;
++	/* Handle ALL ["e","<64hex>"] tags in a NIP-09 deletion event (PROTOCOL.md 4) */
++	const char *p = tags_json;
++	while ((p = strstr(p, "[\"e\",\"")) != NULL) {
++		p += 6;
++		uint8_t eid[32];
++		if (!lt_hex_decode(p, eid, 32)) continue;
++		for (size_t i = 0; i < MB_CAP; i++) {
++			if (_mb[i].used && !_mb[i].sent &&
++			    memcmp(_mb[i].ev_id, eid, 32) == 0 &&
++			    memcmp(_mb[i].author_pk, pk, 32) == 0) {
++				_mb[i].used = false;
++			}
+ 		}
+ 	}
+ }
+@@ -1169,28 +1234,44 @@ void BridgeMesh::tick()
+ 		}
+ 	}
+ 
+-	/* 2. Fire due timed 4244 entries */
++	/* 2. Fire due timed 4244 entries (ACKs first, then commands 300 ms AFTER the ACK delay) */
+ 	if (now > 0) {
+-		for (size_t i = 0; i < MB_CAP; i++) {
+-			MailboxEntry &e = _mb[i];
+-			if (!e.used || e.sent) continue;
+-			if (e.expires_ts > 0 && now >= e.expires_ts) {
+-				e.used = false;
+-				continue;
+-			}
+-			if (!e.has_at) continue;
+-			if (now < e.at_ts) continue;
+-			if (now > e.at_ts + 20u) {
+-				e.sent = true; /* missed window */
+-				continue;
+-			}
+-			if (e.has_via) {
+-				for (size_t j = 0; j < LOCK_CAP; j++) {
+-					if (_locks[j].used && _locks[j].pk_locked &&
+-					    memcmp(_locks[j].pk, e.author_pk, 32) == 0 &&
+-					    memcmp(_locks[j].x, e.via, 4) == 0) {
+-						executeMailboxEntry(e, _locks[j]);
+-						break;
++		int32_t max_ack_delay = -1;
++		for (int pass = 0; pass < 2; pass++) {
++			for (size_t i = 0; i < MB_CAP; i++) {
++				MailboxEntry &e = _mb[i];
++				if (!e.used || e.sent) continue;
++				if ((pass == 0) != e.is_ack) continue;
++				if (e.expires_ts > 0 && now >= e.expires_ts) {
++					e.used = false;
++					continue;
++				}
++				if (!e.has_at) continue;
++				if (now < e.at_ts) continue;
++				if (now > e.at_ts + 20u) {
++					e.sent = true; /* missed window */
++					continue;
++				}
++				if (e.via_count > 0) {
++					bool matched = false;
++					for (size_t j = 0; j < LOCK_CAP && !matched; j++) {
++						if (!_locks[j].used || !_locks[j].pk_locked) continue;
++						if (memcmp(_locks[j].pk, e.author_pk, 32) != 0) continue;
++						for (uint8_t v = 0; v < e.via_count; v++) {
++							if (memcmp(_locks[j].x, e.vias[v], 4) == 0) {
++								if (_locks[j].heard_ts > 0 &&
++								    (e.at_ts > _locks[j].heard_ts + 25u * 3600u ||
++								     e.at_ts + 60u < _locks[j].heard_ts)) {
++									e.sent = true; /* P2.11: outside [-60 s, +25 h] plausibility window */
++								} else {
++									uint32_t cmd_delay = (pass == 1 && max_ack_delay >= 0) ? ((uint32_t)max_ack_delay + 300u) : 0u;
++									int32_t d = executeMailboxEntry(e, _locks[j], cmd_delay);
++									if (pass == 0 && d > max_ack_delay) max_ack_delay = d;
++								}
++								matched = true;
++								break;
++							}
++						}
+ 					}
+ 				}
+ 			}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 1b89152..9b59221 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -58,7 +58,7 @@ class BridgeMesh : public Dispatcher {
+ 	static constexpr size_t DEDUP_CAP = 256;
+ 	static constexpr size_t ONAIR_CAP = 64;
+ #else
+-	static constexpr size_t DEDUP_CAP = 128;
++	static constexpr size_t DEDUP_CAP = 96;
+ 	static constexpr size_t ONAIR_CAP = 32;
+ #endif
+ 	uint8_t _dedup_ids[DEDUP_CAP][16];
+@@ -82,7 +82,6 @@ class BridgeMesh : public Dispatcher {
+ 		bool is_ack;
+ 		bool fb_allowed;
+ 		bool has_at;
+-		bool has_via;
+ 		bool has_target_p;
+ 		bool sent;
+ 		lt_mb_route_t route;
+@@ -91,11 +90,13 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t target_p[32];
+ 		uint8_t y_count;
+ 		uint8_t y_tags[5][4];
+-		uint8_t via[4];
++		uint8_t via_count;
++		uint8_t vias[3][4];
+ 		uint8_t group[8];
+ 		bool has_group;
+ 		uint32_t at_ts;
+ 		uint32_t expires_ts;
++		uint32_t seq;
+ 		uint8_t payload[32];
+ 		uint8_t payload_len;
+ 	};
+@@ -108,6 +109,7 @@ class BridgeMesh : public Dispatcher {
+ #endif
+ 	AnchorEntry _anchors[ANCHOR_CAP];
+ 	MailboxEntry _mb[MB_CAP];
++	uint32_t _mb_seq;
+ 
+ 	/* Key locks & heard report paths */
+ 	struct PathLock {
+@@ -212,14 +214,17 @@ class BridgeMesh : public Dispatcher {
+ 				uint32_t delay_ms = 0);
+ 	bool sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 			     const uint8_t *inner, size_t inner_len,
+-			     const uint8_t *path, uint8_t hops, uint8_t hash_size);
++			     const uint8_t *path, uint8_t hops, uint8_t hash_size,
++			     uint32_t delay_ms = 0);
+ 	bool sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 			      const uint8_t *inner, size_t inner_len,
+-			      const char *scope);
++			      const char *scope, uint32_t delay_ms = 0);
+ 
+ 	void publishAnnouncement(bool radio_up);
+ 	void publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x);
+-	void executeMailboxEntry(MailboxEntry &e, PathLock &lk);
++	/** Returns scheduled TX delay in ms (>= 0), or -1 if skipped / failed. */
++	int32_t executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t cmd_delay_ms = 0);
++	bool authorHasLock(const uint8_t pk[32]) const;
+ 	const char *resolveReplyScope(const Packet *pkt, bool is_direct) const;
+ 
+ protected:

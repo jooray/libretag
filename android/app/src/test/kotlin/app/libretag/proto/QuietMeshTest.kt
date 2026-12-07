@@ -73,11 +73,14 @@ class QuietMeshTest {
             val k = o["k"]!!.jsonPrimitive.int
             val hold = o["hold"]!!.jsonPrimitive.int
             val more = o["more"]!!.jsonPrimitive.boolean
+            val routed = o["routed"]!!.jsonPrimitive.boolean
+            val keepAnchor = o["keep_anchor"]?.jsonPrimitive?.boolean ?: false
             assertArrayEquals(h(o, "tag"), QuietMesh.ackTag(ce, n, k))
-            val pa = QuietMesh.ackSeal(ce, n, k, hold, more)
+            val pa = QuietMesh.ackSeal(ce, n, k, hold, more, routed, keepAnchor)
             assertArrayEquals(h(o, "pa"), pa)
             val back = QuietMesh.ackOpen(ce, n, k, pa)!!
-            assertEquals(hold, back.hold); assertEquals(more, back.more); assertFalse(back.routed)
+            assertEquals(hold, back.hold); assertEquals(more, back.more); assertEquals(routed, back.routed)
+            assertEquals(keepAnchor, back.keepAnchor)
         }
         for (e in a["invalid"]!!.jsonArray) {
             val o = e.jsonObject

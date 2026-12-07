@@ -116,6 +116,20 @@ describe('slots of the anchor (0.10.0): two times', () => {
     // the interval inferred from next_in is the report period: divided by report_every
     expect(intervalMinOf(tag([p], { extra: { report_every: 3 } }))).toBe(60);
     expect(reportEveryOf(tag([p], { extra: { report_every: 'x' } }))).toBe(1);
+    // honest schedule display: unconfirmed candidate hides checkPlan & marks scheduleUnknown
+    const ambig = tag([p], { lastN: 202, intervalMin: 60, anchor: { ...anchor, cands: [{ n: 202, t0: NOW - 30_000 }] } });
+    expect(checkPlan(ambig, NOW)).toBeNull();
+    expect(scheduleUnknown(ambig, NOW)).toBe(true);
+    // NEAR tag with live ACK waits for hold + period + 30 min before SILENT
+    const nearAcked = tag([pos({ n: 205, j: 9, receivedAt: NOW - 4 * HOUR })], {
+      lastN: 205, intervalMin: 60, lastAck: { n: 205, at: NOW - 4 * HOUR, hold: 4, form: 'near', live: true },
+    });
+    expect(statusOf(nearAcked, NOW).kind).toBe('OK');
+    // modeUntil expiry returns nextAt on the IDLE schedule
+    const ended = tag([pos({ n: 206, mode: 'LOST', nextInS: 600, receivedAt: NOW - 2 * HOUR })], {
+      lastN: 206, intervalMin: 60, modeUntil: NOW - 60_000,
+    });
+    expect(nextAt(ended, NOW)).toBe(NOW - 60_000 + HOUR);
   });
   it('a parked tag says so', () => {
     const t = tag([q({ quietReason: 'parked' })], { lastN: 201, intervalMin: 60 });

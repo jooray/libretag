@@ -36,11 +36,11 @@ for c in v["copies"]:
                  f"{arr(path, 4)}, {arr(x['p'])}, {arr(pk.hex(), 64)}, {len(pk)}, {x['header']}}},")
 o.append("};")
 # acks
-o.append("struct qack { uint32_t n; uint16_t k; uint8_t hold, more, routed; uint8_t tag[4]; uint8_t pa[13];"
+o.append("struct qack { uint32_t n; uint16_t k; uint8_t hold, more, routed, keep_anchor; uint8_t tag[4]; uint8_t pa[13];"
          " uint8_t chan[19]; uint8_t packet[21]; uint8_t stealth[19]; };")
 o.append("static const struct qack QV_ACKS[] = {")
 for a in v["acks"]["valid"]:
-    o.append(f"\t{{{a['n']}, {a['k']}, {a['hold']}, {int(a['more'])}, {int(a['routed'])}, {arr(a['tag'])}, {arr(a['pa'])}, "
+    o.append(f"\t{{{a['n']}, {a['k']}, {a['hold']}, {int(a['more'])}, {int(a['routed'])}, {int(a.get('keep_anchor', False))}, {arr(a['tag'])}, {arr(a['pa'])}, "
              f"{arr(a['channel_payload'])}, {arr(a['packet'])}, {arr(a['stealth'])}}},")
 o.append("};")
 o.append("struct qbad { uint32_t n; uint16_t k; uint8_t len; uint8_t dg[24]; const char *why; };")

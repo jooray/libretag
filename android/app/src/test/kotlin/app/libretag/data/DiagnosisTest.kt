@@ -97,6 +97,13 @@ class DiagnosisTest {
         assertEquals(Cause.UNKNOWN, cause(old))
         // the console said quiet = owner
         assertEquals(Cause.WITH_YOU, cause(silent().copy(health = TagHealth(at = now - 5 * min, quiet = "owner"))))
+        // a requested console advert (not in bleBoots) also proves the tag is with the owner (suppresses false SILENT)
+        val askedConsole = silent().copy(bleSight = BleSightRec(now - 5 * min, "console", -55))
+        assertEquals(Cause.WITH_YOU, cause(askedConsole))
+        assertEquals(Level.CALM, diag(askedConsole)!!.level)
+        // an unrequested console advert (recorded in bleBoots) still classifies as RESTARTED_HERE
+        val bootConsole = silent().copy(bleSight = BleSightRec(now - 5 * min, "console", -55), bleBoots = listOf(now - 5 * min))
+        assertEquals(Cause.RESTARTED_HERE, cause(bootConsole))
     }
 
     @Test fun restarts() {

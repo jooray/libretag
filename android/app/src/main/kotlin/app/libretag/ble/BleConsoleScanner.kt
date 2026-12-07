@@ -84,7 +84,11 @@ class BleConsoleScanner(private val app: LibreTagApp) {
         app.store.get(id)?.let { cur ->
             val asked = app.bleWake.asked(id)
             val next = BleBoots.onAdvert(cur, "console", salt, r.rssi, now, asked)
-            if (next !== cur) { app.store.updateTracker(id) { BleBoots.onAdvert(it, "console", salt, r.rssi, now, asked) }; app.diagContextVersion.value++ }
+            if (next !== cur) {
+                app.store.updateTracker(id) { BleBoots.onAdvert(it, "console", salt, r.rssi, now, asked) }
+                app.diagContextVersion.value++
+                if (cur.silentAlerted) app.checkSilence()
+            }
         }
         val prev = _seen.value[id]
         _seen.value = _seen.value + (id to BleSeen(id, r.device, BleConsole.leftSeconds(p), r.rssi, now))

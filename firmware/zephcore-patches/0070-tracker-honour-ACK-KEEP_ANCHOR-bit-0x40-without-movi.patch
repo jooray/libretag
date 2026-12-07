@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Mon, 7 Dec 2026 13:53:39 +0100
+Subject: [PATCH 70/70] tracker: honour ACK KEEP_ANCHOR bit (0x40) without
+ moving valid anchor
+
+---
+ zephcore/src/main_tracker.cpp | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index a88717e..f8c5f83 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -3797,7 +3797,8 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 		return true;
+ 	}
+ 	ev_link_changed(was);
+-	LOG_INF("%s ACK for n=%u k=%u hold %u%s", a.routed ? "routed" : "near", n_report, k, a.hold, a.more ? " more" : "");
++	LOG_INF("%s ACK for n=%u k=%u hold %u%s%s", a.routed ? "routed" : "near", n_report, k, a.hold,
++		a.more ? " more" : "", a.keep_anchor ? " keep" : "");
+ 	if (a.routed) {
+ 		path_t_s = uptime_s();
+ 		path_t_ok = true;
+@@ -3830,7 +3831,10 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	rp.dm_due = false; /* R27: the low-battery report was ACKed: no DM */
+ 	k_timer_stop(&decide_tmr);
+ 	k_timer_stop(&retx_timer);
+-	sched_window_ack(n_report, rp.t_first);
++	/* 0.10.7: KEEP_ANCHOR (0x40) confirms link & resets hold without moving an already valid anchor */
++	if (!a.keep_anchor || !sched.anchor.valid) {
++		sched_window_ack(n_report, rp.t_first);
++	}
+ 	if (rp.extras || rp.wifi_pkt) {
+ 		/* LOST packets by the route the ACK came */
+ 		txq_reset();

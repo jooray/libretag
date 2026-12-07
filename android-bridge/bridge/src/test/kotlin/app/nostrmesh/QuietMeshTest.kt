@@ -349,17 +349,68 @@ class QuietMeshTest {
 
     @Test
     fun routedAckSkippedOnAnotherBridgesAckSentNote() = runTest {
-        val g = rig()
+        val peerSk = testKey(600)
+        val peerPk = testPub(600).hex()
+        val g = rig(BridgeConfig(peers = listOf(peerPk)))
         val p = Synth.report(806)
         val y = Lt2.tag(p)
         g.b.hear(p, hops1)
         runCurrent()
         g.b.onRelayEvent(ackEntry(g.nowS(), y, both, "direct").toJson())
         runCurrent()
-        val other = NostrEvent.sign(testKey(600), g.nowS(), Lt2.KIND_CLAIM, listOf(listOf("y", y), listOf("ack", "1"), listOf("e", "00".repeat(32))), "")
+        // An unannounced stranger cannot suppress the routed ACK
+        val stranger = NostrEvent.sign(testKey(601), g.nowS(), Lt2.KIND_CLAIM, listOf(listOf("y", y), listOf("ack", "1"), listOf("e", "00".repeat(32))), "")
+        g.b.onRelayEvent(stranger.toJson())
+        // A known peer bridge's fresh "ack sent" note cancels it
+        val other = NostrEvent.sign(peerSk, g.nowS(), Lt2.KIND_CLAIM, listOf(listOf("y", y), listOf("ack", "1"), listOf("e", "00".repeat(32))), "")
         g.b.onRelayEvent(other.toJson())
         advanceUntilIdle()
         assertEquals(0, g.m.sent.size)
+    }
+
+    @Test
+    fun unannouncedStrangerAckNoteDoesNotCancelRoutedAck() = runTest {
+        val g = rig()
+        val p = Synth.report(8061)
+        val y = Lt2.tag(p)
+        g.b.hear(p, hops1)
+        runCurrent()
+        g.b.onRelayEvent(ackEntry(g.nowS(), y, both, "direct").toJson())
+        runCurrent()
+        val stranger = NostrEvent.sign(testKey(601), g.nowS(), Lt2.KIND_CLAIM, listOf(listOf("y", y), listOf("ack", "1"), listOf("e", "00".repeat(32))), "")
+        g.b.onRelayEvent(stranger.toJson())
+        advanceUntilIdle()
+        assertEquals(1, g.m.sent.size)
+    }
+
+    @Test
+    fun doneClaimWithoutUntimedGroupYCannotCloseGroup() = runTest {
+        val peerSk = testKey(602)
+        val peerPk = testPub(602).hex()
+        val g = rig(BridgeConfig(peers = listOf(peerPk)))
+        val viaRep = Synth.report(8062)
+        val viaX = Lt2.tag(viaRep)
+        g.b.hear(viaRep, direct)
+        runCurrent()
+        val grp = "aa11223344556677"
+        val atS = g.nowS() + 60
+        // Timed command in group grp with NO untimed entry naming bogusX
+        val cmdEv = cmdEntry(g.nowS(), listOf("c0de6030"), "near", pcN(60), g = grp, at = atS, via = viaX)
+        g.b.onRelayEvent(cmdEv.toJson())
+        runCurrent()
+        // Forged/legacy done claim citing a report x that is NOT a y of any untimed entry of grp
+        val bogusRep = Synth.report(8063)
+        val bogusX = Lt2.tag(bogusRep)
+        g.b.hear(bogusRep, direct)
+        runCurrent()
+        val forged = NostrEvent.sign(peerSk, g.nowS(), Lt2.KIND_CLAIM,
+            listOf(listOf("g", grp), listOf("done", bogusX)), "")
+        g.b.onRelayEvent(forged.toJson())
+        runCurrent()
+        // Group MUST NOT be closed; timed command still fires at atS
+        startAt(g, atS)
+        advanceUntilIdle()
+        assertEquals(1, g.m.sent.size)
     }
 
     @Test

@@ -20,7 +20,12 @@ object QuietMesh {
     const val ACK_INFO_HOLD = 0x0F
     const val ACK_INFO_MORE = 0x10
     const val ACK_INFO_ROUTED = 0x20
-    const val ACK_INFO_RESERVED = 0xC0
+    const val ACK_INFO_KEEP_ANCHOR = 0x40
+    const val ACK_INFO_RESERVED = 0x80
+    /** Minimum tracker firmware that accepts KEEP_ANCHOR (bit 6 of ACK info). Older firmware rejects bits 6..7. */
+    const val KEEP_ANCHOR_MIN_FW = "0.10.7"
+    /** Refresh the anchor at least this often (well under the 25 h bridge `via` plausibility window). */
+    const val KEEP_ANCHOR_MAX_AGE_MS = 12 * 3600_000L
     const val HOLD_UNIT_S = 3 * 3600L
     /** 12 h; the app offers 0, 2, 4, 8 (0, 6, 12, 24 h) */
     const val HOLD_DEFAULT = 4
@@ -51,23 +56,31 @@ object QuietMesh {
     fun ackTag(cmdE: ByteArray, n: Long, k: Int): ByteArray =
         LibreTag.hmac(cmdE, "LT2-ax".toByteArray(), ck(n, k)).copyOf(LibreTag.TAG_LEN)
 
-    fun ackInfo(hold: Int, more: Boolean = false, routed: Boolean = false): Int {
+    fun ackInfo(hold: Int, more: Boolean = false, routed: Boolean = false, keepAnchor: Boolean = false): Int {
         require(hold in 0..ACK_INFO_HOLD) { "hold is 0..15 (units of 3 h)" }
-        return hold or (if (more) ACK_INFO_MORE else 0) or (if (routed) ACK_INFO_ROUTED else 0)
+        return hold or (if (more) ACK_INFO_MORE else 0) or (if (routed) ACK_INFO_ROUTED else 0) or
+            (if (keepAnchor) ACK_INFO_KEEP_ANCHOR else 0)
     }
 
     /** Pa(n, k) = xa || ct || mac (13 B). [info] overrides the field (vectors with reserved bits). */
     fun ackSeal(cmdE: ByteArray, n: Long, k: Int, hold: Int = HOLD_DEFAULT, more: Boolean = false,
-                routed: Boolean = false, info: Int? = null): ByteArray {
+                routed: Boolean = false, keepAnchor: Boolean = false, info: Int? = null): ByteArray {
         val ka = ackKey(cmdE, n, k)
         val xa = ackTag(cmdE, n, k)
-        val i = info?.and(0xFF) ?: ackInfo(hold, more, routed)
+        val i = info?.and(0xFF) ?: ackInfo(hold, more, routed, keepAnchor)
         val ct = byteArrayOf((i xor (ka[0].toInt() and 0xFF)).toByte())
         val mac = LibreTag.hmac(ka.copyOfRange(16, 32), xa, ct).copyOf(8)
         return xa + ct + mac
     }
 
-    data class Ack(val hold: Int, val more: Boolean, val routed: Boolean, val hashSize: Int = 0, val path: List<String> = emptyList())
+    data class Ack(
+        val hold: Int,
+        val more: Boolean,
+        val routed: Boolean,
+        val keepAnchor: Boolean = false,
+        val hashSize: Int = 0,
+        val path: List<String> = emptyList(),
+    )
 
     /** Open a 13 B Pa for (n, k): tag, mac, reserved bits. */
     fun ackOpen13(cmdE: ByteArray, n: Long, k: Int, pa: ByteArray): Ack? {
@@ -76,7 +89,7 @@ object QuietMesh {
         if (!MessageDigest.isEqual(LibreTag.hmac(ka.copyOfRange(16, 32), pa.copyOf(5)).copyOf(8), pa.copyOfRange(5, 13))) return null
         val i = (pa[4].toInt() and 0xFF) xor (ka[0].toInt() and 0xFF)
         if (i and ACK_INFO_RESERVED != 0) return null
-        return Ack(i and ACK_INFO_HOLD, i and ACK_INFO_MORE != 0, i and ACK_INFO_ROUTED != 0)
+        return Ack(i and ACK_INFO_HOLD, i and ACK_INFO_MORE != 0, i and ACK_INFO_ROUTED != 0, i and ACK_INFO_KEEP_ANCHOR != 0)
     }
 
     /**
@@ -101,14 +114,16 @@ object QuietMesh {
     /** ACK entry forms (PROTOCOL.md 4.3): 13 B near, 26 B near || routed, 13 B routed. */
     enum class Form(val wire: String) { NEAR("near"), BOTH("both"), ROUTED("routed") }
 
-    fun ackEntryBytes(cmdE: ByteArray, n: Long, k: Int, form: Form, hold: Int = HOLD_DEFAULT, more: Boolean = false): ByteArray {
-        val near = ackSeal(cmdE, n, k, hold, more, routed = false)
-        val routed = ackSeal(cmdE, n, k, hold, more, routed = true)
+    fun ackEntryBytes(cmdE: ByteArray, n: Long, k: Int, form: Form, hold: Int = HOLD_DEFAULT, more: Boolean = false,
+                      keepAnchor: Boolean = false): ByteArray {
+        val near = ackSeal(cmdE, n, k, hold, more, routed = false, keepAnchor = keepAnchor)
+        val routed = ackSeal(cmdE, n, k, hold, more, routed = true, keepAnchor = keepAnchor)
         return when (form) { Form.NEAR -> near; Form.BOTH -> near + routed; Form.ROUTED -> routed }
     }
 
-    fun ackEntryContent(cmdE: ByteArray, n: Long, k: Int, form: Form, hold: Int = HOLD_DEFAULT, more: Boolean = false): String =
-        Base64.getEncoder().encodeToString(ackEntryBytes(cmdE, n, k, form, hold, more))
+    fun ackEntryContent(cmdE: ByteArray, n: Long, k: Int, form: Form, hold: Int = HOLD_DEFAULT, more: Boolean = false,
+                        keepAnchor: Boolean = false): String =
+        Base64.getEncoder().encodeToString(ackEntryBytes(cmdE, n, k, form, hold, more, keepAnchor))
 
     /** The route tag of an ACK entry in [form]: near for the near form, direct for the other two. */
     fun ackRoute(form: Form): String = if (form == Form.NEAR) "near" else "direct"
@@ -258,7 +273,15 @@ object QuietMesh {
                 s = s.copy(a = g, cands = emptyList(), known = g != null)
             } else if (m >= 0) {
                 if (n == m + 1) s = s.copy(cands = s.cands.filter { it.n != m })
-                else if (n > m + 2 && !(still && !dueInGap)) s = s.copy(known = false)
+                else if (n == m + 2) {
+                    // Missed m+1: if m+1 was a flood (e.g. hold expiry or movement) the tag
+                    // re-anchored on m+1 and cleared SYNC on n=m+2; unless m itself is already
+                    // confirmed as a (so a missed non-flood m+1 could not shift it), mark unknown.
+                    if (s.a?.n != m) s = s.copy(known = false)
+                } else if (n > m + 2) {
+                    // Two or more unseen reports: an unseen flood or re-anchor could have happened.
+                    s = s.copy(known = false)
+                }
             }
             s = s.copy(seen = (s.seen + (n to t)).filterKeys { it >= n - 8 }, lastN = n)
             return when {

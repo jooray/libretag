@@ -659,7 +659,8 @@ int lt_channel_unwrap_any(const uint8_t key[16], const uint8_t *payload, size_t 
 #define LT_ACK_HOLD 0x0F
 #define LT_ACK_MORE 0x10
 #define LT_ACK_ROUTED 0x20
-#define LT_ACK_RESERVED 0xC0
+#define LT_ACK_KEEP_ANCHOR 0x40 /* 0.10.7: confirm link & reset hold without moving schedule anchor */
+#define LT_ACK_RESERVED 0x80
 #define LT_ACK_STEALTH_NEAR_LEN 19
 #define LT_ACK_STEALTH_ROUTED_LEN 35
 #define LT_ACK_ROUTED_MAX (LT_ACK_LEN + 1 + 2 * 3)
@@ -675,14 +676,21 @@ typedef struct {
 	uint8_t hold;        /* units of 3 h; 0 = every report has to arrive */
 	bool more;           /* a command follows: keep the window open */
 	bool routed;
+	bool keep_anchor;    /* 0.10.7: do not move schedule anchor on this live ACK */
 	uint8_t hash_size;   /* routed form: 1..3 */
 	uint8_t count;       /* routed form: 1 or 2 */
 	uint8_t path[LT_PATH_MAX * 3]; /* tag to bridge */
 } lt_ack_t;
 
+static inline uint8_t lt_ack_info_ex(uint8_t hold, bool more, bool routed, bool keep_anchor)
+{
+	return (uint8_t)((hold & LT_ACK_HOLD) | (more ? LT_ACK_MORE : 0) |
+	                 (routed ? LT_ACK_ROUTED : 0) | (keep_anchor ? LT_ACK_KEEP_ANCHOR : 0));
+}
+
 static inline uint8_t lt_ack_info(uint8_t hold, bool more, bool routed)
 {
-	return (uint8_t)((hold & LT_ACK_HOLD) | (more ? LT_ACK_MORE : 0) | (routed ? LT_ACK_ROUTED : 0));
+	return lt_ack_info_ex(hold, more, routed, false);
 }
 /* xa = HMAC(C_e(n), "LT2-ax" || u32(n) || u16(k))[0:4] */
 void lt_ack_tag(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t xa[LT_TAG_LEN]);

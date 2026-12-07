@@ -192,7 +192,8 @@ object Diagnosis {
         // 11: the phone and the tag see each other, or the tag said why it is quiet
         val ownerMs = t.ownerHbH * 3600_000L + Status.SILENT_MARGIN_MS
         val sight = t.bleSight
-        if (sight != null && sight.kind == "here" && sight.at > after && now - sight.at < ownerMs)
+        val unaskedBoot = sight != null && sight.kind == "console" && t.bleBoots.lastOrNull() == sight.at
+        if (sight != null && (sight.kind == "here" || (sight.kind == "console" && !unaskedBoot)) && sight.at > after && now - sight.at < ownerMs)
             return Result(Cause.WITH_YOU, Confidence.HIGH, Facts(at = sight.at, deadline = sight.at + t.ownerHbH * 3600_000L), listOf(Action.OPEN_BLE))
         if (hh != null && hh.quiet == "owner" && hh.at > after && now - hh.at < ownerMs)
             return Result(Cause.WITH_YOU, Confidence.HIGH, Facts(at = hh.at, deadline = hh.at + t.ownerHbH * 3600_000L), listOf(Action.OPEN_BLE))

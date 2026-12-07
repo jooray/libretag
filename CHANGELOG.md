@@ -2,6 +2,24 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.16.4: KEEP_ANCHOR bit, formal protocol verification, and cross-implementation parity
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.10.7 |
+| Android app | 0.16.4 |
+| Android bridge ("Nostr bridge") | 0.6.2 |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.2 |
+| Web app | 0.5.5 |
+| ZephCore bridge node | patch 0069 |
+
+- **Formal verification suite (`formal/`):** added an adversarial Python state-machine model checker (13 scenarios plus 256 exhaustive fault histories) and Lean 4 machine-checked proofs (11 theorems, 0 `sorry`) covering the 24 h IDLE flood budget, steady-state NEAR zero floods, schedule honesty, bridge command lifecycle (P1.1 to P1.4), and Heltec priority eviction.
+- **`KEEP_ANCHOR` ACK bit (`0x40`, firmware 0.10.7, patch 0070):** live ACKs for routine hellos on tags running 0.10.7+ set bit 6 so the tag keeps its valid schedule anchor without candidate churn (refreshed every 12 h, well inside the 25 h bridge `via` window). Inverted polarity (`0` = legacy re-anchor) preserves full wire compatibility with 0.10.0 to 0.10.6 tags. Bridges treat `Pa` as opaque and need no change for `KEEP_ANCHOR`.
+- **Honest schedule display and BLE silence guard (Android app & PWA):** both clients hide slot times ("schedule not known") whenever unconfirmed candidate grids exist or after gaps of two or more unseen reports, while keeping all grids for sends. Android classifies fresh requested BLE console adverts as `WITH_YOU` and cancels active silent alerts immediately. Blind `LOST` entries include `via` and stay under 25 h; timed ACKs respect the 25 h cap. PWA adds `silentAt` parity (NEAR hold, ROUTED, view-only), `modeUntil` expiry fallback, `dueInGap` hold parity, `anchorOnConfirmed` settling, and untimed republish lifetime capping.
+- **Bridge fixes (Android bridge 0.6.2, Python bridge 0.7.2, Heltec ZephCore bridge patch 0069):** Android bridge removes the unauthenticated legacy branch in `onDoneClaim`, authenticates `"ack"` notes from known peers or announced bridges, tightens `hops` claim freshness to 30 s, and caps anchor TTL at 51 h. Python bridge checks future `created_at` before capping anchor TTL at 51 h. Heltec ZephCore bridge adds multi-`via` (up to 3), priority FIFO mailbox eviction protecting locked authors, P2.11 `[-60 s, +25 h]` plausibility checks, ACK-before-command (+300 ms) delay threading across zero-hop, path, and flood routes, multi-`e` NIP-09 deletion, and non-PSRAM `DEDUP_CAP` tuning (DRAM 99.85 %).
+
+Release notes: `docs/release-notes/app-0.16.4.md`.
+
 ## 0.16.3: USB history timestamps and direct USB console commands
 
 | Part | Version |

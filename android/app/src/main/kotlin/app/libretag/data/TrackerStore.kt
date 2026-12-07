@@ -215,6 +215,8 @@ data class AckRec(
     val noteAt: Long? = null,
     val settled: String? = null,
     val xa: String = "",
+    /** 0.10.7: sent with KEEP_ANCHOR (0x40) so the tag kept its existing anchor instead of moving to [n]. */
+    val keepAnchor: Boolean = false,
 )
 
 /** The last command that finished (for the slip "Beep · confirmed 14:32"). */

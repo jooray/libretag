@@ -7,7 +7,7 @@
 import { finalizeEvent } from 'nostr-tools/pure';
 import { b64encode, bytesToHex } from './bytes.js';
 import { CHECK_OFF, Command, EPOCH_REPORTS, J_ON_AIR, Mode, NOSTR_COMMAND_KIND, epoch, mailboxSk, reportTag, sealCommand } from './lt2.js';
-import { CHECK_S_DEFAULT, lastPos, sendGrids } from './status.js';
+import { CHECK_S_DEFAULT, checkSOf, lastPos, sendGrids } from './status.js';
 import { commandSlots, pairFallback, sealSlotCommand, slotCommandTag, slotKey, slotSendAt } from './quietmesh.js';
 
 /** untimed entries reach at least 10 counters ahead (R34) */
@@ -89,8 +89,11 @@ export const newGroup = () => bytesToHex(crypto.getRandomValues(new Uint8Array(8
 
 /** What to remember about published events to cancel them later (and not publish twice): [{ id, n, exp, ys }].
  *  No key: a deletion's key is derived again from the chain (sk_n of report n). */
-export const sentOf = (events) => events.map((e) => ({ id: e.id, n: e.n, exp: Number(e.tags.find((t) => t[0] === 'expiration')?.[1] ?? 0),
-  ys: e.tags.filter((t) => t[0] === 'y').map((t) => t[1]) }));
+export const sentOf = (events) => events.map((e) => {
+  const atTag = e.tags.find((t) => t[0] === 'at');
+  return { id: e.id, n: e.n, exp: Number(e.tags.find((t) => t[0] === 'expiration')?.[1] ?? 0),
+    ys: e.tags.filter((t) => t[0] === 'y').map((t) => t[1]), ...(atTag ? { at: Number(atTag[1]) } : {}) };
+});
 
 /** Entries not out yet: an entry is out while a published, unexpired event carries all of its y tags. */
 export function notYetOut(entries, sent, nowS) {
@@ -145,7 +148,10 @@ export async function mailboxEntries(tag, pending, nowS = Math.floor(Date.now() 
   if (!chain?.canCommand) return [];
   const pt = Uint8Array.from(pending.body.match(/../g).map((h) => parseInt(h, 16)));
   const g = pending.g ? [['g', pending.g]] : [];
-  const exp = ['expiration', String(nowS + ttlS(pending.kind))];
+  // P2.12: never extend NIP-40 expiration past the command's original lifetime on re-publish
+  const untilS = pending.queuedAt ? Math.floor(pending.queuedAt / 1000) + ttlS(pending.kind) : nowS + ttlS(pending.kind);
+  if (untilS <= nowS) return [];
+  const exp = ['expiration', String(Math.min(nowS + ttlS(pending.kind), untilS))];
   const counters = [];
   if (lateReport(tag, nowS)) counters.push(tag.lastN);
   for (let k = 1; k <= MAILBOX_AHEAD; k++) counters.push(Math.max(tag.lastN ?? -1, -1) + k);
@@ -157,7 +163,7 @@ export async function mailboxEntries(tag, pending, nowS = Math.floor(Date.now() 
     const route = pending.kind === 'LOST' || pending.kind === 'TRACK' ? 'both' : 'flood';
     out.push({ n, at: null, ys, tags: [['v', '2'], ...ys.map((y) => ['y', y]), ['route', route], ...g, exp], content: b64encode(pc) });
   }
-  const timed = await checkSlotEntries(tag, pt, nowS, g, pending.kind, pending.queuedAt ? Math.floor(pending.queuedAt / 1000) + ttlS(pending.kind) : nowS + ttlS(pending.kind));
+  const timed = await checkSlotEntries(tag, pt, nowS, g, pending.kind, untilS);
   return [...out, ...timed.sort((a, b) => a.at - b.at)];
 }
 
@@ -180,9 +186,13 @@ export async function checkSlotEntries(tag, pt, nowS, g = [], kind = '', untilS 
   });
   const out = [];
   const tries = Math.max(...per.map(([, ks]) => ks.length));
+  // P2.7: a 12 s fallback at t_k + 13 s lands outside a custom short check_s (< 15 s)
+  const checkS = checkSOf(tag);
+  const shortWindow = checkS >= 1 && checkS < 15;
   for (let i = 0; i < tries; i++) {
     const sends = per.filter(([, ks]) => ks[i] != null).map(([gr, ks]) => [gr, ks[i]]);
-    const fbs = pairFallback(sends.map(([gr, k]) => Math.floor(gr.t0 / 1000) + gr.offsetsS[k - 1]), lt);
+    const fbs = shortWindow ? sends.map(() => false)
+      : pairFallback(sends.map(([gr, k]) => Math.floor(gr.t0 / 1000) + gr.offsetsS[k - 1]), lt);
     for (let si = 0; si < sends.length; si++) {
       const [gr, k] = sends[si];
       const e = epoch(gr.n);

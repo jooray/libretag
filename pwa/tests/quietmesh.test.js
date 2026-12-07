@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { b64decode, bytesToHex, hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
-import { ackEntries, ackPlan, moreRepublish, still } from '../src/lib/acks.js';
+import { ackEntries, ackPlan, dueInGap, moreRepublish, shouldKeepAnchor, still } from '../src/lib/acks.js';
 
 // docs/vectors/quiet-mesh-v1.json: the contract the firmware, both bridges and the Android app share
 const V = JSON.parse(readFileSync(new URL('../../docs/vectors/quiet-mesh-v1.json', import.meta.url)));
@@ -39,8 +39,8 @@ describe('ACK (PROTOCOL.md 3.3)', () => {
   it('near form vectors and refusals', () => {
     for (const a of V.acks.valid) {
       expect(hex(Q.ackTag(ce, a.n, a.k))).toBe(a.tag);
-      expect(hex(Q.ackSeal(ce, a.n, a.k, a.hold, a.more))).toBe(a.pa);
-      expect(Q.ackOpen13(ce, a.n, a.k, hexToBytes(a.pa))).toEqual({ hold: a.hold, more: a.more, routed: false });
+      expect(hex(Q.ackSeal(ce, a.n, a.k, a.hold, a.more, a.routed, !!a.keep_anchor))).toBe(a.pa);
+      expect(Q.ackOpen13(ce, a.n, a.k, hexToBytes(a.pa))).toEqual({ hold: a.hold, more: a.more, routed: a.routed, keepAnchor: !!a.keep_anchor });
     }
     for (const a of V.acks.invalid) {
       const d = hexToBytes(a.datagram);
@@ -130,6 +130,46 @@ describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
     }
     expect(ackPlan(t, null, pos({ j: 11 }), NOW)).toBeNull();
     expect(ackPlan(tag({ chain: L.KeyChain.fromShare(4, chain.view(4), null) }), null, pos(), NOW)).toBeNull();
+  });
+  it('KEEP_ANCHOR (0.10.7+): only for >= 0.10.7, non-flood, hold > 0, uniquely known anchor < 12 h with vias', () => {
+    const base = {
+      anchor: { a: { n: 298, t0: NOW - 2 * 3600_000, vias: ['11223344'] }, cands: [], lastN: 299, seen: {}, known: true },
+      extra: { fw: '0.10.7' },
+    };
+    const prev = pos({ n: 299, lat: 48.7001 });
+    expect(shouldKeepAnchor(tag(base), 9, pos(), prev, NOW, 4)).toBe(true);
+    expect(ackPlan(tag(base), prev, pos(), NOW).keepAnchor).toBe(true);
+    const [e] = ackEntries(tag(base), ackPlan(tag(base), prev, pos(), NOW), NOW / 1000);
+    expect(Q.ackOpen13(ce, 300, 0, b64decode(e.content)).keepAnchor).toBe(true);
+    // older firmware or missing firmware -> false (wire compat)
+    expect(shouldKeepAnchor(tag({ ...base, extra: { fw: '0.10.6' } }), 9, pos(), prev, NOW, 4)).toBe(false);
+    expect(shouldKeepAnchor(tag({ ...base, extra: {} }), 9, pos(), prev, NOW, 4)).toBe(false);
+    // flood, hold == 0, moved, boot, stale anchor (>= 12 h), or unconfirmed candidates -> false
+    expect(shouldKeepAnchor(tag(base), 0, pos({ j: 0 }), prev, NOW, 4)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos(), prev, NOW, 0)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ lat: 48.75 }), prev, NOW, 4)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ boot: true }), prev, NOW, 4)).toBe(false);
+    expect(shouldKeepAnchor(tag({ ...base, anchor: { ...base.anchor, a: { n: 298, t0: NOW - 13 * 3600_000, vias: ['11223344'] } } }), 9, pos(), prev, NOW, 4)).toBe(false);
+    expect(shouldKeepAnchor(tag({ ...base, anchor: { ...base.anchor, cands: [{ n: 299, t0: NOW - 3600_000 }] } }), 9, pos(), prev, NOW, 4)).toBe(false);
+    // dueInGap matches hold as well as 24 h
+    expect(dueInGap(12 * 3600_000, 4, 3600)).toBe(true);
+    expect(dueInGap(11 * 3600_000, 4, 3600)).toBe(false);
+    expect(dueInGap(2 * 3600_000, 0, 3600)).toBe(true);
+    // Post-report ordering: SYNC clears cands -> KEEP_ANCHOR reactivates; gap sets known=false -> KEEP_ANCHOR=false
+    const preSync = { a: { n: 290, t0: NOW - 13 * 3600_000, vias: ['aa'] }, cands: [{ n: 299, t0: NOW - 3600_000, vias: ['bb'] }], lastN: 299, seen: {}, known: true };
+    const postSync = Q.anchorOnReport(preSync, 300, 9, NOW, true, false, true, false);
+    expect(postSync.a.n).toBe(299);
+    expect(postSync.cands).toEqual([]);
+    expect(shouldKeepAnchor(tag({ anchor: postSync, extra: { fw: '0.10.7' } }), 9, pos(), prev, NOW, 4)).toBe(true);
+    const postGap = Q.anchorOnReport(postSync, 303, 9, NOW + 3 * 3600_000, false, false, true, false);
+    expect(postGap.known).toBe(false);
+    expect(shouldKeepAnchor(tag({ anchor: postGap, extra: { fw: '0.10.7' } }), 9, pos({ n: 303 }), prev, NOW + 3 * 3600_000, 4)).toBe(false);
+  });
+  it('timed ACKs respect the 25 h bridge via plausibility cap (P2.11)', () => {
+    const oldAnchor = { a: { n: 298, t0: NOW - 25 * 3600_000, vias: ['11223344'] }, cands: [], lastN: 300, seen: {}, known: true };
+    const t = tag({ anchor: oldAnchor, positions: [pos({ receivedAt: NOW - 120_000 })] });
+    const plan = ackPlan(t, null, pos({ receivedAt: NOW - 120_000 }), NOW);
+    expect(ackEntries(t, plan, NOW / 1000)).toEqual([]);
   });
 });
 

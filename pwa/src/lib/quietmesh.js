@@ -11,7 +11,24 @@ export const HOLD_UNIT_S = 3 * 3600;
 export const LIVE_ACK_MAX_AGE_MS = 40_000;
 export const MAX_CANDIDATES = 2;
 export const MOVE_M = 300;
+/** Minimum tracker firmware that accepts KEEP_ANCHOR (bit 6 of ACK info). Older firmware rejects bits 6..7. */
+export const KEEP_ANCHOR_MIN_FW = '0.10.7';
+/** Refresh the anchor at least this often (well under the 25 h bridge `via` plausibility window). */
+export const KEEP_ANCHOR_MAX_AGE_MS = 12 * 3600_000;
 const ascii = utf8ToBytes;
+
+/** True when tracker firmware version string `fw` is at least `min` (e.g. "0.10.7"). */
+export function supportsKeepAnchor(fw, min = KEEP_ANCHOR_MIN_FW) {
+  if (typeof fw !== 'string' || !fw) return false;
+  const parse = (s) => s.replace(/^v/i, '').split('-')[0].split('.').map((x) => parseInt(x, 10));
+  const a = parse(fw), b = parse(min);
+  if (a.some((n) => !Number.isFinite(n)) || b.some((n) => !Number.isFinite(n))) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return !fw.includes('-');
+}
 
 // ------------------------------------------------------------------ the ACK (PROTOCOL.md 3.3)
 
@@ -19,27 +36,27 @@ const ck = (n, k) => concatBytes(u32(n), u16(k));
 export const ackKey = (cmdE, n, k) => hm(cmdE, ascii('LT2-a'), ck(n, k));
 export const ackTag = (cmdE, n, k) => hm(cmdE, ascii('LT2-ax'), ck(n, k)).slice(0, TAG_LEN);
 
-/** Pa(n, k) = xa || ct || mac, 13 B. info: hold (0..15, units of 3 h) | MORE 0x10 | ROUTED 0x20. */
-export function ackSeal(cmdE, n, k, hold = HOLD_DEFAULT, more = false, routed = false) {
+/** Pa(n, k) = xa || ct || mac, 13 B. info: hold (0..15, units of 3 h) | MORE 0x10 | ROUTED 0x20 | KEEP_ANCHOR 0x40. */
+export function ackSeal(cmdE, n, k, hold = HOLD_DEFAULT, more = false, routed = false, keepAnchor = false) {
   const ka = ackKey(cmdE, n, k), xa = ackTag(cmdE, n, k);
-  const info = (hold & 0x0f) | (more ? 0x10 : 0) | (routed ? 0x20 : 0);
+  const info = (hold & 0x0f) | (more ? 0x10 : 0) | (routed ? 0x20 : 0) | (keepAnchor ? 0x40 : 0);
   const ct = Uint8Array.of(info ^ ka[0]);
   return concatBytes(xa, ct, hm(ka.slice(16), xa, ct).slice(0, 8));
 }
 
-/** The tag's check of a 13 B Pa (for tests): { hold, more, routed } or null. */
+/** The tag's check of a 13 B Pa (for tests): { hold, more, routed, keepAnchor } or null. */
 export function ackOpen13(cmdE, n, k, pa) {
   if (pa.length !== 13 || !equalBytes(pa.slice(0, 4), ackTag(cmdE, n, k))) return null;
   const ka = ackKey(cmdE, n, k);
   if (!equalBytes(hm(ka.slice(16), pa.slice(0, 5)).slice(0, 8), pa.slice(5))) return null;
   const i = pa[4] ^ ka[0];
-  if (i & 0xc0) return null;
-  return { hold: i & 0x0f, more: !!(i & 0x10), routed: !!(i & 0x20) };
+  if (i & 0x80) return null;
+  return { hold: i & 0x0f, more: !!(i & 0x10), routed: !!(i & 0x20), keepAnchor: !!(i & 0x40) };
 }
 
 /** ACK entry content (PROTOCOL.md 4.3): 'near' 13 B, 'both' 26 B (near || routed), 'routed' 13 B. */
-export function ackEntryContent(cmdE, n, k, form, hold = HOLD_DEFAULT, more = false) {
-  const near = ackSeal(cmdE, n, k, hold, more, false), routed = ackSeal(cmdE, n, k, hold, more, true);
+export function ackEntryContent(cmdE, n, k, form, hold = HOLD_DEFAULT, more = false, keepAnchor = false) {
+  const near = ackSeal(cmdE, n, k, hold, more, false, keepAnchor), routed = ackSeal(cmdE, n, k, hold, more, true, keepAnchor);
   return b64encode(form === 'both' ? concatBytes(near, routed) : form === 'routed' ? routed : near);
 }
 
@@ -134,7 +151,9 @@ export function anchorOnReport(s0, n, j, t, sync, liveAck = false, still = true,
     r = { ...r, a: g, cands: [], known: g != null };
   } else if (m >= 0) {
     if (n === m + 1) r = { ...r, cands: r.cands.filter((c) => c.n !== m) };
-    else if (n > m + 2 && !(still && !dueInGap)) r = { ...r, known: false };
+    else if (n === m + 2) {
+      if (!r.a || r.a.n !== m) r = { ...r, known: false };
+    } else if (n > m + 2) r = { ...r, known: false };
   }
   const seen = {};
   for (const [k, v] of Object.entries({ ...r.seen, [n]: t })) if (Number(k) >= n - 8) seen[k] = v;

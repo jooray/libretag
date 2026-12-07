@@ -109,17 +109,38 @@ object QuietPlan {
         pending || screenOpen || (notifiedAt != null && now - notifiedAt in 0 until 30_000L)
 
     /**
+     * 0.10.7 KEEP_ANCHOR (PROTOCOL.md 3.3, bit 6 of ACK info): keep the tag's current anchor instead
+     * of shifting it to this routine hello/routed report, so the schedule stays uniquely known without
+     * candidate churn. Only sent when the tag firmware is >= 0.10.7 (older firmware rejects bits 6..7),
+     * the copy is not a flood (floods always re-anchor on the tag), the app has a single confirmed
+     * anchor younger than 12 h with a valid `via`, hold > 0, and the tag did not reboot or move.
+     */
+    fun shouldKeepAnchor(t: Tracker, j: Int, pos: Position, prev: Position?, now: Long, hold: Int): Boolean {
+        val fw = t.firmware ?: return false
+        if (app.libretag.usb.ConsoleParsers.isOlder(fw, QuietMesh.KEEP_ANCHOR_MIN_FW)) return false
+        if (j in QuietMesh.J_FLOODS || hold <= 0 || pos.boot) return false
+        if (prev != null && prev.hasFix && pos.hasFix && !still(prev, pos)) return false
+        val a = t.anchor.a ?: return false
+        if (!t.anchor.known || t.anchor.cands.isNotEmpty() || a.vias.isEmpty()) return false
+        return now - a.t0 in 0 until QuietMesh.KEEP_ANCHOR_MAX_AGE_MS
+    }
+
+    /**
      * The slots of timed ACKs for report [n] opened late: on each grid the next slots after [nowMs]
-     * (2 for the near form, 1 for a routed form). Pairs (grid, k).
+     * (2 for the near form, 1 for a routed form), capped within the 25 h bridge `via` plausibility
+     * window (P2.11). Pairs (grid, k).
      */
     fun timedAckSlots(grids: List<CheckPlan>, form: QuietMesh.Form, nowMs: Long): List<Pair<CheckPlan, Int>> {
         val count = if (form == QuietMesh.Form.ROUTED) QuietMesh.TIMED_ACK_SLOTS_ROUTED else QuietMesh.TIMED_ACK_SLOTS_NEAR
         val out = mutableListOf<Pair<CheckPlan, Int>>()
         for (g in grids) {
+            val maxAtMs = g.t0 + (25 * 3600L - 60L) * 1000L
             var c = 0
             for ((i, off) in g.offsetsS.withIndex()) {
                 // the send at t_k + 1 s has to be a few seconds ahead to reach a bridge in time
-                if (g.t0 + (off + QuietMesh.SLOT_SEND_AFTER_S) * 1000 <= nowMs + 10_000L) continue
+                val atMs = g.t0 + (off + QuietMesh.SLOT_SEND_AFTER_S) * 1000
+                if (atMs <= nowMs + 10_000L) continue
+                if (atMs > maxAtMs) break
                 out += g to (i + 1)
                 if (++c >= count) break
             }

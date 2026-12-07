@@ -1,5 +1,5 @@
 // Status of a tag: port of the Android app's Status.kt / TagText.kt / Timeline.kt, pure and tested.
-import { slotKey, slotOffsets } from './quietmesh.js';
+import { HOLD_DEFAULT, J_NEAR, J_ROUTED, holdS, slotKey, slotOffsets } from './quietmesh.js';
 import { clock, ageShort, agoAt, at, heardRow, coord, distance, duration, every } from './format.js';
 import { t } from './i18n.js';
 import { distanceM, zoneOf } from './geo.js';
@@ -103,9 +103,12 @@ export function nextAt(tag, now) {
   if (!p) return null;
   // an approximate report (0.8.1) was heard at the latest when the bridge drained it
   const from = p.approxUntil ?? p.receivedAt;
-  if (p.nextInS) return from + p.nextInS * 1000;
-  if (p.quiet) return from + HEARTBEAT_MS;
-  return from + intervalS(tag, p, now) * 1000;
+  const next = p.nextInS ? from + p.nextInS * 1000 : p.quiet ? from + HEARTBEAT_MS : from + intervalS(tag, p, now) * 1000;
+  // 0.14.0 (R15): Lost or Track ran out at modeUntil; tag returned to IDLE without a report of its own
+  if ((p.mode === 'LOST' || p.mode === 'TRACK') && tag.modeUntil != null && now >= tag.modeUntil) {
+    return Math.max(next, tag.modeUntil + reportPeriodMin(tag) * 60_000);
+  }
+  return next;
 }
 
 /**
@@ -153,16 +156,42 @@ export function sendGrids(tag, now = Date.now()) {
   return [...(a.a ? [a.a] : []), ...(a.cands ?? [])].map((g) => gridOf(tag, g)).filter(Boolean);
 }
 
-/** The tag's listening slots: the confirmed grid of its anchor, while known and in IDLE (else no time is shown). */
+/**
+ * When the tag becomes silent (ms): expected time plus tolerated periods and margin, moved by the
+ * quiet-mesh link (SPEC.md 3.2 "Silence", mirrors Android Status.silentAt + QuietPlan.silentDeadline).
+ */
+export function silentAt(tag, now) {
+  const p = lastPos(tag);
+  const next = nextAt(tag, now);
+  if (!p || next == null) return null;
+  const base = next + allowedMissed(tag, now) * intervalS(tag, p, now) * 1000 + SILENT_MARGIN_MS;
+  if (tag.chain && !tag.chain.canCommand) {
+    return p.nextInS ? (p.approxUntil ?? p.receivedAt) + p.nextInS * 1000 + 24 * 3600_000 : base;
+  }
+  if (modeNow(tag, now) !== 'IDLE') return base;
+  const periodMs = reportPeriodMin(tag) * 60_000;
+  const ack = tag.lastAck;
+  const acked = ack && ack.n === p.n && ack.live !== false;
+  if (p.j === J_ROUTED) return base + (intervalMinOf(tag) ?? 60) * 60_000;
+  if (p.j === J_NEAR || acked) {
+    if (!ack) return base;
+    const hold = ack.hold ?? (guardOf(tag) ? 0 : HOLD_DEFAULT);
+    const hs = holdS(hold, periodMs / 1000);
+    return hs == null ? base : Math.max(base, ack.at + hs * 1000 + periodMs + SILENT_MARGIN_MS);
+  }
+  return base;
+}
+
+/** The tag's listening slots: the confirmed grid of its anchor, while known with no unconfirmed candidates and in IDLE (else no time is shown). */
 export function checkPlan(tag, now = Date.now()) {
   const a = tag.anchor;
-  if (!a?.a || a.known === false || modeNow(tag, now) !== 'IDLE') return null;
+  if (!a?.a || a.known === false || (a.cands?.length ?? 0) > 0 || modeNow(tag, now) !== 'IDLE') return null;
   return gridOf(tag, a.a);
 }
 
 /** "schedule not known": the browser has no grid it is sure of. */
 export const scheduleUnknown = (tag, now = Date.now()) =>
-  !!lastPos(tag) && tag.chain?.canCommand && modeNow(tag, now) === 'IDLE' && (!tag.anchor?.a || tag.anchor.known === false);
+  !!lastPos(tag) && tag.chain?.canCommand && modeNow(tag, now) === 'IDLE' && (!tag.anchor?.a || tag.anchor.known === false || (tag.anchor.cands?.length ?? 0) > 0);
 
 export function nextCheck(plan, now) {
   if (!plan) return null;
@@ -187,7 +216,8 @@ export function statusOf(tag, now = Date.now()) {
   if (p.mode === 'LOST' && live) return { ...base, kind: 'LOST', until: tag.modeUntil, intervalS: intervalS(tag, p, now) };
   if (tag.alarm?.guard) return { ...base, kind: 'ALARM', alarm: tag.alarm };
   const missed = missedOf(tag, now);
-  if (missed > allowedMissed(tag, now)) {
+  const sa = silentAt(tag, now);
+  if (sa != null && now > sa) {
     return { ...base, kind: 'SILENT', nextAt: null, silentForMs: now - p.receivedAt,
       intervalS: p.quiet ? HEARTBEAT_MS / 1000 : intervalS(tag, p, now) };
   }

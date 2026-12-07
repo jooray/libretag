@@ -1,0 +1,717 @@
+{
+  "version": 1,
+  "generated_by": "formal.model.checker",
+  "configs": {
+    "current-0.16.3": {
+      "scenarios": [
+        {
+          "scenario": "S01_steady_near_zero_flood",
+          "description": "Steady NEAR 12h: 0 floods, exact_schedule_known=8/8",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 16,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])",
+              "detail": "client.a=10 cands=[11] known=True tag.anchor=11 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=12 (tag listens on [13])",
+              "detail": "client.a=12 cands=[13] known=True tag.anchor=13 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=13 (tag listens on [14])",
+              "detail": "client.a=13 cands=[14] known=True tag.anchor=14 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=14 (tag listens on [15])",
+              "detail": "client.a=14 cands=[15] known=True tag.anchor=15 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=15 (tag listens on [16])",
+              "detail": "client.a=15 cands=[16] known=True tag.anchor=16 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=16 (tag listens on [17])",
+              "detail": "client.a=16 cands=[17] known=True tag.anchor=17 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=17 (tag listens on [18])",
+              "detail": "client.a=17 cands=[18] known=True tag.anchor=18 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S02_routed_heltec_cancels_fallback",
+          "description": "Heltec routed cmd answered -> 0 fallback floods (P2.8)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 3,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S03_happy_path_live_ack_cand_desync",
+          "description": "Happy-path live ACK moves tag to n=11 & drops 10; UI must not claim exact schedule on dead grid 10",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])",
+              "detail": "client.a=10 cands=[11] known=True tag.anchor=11 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S04_missed_flood_plus_gap2_desync",
+          "description": "Missed flood on n=11 + dropped n=12 (SYNC) -> n=13 arrives with SYNC=False, n=m+2",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])",
+              "detail": "client.a=10 cands=[11, 13] known=True tag.anchor=11 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S05_standing_still_gap3_second_client",
+          "description": "Client2 moves anchor via ACK while Client1 misses 2 reports; Client1 sees still=True at m+3",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])",
+              "detail": "client.a=10 cands=[13] known=True tag.anchor=11 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S06_owner_nearby_dropped_quiet_report",
+          "description": "Tag goes QUIET_OWNER next to owner's phone, initial quiet report dropped -> check false SILENT",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11, 12])",
+              "detail": "client.a=10 cands=[11] known=True tag.anchor=12 prev=11(3)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SILENCE",
+              "summary": "app1 raised FALSE SILENT alert while tag is QUIET_OWNER next to owner's phone!",
+              "detail": "last_report_n=11 quiet=False"
+            }
+          ]
+        },
+        {
+          "scenario": "S07_two_clients_4bit_cmd_seq_collision",
+          "description": "2 control clients choose 0x15 vs 0x25 (same low nibble 5) -> check false confirmation (P1.6)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 10,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app2 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            },
+            {
+              "invariant": "INV_EPISTEMIC_CONFIRM",
+              "summary": "app2 FALSELY confirmed beep_app2 (seq=37) \u2014 tag never executed it!",
+              "detail": "tag_executed=[('beep_app1', 21, 1760007201)] confirmed_by_n=12"
+            }
+          ]
+        },
+        {
+          "scenario": "S08_routine_hello_between_slots_p1_1",
+          "description": "Routine report without prior send must not close command group (P1.1)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [13])",
+              "detail": "client.a=11 cands=[13] known=True tag.anchor=13 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S09_owner_direct_overheard_p1_4",
+          "description": "Owner blind zero-hop overheard by routed bridge must not cancel routed TX (P1.4)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S10_heltec_tx_fail_retry_p1_2",
+          "description": "Heltec radio fails 1st TX -> retries in window and delivers once (P1.2)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S11_forged_done_claim_heltec_p1_3",
+          "description": "Forged done claim without local report evidence rejected by Heltec (P1.3)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=11 (tag listens on [12])",
+              "detail": "client.a=11 cands=[12] known=True tag.anchor=12 prev=None(0)"
+            }
+          ]
+        },
+        {
+          "scenario": "S12_heltec_memory_pressure_eviction",
+          "description": "Heltec bounded RAM (MB_CAP=16, ANCHOR_CAP=176) under relay spam from stranger keys",
+          "cmd_delivered": false,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 70,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_SCHEDULE",
+              "summary": "app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])",
+              "detail": "client.a=10 cands=[11] known=True tag.anchor=11 prev=None(0)"
+            },
+            {
+              "invariant": "INV_HELTEC_BOUNDED_SAFETY",
+              "summary": "Heltec MB_CAP=16 evicted owner's legitimate command under relay spam (evictions=70)!",
+              "detail": "mb_remaining=['spam_mb_8', 'spam_mb_9', 'spam_mb_10', 'spam_mb_11']"
+            }
+          ]
+        },
+        {
+          "scenario": "S13_flood_budget_storm_24h",
+          "description": "Moving FAR tag with all ACKs dropped for 24h stays <= 8 IDLE floods",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 8,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        }
+      ],
+      "exhaustive_256": {
+        "states": 256,
+        "schedule_violations": 192,
+        "silence_violations": 32,
+        "budget_violations": 0,
+        "avg_floods": 0.75,
+        "max_floods": 3,
+        "sample_counterexample": "faults(drop_ack1=False,miss_flood1=False,drop_rep2=False,owner=False,moved1=False,hold0=False): app1 claims exact schedule on DEAD grid n=10 (tag listens on [11])"
+      }
+    },
+    "improved-v2-compat": {
+      "scenarios": [
+        {
+          "scenario": "S01_steady_near_zero_flood",
+          "description": "Steady NEAR 12h: 0 floods, exact_schedule_known=0/8",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 16,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S02_routed_heltec_cancels_fallback",
+          "description": "Heltec routed cmd answered -> 0 fallback floods (P2.8)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 3,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S03_happy_path_live_ack_cand_desync",
+          "description": "Happy-path live ACK moves tag to n=11 & drops 10; UI must not claim exact schedule on dead grid 10",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S04_missed_flood_plus_gap2_desync",
+          "description": "Missed flood on n=11 + dropped n=12 (SYNC) -> n=13 arrives with SYNC=False, n=m+2",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S05_standing_still_gap3_second_client",
+          "description": "Client2 moves anchor via ACK while Client1 misses 2 reports; Client1 sees still=True at m+3",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S06_owner_nearby_dropped_quiet_report",
+          "description": "Tag goes QUIET_OWNER next to owner's phone, initial quiet report dropped -> check false SILENT",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S07_two_clients_4bit_cmd_seq_collision",
+          "description": "2 control clients choose 0x15 vs 0x25 (same low nibble 5) -> check false confirmation (P1.6)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 10,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_CONFIRM",
+              "summary": "app2 FALSELY confirmed beep_app2 (seq=37) \u2014 tag never executed it!",
+              "detail": "tag_executed=[('beep_app1', 21, 1760007201)] confirmed_by_n=12"
+            }
+          ]
+        },
+        {
+          "scenario": "S08_routine_hello_between_slots_p1_1",
+          "description": "Routine report without prior send must not close command group (P1.1)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S09_owner_direct_overheard_p1_4",
+          "description": "Owner blind zero-hop overheard by routed bridge must not cancel routed TX (P1.4)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S10_heltec_tx_fail_retry_p1_2",
+          "description": "Heltec radio fails 1st TX -> retries in window and delivers once (P1.2)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S11_forged_done_claim_heltec_p1_3",
+          "description": "Forged done claim without local report evidence rejected by Heltec (P1.3)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S12_heltec_memory_pressure_eviction",
+          "description": "Heltec bounded RAM (MB_CAP=16, ANCHOR_CAP=176) under relay spam from stranger keys",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 70,
+          "violations": []
+        },
+        {
+          "scenario": "S13_flood_budget_storm_24h",
+          "description": "Moving FAR tag with all ACKs dropped for 24h stays <= 8 IDLE floods",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 8,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        }
+      ],
+      "exhaustive_256": {
+        "states": 256,
+        "schedule_violations": 0,
+        "silence_violations": 0,
+        "budget_violations": 0,
+        "avg_floods": 0.75,
+        "max_floods": 3,
+        "sample_counterexample": null
+      }
+    },
+    "improved-v2-anchor-bit": {
+      "scenarios": [
+        {
+          "scenario": "S01_steady_near_zero_flood",
+          "description": "Steady NEAR 12h: 0 floods, exact_schedule_known=7/8",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 16,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S02_routed_heltec_cancels_fallback",
+          "description": "Heltec routed cmd answered -> 0 fallback floods (P2.8)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 3,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S03_happy_path_live_ack_cand_desync",
+          "description": "Happy-path live ACK moves tag to n=11 & drops 10; UI must not claim exact schedule on dead grid 10",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S04_missed_flood_plus_gap2_desync",
+          "description": "Missed flood on n=11 + dropped n=12 (SYNC) -> n=13 arrives with SYNC=False, n=m+2",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S05_standing_still_gap3_second_client",
+          "description": "Client2 moves anchor via ACK while Client1 misses 2 reports; Client1 sees still=True at m+3",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S06_owner_nearby_dropped_quiet_report",
+          "description": "Tag goes QUIET_OWNER next to owner's phone, initial quiet report dropped -> check false SILENT",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S07_two_clients_4bit_cmd_seq_collision",
+          "description": "2 control clients choose 0x15 vs 0x25 (same low nibble 5) -> check false confirmation (P1.6)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 10,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_EPISTEMIC_CONFIRM",
+              "summary": "app2 FALSELY confirmed beep_app2 (seq=37) \u2014 tag never executed it!",
+              "detail": "tag_executed=[('beep_app1', 21, 1760007201)] confirmed_by_n=12"
+            }
+          ]
+        },
+        {
+          "scenario": "S08_routine_hello_between_slots_p1_1",
+          "description": "Routine report without prior send must not close command group (P1.1)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S09_owner_direct_overheard_p1_4",
+          "description": "Owner blind zero-hop overheard by routed bridge must not cancel routed TX (P1.4)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S10_heltec_tx_fail_retry_p1_2",
+          "description": "Heltec radio fails 1st TX -> retries in window and delivers once (P1.2)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S11_forged_done_claim_heltec_p1_3",
+          "description": "Forged done claim without local report evidence rejected by Heltec (P1.3)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S12_heltec_memory_pressure_eviction",
+          "description": "Heltec bounded RAM (MB_CAP=16, ANCHOR_CAP=176) under relay spam from stranger keys",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 70,
+          "violations": []
+        },
+        {
+          "scenario": "S13_flood_budget_storm_24h",
+          "description": "Moving FAR tag with all ACKs dropped for 24h stays <= 8 IDLE floods",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 8,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        }
+      ],
+      "exhaustive_256": {
+        "states": 256,
+        "schedule_violations": 0,
+        "silence_violations": 0,
+        "budget_violations": 0,
+        "avg_floods": 0.75,
+        "max_floods": 3,
+        "sample_counterexample": null
+      }
+    },
+    "improved-v3-wire": {
+      "scenarios": [
+        {
+          "scenario": "S01_steady_near_zero_flood",
+          "description": "Steady NEAR 12h: 0 floods, exact_schedule_known=0/8",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 16,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S02_routed_heltec_cancels_fallback",
+          "description": "Heltec routed cmd answered -> 0 fallback floods (P2.8)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 3,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S03_happy_path_live_ack_cand_desync",
+          "description": "Happy-path live ACK moves tag to n=11 & drops 10; UI must not claim exact schedule on dead grid 10",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S04_missed_flood_plus_gap2_desync",
+          "description": "Missed flood on n=11 + dropped n=12 (SYNC) -> n=13 arrives with SYNC=False, n=m+2",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S05_standing_still_gap3_second_client",
+          "description": "Client2 moves anchor via ACK while Client1 misses 2 reports; Client1 sees still=True at m+3",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S06_owner_nearby_dropped_quiet_report",
+          "description": "Tag goes QUIET_OWNER next to owner's phone, initial quiet report dropped -> check false SILENT",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S07_two_clients_4bit_cmd_seq_collision",
+          "description": "2 control clients choose 0x15 vs 0x25 (same low nibble 5) -> check false confirmation (P1.6)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 10,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S08_routine_hello_between_slots_p1_1",
+          "description": "Routine report without prior send must not close command group (P1.1)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S09_owner_direct_overheard_p1_4",
+          "description": "Owner blind zero-hop overheard by routed bridge must not cancel routed TX (P1.4)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S10_heltec_tx_fail_retry_p1_2",
+          "description": "Heltec radio fails 1st TX -> retries in window and delivers once (P1.2)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S11_forged_done_claim_heltec_p1_3",
+          "description": "Forged done claim without local report evidence rejected by Heltec (P1.3)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S12_heltec_memory_pressure_eviction",
+          "description": "Heltec bounded RAM (MB_CAP=16, ANCHOR_CAP=176) under relay spam from stranger keys",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 70,
+          "violations": []
+        },
+        {
+          "scenario": "S13_flood_budget_storm_24h",
+          "description": "Moving FAR tag with all ACKs dropped for 24h stays <= 8 IDLE floods",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 8,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        }
+      ],
+      "exhaustive_256": {
+        "states": 256,
+        "schedule_violations": 0,
+        "silence_violations": 0,
+        "budget_violations": 0,
+        "avg_floods": 0.75,
+        "max_floods": 3,
+        "sample_counterexample": null
+      }
+    }
+  }
+}

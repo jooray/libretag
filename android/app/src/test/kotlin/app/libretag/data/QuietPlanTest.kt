@@ -68,6 +68,49 @@ class QuietPlanTest {
         val near = QuietPlan.timedAckSlots(listOf(g, g2), QuietMesh.Form.NEAR, now)
         assertEquals(listOf(100L to 2, 100L to 3, 101L to 1, 101L to 2), near.map { it.first.n to it.second })
         assertEquals(listOf(100L to 2, 101L to 1), QuietPlan.timedAckSlots(listOf(g, g2), QuietMesh.Form.ROUTED, now).map { it.first.n to it.second })
+        // P2.11: timed ACKs past 25 h - 60 s from anchor t0 are dropped
+        val stale = CheckPlan(90, now - 25 * h, 60, listOf(25 * 3600L + 600L, 26 * 3600L))
+        assertTrue(QuietPlan.timedAckSlots(listOf(stale), QuietMesh.Form.NEAR, now).isEmpty())
+    }
+
+    @Test fun keepAnchorBitAndHonestCandidateSchedule() {
+        val grid = CheckPlan(100, now - 2 * h, 60, listOf(3 * 3600L, 4 * 3600L), vias = listOf("aabbccdd"))
+        val cand = CheckPlan(101, now - h, 60, listOf(2 * 3600L), vias = listOf("11223344"))
+        val prev = pos(100, h, j = 0, lat = 48.7000)
+        val cur = pos(101, 0, j = 9, lat = 48.7001)
+        val t = tag(prev, cur).copy(firmware = "0.10.7", anchor = AnchorState(a = grid, cands = emptyList(), lastN = 100, known = true))
+        assertTrue(QuietPlan.shouldKeepAnchor(t, 9, cur, prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(firmware = "0.10.6"), 9, cur, prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(firmware = null), 9, cur, prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 0, cur.copy(j = 0), prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur, prev, now, hold = 0))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(lat = 48.75), prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(boot = true), prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(t0 = now - 13 * h))), 9, cur, prev, now, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(vias = emptyList()))), 9, cur, prev, now, hold = 4))
+        // Honest schedule display: with an unconfirmed candidate, checkPlan is null & scheduleUnknown is true, while sendGrids still keeps both
+        val ambig = t.copy(anchor = AnchorState(a = grid, cands = listOf(cand), lastN = 101, known = true))
+        assertFalse(QuietPlan.shouldKeepAnchor(ambig, 9, cur, prev, now, hold = 4))
+        assertNull(Status.checkPlan(ambig, now))
+        assertTrue(Status.scheduleUnknown(ambig, now))
+        assertEquals(listOf(100L, 101L), Status.sendGrids(ambig, now).map { it.n })
+        assertNotNull(Status.checkPlan(t, now))
+        assertFalse(Status.scheduleUnknown(t, now))
+
+        // Post-report ordering regression test:
+        // 1) After a 12 h refresh puts n=22 in cands, report n=23 with SYNC=true clears cands first,
+        //    so KEEP_ANCHOR immediately reactivates (no infinite candidate churn!).
+        val gridFn = { gn: Long, gt: Long -> CheckPlan(gn, gt, 60, listOf(3600L)) }
+        var anc = AnchorState(a = CheckPlan(10, now - 13 * h, 60, listOf(3600L), vias = listOf("aa")),
+            cands = listOf(CheckPlan(22, now - h, 60, listOf(3600L), vias = listOf("bb"))), lastN = 22, known = true)
+        val post23 = QuietPlan.anchorAfter(anc, 23, 9, now, sync = true, liveAck = false, still = true, dueInGap = false, x = "cc", grid = gridFn)
+        assertEquals(22L, post23.a?.n)
+        assertTrue(post23.cands.isEmpty())
+        assertTrue(QuietPlan.shouldKeepAnchor(t.copy(anchor = post23), 9, cur.copy(n = 23), prev, now, hold = 4))
+        // 2) On a gap (n > m+2), post-report sets known=false FIRST, so KEEP_ANCHOR is false and re-anchoring heals!
+        val postGap = QuietPlan.anchorAfter(post23, 26, 9, now + 3 * h, sync = false, liveAck = false, still = true, dueInGap = false, x = "dd", grid = gridFn)
+        assertFalse(postGap.known)
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = postGap), 9, cur.copy(n = 26), prev, now + 3 * h, hold = 4))
     }
 
     // ---------------------------------------------------------------- hygiene (P12)
@@ -89,6 +132,11 @@ class QuietPlanTest {
         assertFalse(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 980_000L))
         assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 990_000L))
         assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 1_005_000L))
+        // P1.6: two control-share clients choosing different 8-bit seqs with the same low nibble (0x15 vs 0x25):
+        // mode mismatch blocks false confirmation when Client A sends TRACK and Client B queued LOST
+        val clientBLost = PendingCommand(0x25, "lost", "", kind = "LOST", queuedAt = 1_000_000L, queuedAtN = 40)
+        assertFalse(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x15 and 0x0F, mode = "TRACK", receivedAtMs = 1_005_000L))
+        assertTrue(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x25 and 0x0F, mode = "LOST", receivedAtMs = 1_005_000L))
     }
 
     /** R6: a restored device does not reuse the tag's last cmd_seq (nor its own previous one). */
