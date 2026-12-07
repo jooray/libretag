@@ -252,10 +252,13 @@ class MarketTest {
     fun doneClaimSignedWithBridgeKey() = runTest {
         val g = rig()
         val pn = rep(4); val pn1 = rep(5)
+        val n0 = g.nowS()
+        val grp = "0123456789abcdef"
+        g.b.onRelayEvent(entry(13, n0, listOf(Lt2.tag(pn)), listOf(listOf("g", grp)), pcN(0)).toJson())
+        advanceTimeBy(1_000)
         g.b.hear(pn, hops2)
         advanceUntilIdle()
         val n = g.nowS()
-        val grp = "0123456789abcdef"
         g.b.onRelayEvent(entry(14, n, listOf("c0de0001"), listOf(listOf("g", grp)), pcN(1), at = n + 900, via = Lt2.tag(pn)).toJson())
         g.b.onRelayEvent(entry(15, n, listOf(Lt2.tag(pn1)), listOf(listOf("g", grp)), pcN(2)).toJson())
         advanceTimeBy(200_000)

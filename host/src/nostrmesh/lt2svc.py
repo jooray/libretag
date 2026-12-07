@@ -85,7 +85,7 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.7.0"  # announced in kind 38244 (0.5: signed mailbox; 0.6: Local API client; 0.7: quiet mesh)
+BRIDGE_VERSION = "0.7.1"  # announced in kind 38244 (0.5: signed mailbox; 0.6: Local API client; 0.7: quiet mesh)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
@@ -345,11 +345,14 @@ class LibreTagService:
             stats.inc("lt_ack_heard_on_air")
             return
         if len(p) == CMD_P_LEN:
-            # a command on the air; if it is one we hold, another bridge (or the owner) delivered it
-            ledger.payload_mark_sent(p, now)
-            for eid in ledger.mailbox_by_payload(p):
-                ledger.mailbox_mark_sent(eid, now)
-                stats.inc("lt_cmd_heard_on_air")
+            # P1.4: only a flooded command proves mesh-wide delivery; a zero-hop DIRECT packet
+            # (e.g. from the owner's node) is never forwarded by repeaters and must not cancel
+            # a bridge's routed or flooded send.
+            if not dg.is_direct:
+                ledger.payload_mark_sent(p, now)
+                for eid in ledger.mailbox_by_payload(p):
+                    ledger.mailbox_mark_sent(eid, now)
+                    stats.inc("lt_cmd_heard_on_air")
             return
         if len(p) not in (REPORT_P_LEN, BLE_P_LEN):  # report or BLE packet (PROTOCOL.md 2.3)
             stats.inc("lt_rx_bad_length")
@@ -909,10 +912,10 @@ class LibreTagService:
                                     confirmed=True)
             if not self.cfg.group_ack or ledger.group_done(g):
                 continue
-            # an answer needs something it answers: a send of the group or a timed entry's via. Without one, x is
-            # the report an untimed entry waits for (the first one), not the next report: closing the group
-            # there would refuse the timed entries the app publishes for x's own grid (R34)
-            refs = self._refs(g, now)
+            # P1.1 / R34: close a command group only after an actual send of g (send_refs), not
+            # on unsent timed vias alone — in Quiet Mesh a routine hello between slots does not
+            # move the schedule anchor and must not cancel remaining valid slot attempts.
+            refs = dict(self.send_refs.get(g, {}))
             answer = bool(refs) and any(
                 all(r != x and rh is not None and heard_at - rh >= ACK_AFTER_VIA_S for r, rh in refs.items() if r in ys)
                 for ys in containing)
@@ -920,17 +923,20 @@ class LibreTagService:
                 self._close_group(g, x, now, "next report")
 
     def _answered_before(self, entry: MailboxEntry, rp: ReportPath, now: float) -> str | None:
-        """A report of the group heard after this timed entry's via that answers it (R34): a y of another untimed
-        entry than the via's, or a sibling copy 120 s or more after it. Its x, or None."""
+        """A report of the group heard after an actual send of g that answers it (P1.1 / R34).
+        Without a prior send of g, a routine report after via does not close the group."""
         g = entry.grp
         if g is None or not self.cfg.group_ack:
+            return None
+        refs = self.send_refs.get(g)
+        if not refs:
             return None
         untimed = list(self.b.ledger.group_untimed(g).values())
         for x, t in self.group_heard.get(g, {}).items():
             if x == rp.x or t <= rp.heard_at:
                 continue
-            same = any(x in ys and rp.x in ys for ys in untimed)
-            if not same or t - rp.heard_at >= ACK_AFTER_VIA_S:
+            if all(r != x and t - rh >= ACK_AFTER_VIA_S for r, rh in refs.items()
+                   if any(x in ys and r in ys for ys in untimed)):
                 return x
         return None
 

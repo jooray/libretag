@@ -3,7 +3,7 @@
 // anchor's grids (2 for the near form). Copy 11 (along a path) needs the path record and the bridge of the last
 // routed ACK, which only the Android app follows; the web app leaves it to it. Never a flood.
 import { bytesToHex } from './bytes.js';
-import { epoch } from './lt2.js';
+import { epoch, reportTag } from './lt2.js';
 import { distanceM } from './geo.js';
 import { HOLD_DEFAULT, J_ROUTED, LIVE_ACK_MAX_AGE_MS, MOVE_M, ackEntryContent, ackRoute, ackTag, formFor, slotSendAt } from './quietmesh.js';
 import { guardOf, sendGrids } from './status.js';
@@ -47,7 +47,11 @@ export function ackEntries(t, plan, nowS) {
       if (at <= nowS + 10) continue;
       const k = i + 1;
       const xa = bytesToHex(ackTag(ce, plan.n, k));
-      const vias = g.vias?.length ? g.vias : [];
+      const posVias = (t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x);
+      const ve = t.chain.view(epoch(g.n));
+      const vias = g.vias?.length ? g.vias
+        : posVias.length ? [...new Set(posVias)].slice(-5)
+        : ve ? [bytesToHex(reportTag(ve, g.n, 0))] : [];
       if (!vias.length) continue;
       out.push({ n: g.n, at, ys: [xa], content: ackEntryContent(ce, plan.n, k, plan.form, plan.hold, plan.more),
         tags: [['v', '2'], ['a', '1'], ['y', xa], ['route', ackRoute(plan.form)], ['at', String(at)], ...vias.map((v) => ['via', v]),

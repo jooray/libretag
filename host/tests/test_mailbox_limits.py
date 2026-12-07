@@ -497,7 +497,7 @@ def test_late_entries_of_a_closed_group_not_added():
     p_n, p_n1 = report(1040), report(1041)
 
     async def go():
-        br = make()
+        br = make(timed_claim_lead_s=0.05)
         await br.start()
         await br.on_datagram(heard(p_n, 0))
         await br.drain()
@@ -505,7 +505,11 @@ def test_late_entries_of_a_closed_group_not_added():
         evs = group_setup(br, now, p_n, [p_n1[:4]], n_checks=3)
         for ev in evs[:1] + evs[-1:]:
             await br.on_relay_event(ev.to_dict(), "wss://a")
-        br.clock_ref["t"] = now + 300
+        # check 1 actually transmits, then p_n1 answers it and closes group G (P1.1)
+        br.clock_ref["t"] = now + 900 - 0.05
+        br.lt2.timed_tick(br.clock_ref["t"])
+        await br.drain()
+        br.clock_ref["t"] = now + 960
         await br.on_datagram(heard(p_n1, 0))
         await br.drain()
         for ev in evs[1:3]:  # from a slow relay

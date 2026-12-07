@@ -1,0 +1,463 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Mon, 7 Dec 2026 01:18:00 +0100
+Subject: [PATCH] nostr_bridge: fix dedupe on failed TX, done-claim proof,
+ fallback cancel, direct RX, and expiry cap
+
+---
+ zephcore/app/BridgeMesh.cpp | 205 ++++++++++++++++++++++++++++++------
+ zephcore/app/BridgeMesh.h   |  44 +++++++-
+ 2 files changed, 209 insertions(+), 40 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index cbcff47..e1e2ae9 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -52,7 +52,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	  _cfg(nullptr), _rtc(&rtc),
+ 	  _last_snr(0.0f), _last_rssi(0.0f),
+ 	  _last_announce_ms(0), _announced_once(false),
+-	  _dedup_pos(0), _onair_pos(0)
++	  _dedup_pos(0), _onair_pos(0), _sref_pos(0), _done_pos(0)
+ {
+ 	memset(&_stats, 0, sizeof(_stats));
+ 	memset(_dedup_ids, 0, sizeof(_dedup_ids));
+@@ -61,6 +61,8 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	memset(_mb, 0, sizeof(_mb));
+ 	memset(_locks, 0, sizeof(_locks));
+ 	memset(_fb, 0, sizeof(_fb));
++	memset(_srefs, 0, sizeof(_srefs));
++	memset(_done_groups, 0, sizeof(_done_groups));
+ 	memset(_pack, 0, sizeof(_pack));
+ 	memset(_bridge_pk, 0, sizeof(_bridge_pk));
+ 	memset(_bridge_npub, 0, sizeof(_bridge_npub));
+@@ -106,16 +108,25 @@ bool BridgeMesh::dedupSeenOrAdd(const uint8_t id[32])
+ 	return false;
+ }
+ 
+-bool BridgeMesh::onairSeenOrAdd(const uint8_t *data, size_t len)
++bool BridgeMesh::onairSeen(const uint8_t *data, size_t len) const
+ {
+ 	uint8_t h[32];
+ 	lt_sha256(data, len, h);
+ 	for (size_t i = 0; i < ONAIR_CAP; i++) {
+ 		if (memcmp(_onair_hashes[i], h, 16) == 0) return true;
+ 	}
++	return false;
++}
++
++void BridgeMesh::onairAdd(const uint8_t *data, size_t len)
++{
++	uint8_t h[32];
++	lt_sha256(data, len, h);
++	for (size_t i = 0; i < ONAIR_CAP; i++) {
++		if (memcmp(_onair_hashes[i], h, 16) == 0) return;
++	}
+ 	memcpy(_onair_hashes[_onair_pos], h, 16);
+ 	_onair_pos = (_onair_pos + 1) % ONAIR_CAP;
+-	return false;
+ }
+ 
+ const char *BridgeMesh::resolveReplyScope(const Packet *pkt, bool is_direct) const
+@@ -249,16 +260,30 @@ DispatcherAction BridgeMesh::onRecvPacket(Packet *pkt)
+ 
+ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype)
+ {
+-	ARG_UNUSED(dtype);
+ 	uint32_t now = nowUnix();
+ 
+-	/* Record ACKs (near 13 B or routed 15..20 B) / commands (29 B) overheard on air for dedup */
++	/* Record ACKs (near 13 B or routed 15..20 B) overheard on air for dedup */
+ 	if (inner_len >= LT_ACK_LEN && inner_len <= LT_ACK_ROUTED_MAX) {
+-		onairSeenOrAdd(inner, LT_ACK_LEN);
++		onairAdd(inner, LT_ACK_LEN);
+ 		return;
+ 	}
+ 	if (inner_len == LT_CMD_P_LEN) {
+-		onairSeenOrAdd(inner, inner_len);
++		if (dtype == LT_CHANNEL_DATA_TYPE_RETRY) {
++			/* Another bridge already fired the fallback flood for this command */
++			for (size_t i = 0; i < FB_CAP; i++) {
++				if (_fb[i].used && _fb[i].pc_len == inner_len &&
++				    memcmp(_fb[i].pc, inner, inner_len) == 0) {
++					_fb[i].used = false;
++				}
++			}
++			return;
++		}
++		/* P1.4: Only a flooded command proves mesh-wide delivery; a zero-hop DIRECT
++		 * packet (e.g. from the owner's phone) is never forwarded by repeaters and must
++		 * not cancel this bridge's routed or flooded send. */
++		if (!pkt->isRouteDirect()) {
++			onairAdd(inner, inner_len);
++		}
+ 		return;
+ 	}
+ 
+@@ -359,6 +384,9 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 
+ 	/* Lock mailbox keys against commitment c (anchors first, then untimed entries) */
+ 	if (inner_len == LT_REPORT_P_LEN) {
++		/* P2.8 / P1.1: cancel armed fallbacks & close groups answered by this live report */
++		onLiveReportAnswer(inner, now);
++
+ 		for (size_t i = 0; i < ANCHOR_CAP; i++) {
+ 			AnchorEntry &a = _anchors[i];
+ 			if (a.y_count == 0) continue;
+@@ -417,23 +445,102 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	}
+ }
+ 
+-void BridgeMesh::cancelGroup(const uint8_t *group, uint8_t group_len)
++bool BridgeMesh::isGroupDone(const uint8_t group[8]) const
++{
++	if (!group) return false;
++	for (size_t i = 0; i < DONE_CAP; i++) {
++		if (_done_groups[i].used && memcmp(_done_groups[i].group, group, 8) == 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
++void BridgeMesh::markGroupDone(const uint8_t group[8])
+ {
+-	if (!group || group_len == 0) return;
++	if (!group || isGroupDone(group)) return;
++	_done_groups[_done_pos].used = true;
++	memcpy(_done_groups[_done_pos].group, group, 8);
++	_done_pos = (_done_pos + 1) % DONE_CAP;
++}
++
++void BridgeMesh::cancelGroup(const uint8_t group[8])
++{
++	if (!group) return;
++	markGroupDone(group);
+ 	for (size_t i = 0; i < FB_CAP; i++) {
+-		if (_fb[i].used && _fb[i].group_len == group_len &&
+-		    memcmp(_fb[i].group, group, group_len) == 0) {
++		if (_fb[i].used && _fb[i].has_group && memcmp(_fb[i].group, group, 8) == 0) {
+ 			_fb[i].used = false;
+ 		}
+ 	}
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+-		if (_mb[i].used && !_mb[i].sent && _mb[i].group_len == group_len &&
+-		    memcmp(_mb[i].group, group, group_len) == 0) {
++		if (_mb[i].used && !_mb[i].sent && _mb[i].has_at && _mb[i].has_group &&
++		    memcmp(_mb[i].group, group, 8) == 0) {
+ 			_mb[i].sent = true;
+ 		}
+ 	}
+ }
+ 
++const BridgeMesh::MailboxEntry *BridgeMesh::findUntimedGroupY(const uint8_t group[8], const uint8_t x[4]) const
++{
++	if (!group) return nullptr;
++	for (size_t i = 0; i < MB_CAP; i++) {
++		const MailboxEntry &e = _mb[i];
++		if (!e.used || e.has_at || e.is_ack || !e.has_group) continue;
++		if (memcmp(e.group, group, 8) != 0) continue;
++		for (uint8_t k = 0; k < e.y_count; k++) {
++			if (memcmp(e.y_tags[k], x, 4) == 0) return &e;
++		}
++	}
++	return nullptr;
++}
++
++void BridgeMesh::publishDoneClaim(const uint8_t group[8], const uint8_t x[4], uint32_t now)
++{
++	if (!_cfg || now == 0 || !group) return;
++	char gstr[17], xh[9], tags[96], json[NOSTR_MAX_EVENT_JSON];
++	lt_hex_encode(group, 8, gstr);
++	lt_hex_encode(x, 4, xh);
++	snprintf(tags, sizeof(tags), "[[\"g\",\"%s\"],[\"done\",\"%s\"]]", gstr, xh);
++	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_CLAIM,
++						tags, "", 0, json, sizeof(json), NULL);
++	if (jlen > 0) nostr_pool_publish(json, jlen);
++}
++
++void BridgeMesh::onLiveReportAnswer(const uint8_t x[4], uint32_t now)
++{
++	/* 1. Cancel armed fallbacks answered by this live report (P2.8) */
++	for (size_t i = 0; i < FB_CAP; i++) {
++		if (!_fb[i].used || !_fb[i].has_group) continue;
++		const MailboxEntry *ex = findUntimedGroupY(_fb[i].group, x);
++		if (!ex) continue;
++		const MailboxEntry *er = findUntimedGroupY(_fb[i].group, _fb[i].ref_x);
++		bool same_entry = (er != nullptr && er == ex);
++		if (same_entry && (memcmp(x, _fb[i].ref_x, 4) == 0 || (now > 0 && now < _fb[i].sent_ts + 120u))) {
++			continue;
++		}
++		_fb[i].used = false;
++		bridge_diag("fb cancelled by %02x%02x%02x%02x", x[0], x[1], x[2], x[3]);
++	}
++
++	/* 2. Close groups where a command was actually sent and this report answers it (P1.1) */
++	for (size_t i = 0; i < SREF_CAP; i++) {
++		if (!_srefs[i].used) continue;
++		if (isGroupDone(_srefs[i].group)) continue;
++		const MailboxEntry *ex = findUntimedGroupY(_srefs[i].group, x);
++		if (!ex) continue;
++		const MailboxEntry *er = findUntimedGroupY(_srefs[i].group, _srefs[i].ref_x);
++		bool same_entry = (er != nullptr && er == ex);
++		if (same_entry && (memcmp(x, _srefs[i].ref_x, 4) == 0 || (now > 0 && now < _srefs[i].sent_ts + 120u))) {
++			continue;
++		}
++		if (now > 0 && _srefs[i].sent_ts > 0 && now < _srefs[i].sent_ts) continue;
++		cancelGroup(_srefs[i].group);
++		publishDoneClaim(_srefs[i].group, x, now);
++		bridge_diag("grp done by %02x%02x%02x%02x", x[0], x[1], x[2], x[3]);
++	}
++}
++
+ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ {
+ 	if (!_cfg) return;
+@@ -458,7 +565,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	lt_plan_in_t pi = {
+ 		.is_ack = e.is_ack,
+ 		.route = e.route,
+-		.fb_allowed = e.fb_allowed && e.group_len > 0,
++		.fb_allowed = e.fb_allowed && e.has_group,
+ 		.heard_direct = lk.heard_direct,
+ 		.has_path = path_valid,
+ 		.path_hops = path_lk->hops,
+@@ -509,7 +616,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		}
+ 	}
+ 
+-	if (onairSeenOrAdd(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
++	if (onairSeen(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x already on air", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+ 		e.sent = true;
+ 		return;
+@@ -532,6 +639,8 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	bridge_diag("LT %s y=%02x%02x%02x%02x how=%d ok=%d", e.is_ack ? "ack" : "cmd",
+ 		lk.x[0], lk.x[1], lk.x[2], lk.x[3], (int)po.how, (int)ok);
+ 	if (ok) {
++		/* P1.2: record on-air dedupe only after the radio accepted the frame */
++		onairAdd(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len);
+ 		e.sent = true;
+ 		if (e.is_ack) {
+ 			_stats.lt_tx_acks++;
+@@ -539,6 +648,14 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 				       po.how == LT_BPLAN_PATH ? path_lk->x : nullptr);
+ 		} else {
+ 			_stats.lt_tx_cmds++;
++			if (e.has_group) {
++				SendRef &sr = _srefs[_sref_pos];
++				sr.used = true;
++				memcpy(sr.group, e.group, 8);
++				memcpy(sr.ref_x, lk.x, 4);
++				sr.sent_ts = now;
++				_sref_pos = (_sref_pos + 1) % SREF_CAP;
++			}
+ 		}
+ 
+ 		if (po.arm_fallback && !e.is_ack && tx_len == LT_CMD_P_LEN) {
+@@ -548,8 +665,10 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 					_fb[i].due_ms = k_uptime_get() + 12000;
+ 					memcpy(_fb[i].pc, tx_buf, LT_CMD_P_LEN);
+ 					_fb[i].pc_len = LT_CMD_P_LEN;
+-					_fb[i].group_len = e.group_len;
+-					memcpy(_fb[i].group, e.group, e.group_len);
++					_fb[i].has_group = e.has_group;
++					memcpy(_fb[i].group, e.group, 8);
++					memcpy(_fb[i].ref_x, lk.x, 4);
++					_fb[i].sent_ts = now;
+ 					_fb[i].reply_scoped = lk.reply_scoped;
+ 					memcpy(_fb[i].reply_scope, lk.reply_scope, sizeof(_fb[i].reply_scope));
+ 					break;
+@@ -708,21 +827,36 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ 	} else if (kind == LT_KIND_DELETE) {
+ 		handleRelayDelete5(pk, tags);
+ 	} else if (kind == LT_KIND_LT2_CLAIM) {
+-		handleRelayClaim24244(tags);
++		handleRelayClaim24244(created_at, tags);
+ 	}
+ }
+ 
+-void BridgeMesh::handleRelayClaim24244(const char *tags_json)
++void BridgeMesh::handleRelayClaim24244(uint32_t created_at, const char *tags_json)
+ {
+-	/* R34 (E-5): done claim cancels group fallback & remaining timed entries */
++	uint32_t now = nowUnix();
++	/* Require fresh claim (within 30 s, PROTOCOL.md 4) */
++	if (now > 0 && (created_at > now + 30u || now > created_at + 30u)) {
++		return;
++	}
++
++	/* P1.3 / R34: done claim cancels group fallback & remaining timed entries ONLY with
++	 * our own evidence of report x (heard on our radio in _locks[]) AND x belonging to
++	 * an untimed entry of group g. */
+ 	const char *dg = strstr(tags_json, "[\"done\",\"");
+ 	const char *gp = strstr(tags_json, "[\"g\",\"");
+ 	if (dg && gp) {
+-		const char *q = strchr(gp + 6, '"');
+-		if (q) {
+-			size_t gl = (size_t)(q - (gp + 6));
+-			if (gl > 0 && gl <= 8) {
+-				cancelGroup((const uint8_t *)(gp + 6), (uint8_t)gl);
++		uint8_t dx[4], g_bytes[8];
++		if (lt_hex_decode(dg + 9, dx, 4) && lt_hex_decode(gp + 6, g_bytes, 8)) {
++			bool heard = false;
++			for (size_t i = 0; i < LOCK_CAP; i++) {
++				if (_locks[i].used && memcmp(_locks[i].x, dx, 4) == 0 &&
++				    (now == 0 || _locks[i].heard_ts <= now + 5u)) {
++					heard = true;
++					break;
++				}
++			}
++			if (heard && findUntimedGroupY(g_bytes, dx) != nullptr) {
++				cancelGroup(g_bytes);
+ 			}
+ 		}
+ 	}
+@@ -751,6 +885,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	}
+ 
+ 	uint32_t now = nowUnix();
++	/* P2.12 / PROTOCOL.md 4: reject entries with created_at > 60 s in the future */
++	if (now > 0 && created_at > now + 60u) return;
+ 
+ 	/* Parse tags into temporary entry first */
+ 	MailboxEntry e;
+@@ -765,7 +901,9 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 
+ 	memcpy(e.ev_id, id, 32);
+ 	memcpy(e.author_pk, pk, 32);
+-	e.expires_ts = created_at + 48u * 3600u;
++	uint32_t base_ts = (now > 0 && now < created_at) ? now : created_at;
++	uint32_t max_exp = base_ts + (content_len == 0 ? 51u : 48u) * 3600u;
++	e.expires_ts = max_exp;
+ 
+ 	/* Parse ["y","<8hex>"], ["via","<8hex>"], ["at","<num>"], ["p","<64hex>"], ["g","<str>"], ["expiration","<num>"] */
+ 	const char *p = tags_json;
+@@ -780,7 +918,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			e.has_at = (e.at_ts > 0);
+ 		} else if (strncmp(p, "expiration\",\"", 13) == 0) {
+ 			uint32_t exp = (uint32_t)strtoul(p + 13, NULL, 10);
+-			if (exp > 0) e.expires_ts = exp;
++			if (exp > 0 && exp < e.expires_ts) e.expires_ts = exp;
+ 		} else if (strncmp(p, "p\",\"", 4) == 0) {
+ 			/* An entry may name several bridges (one ["p"] each): it is ours when any
+ 			 * of them is our key. Keep ours in target_p once seen; else the last one. */
+@@ -791,13 +929,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 				e.has_target_p = true;
+ 			}
+ 		} else if (strncmp(p, "g\",\"", 4) == 0) {
+-			const char *q = strchr(p + 4, '"');
+-			if (q) {
+-				size_t gl = (size_t)(q - (p + 4));
+-				if (gl > sizeof(e.group)) gl = sizeof(e.group);
+-				memcpy(e.group, p + 4, gl);
+-				e.group_len = (uint8_t)gl;
+-			}
++			if (lt_hex_decode(p + 4, e.group, 8)) e.has_group = true;
+ 		}
+ 	}
+ 
+@@ -806,6 +938,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
+ 	/* Drop already-expired entries */
+ 	if (now > 0 && e.expires_ts > 0 && now >= e.expires_ts) return;
++	/* Drop timed entries belonging to an already-closed command group */
++	if (e.has_at && e.has_group && isGroupDone(e.group)) return;
+ 
+ 	/* Branch A: empty-content anchor -> store compactly in _anchors[], deduped by pk */
+ 	if (content_len == 0) {
+@@ -1014,9 +1148,10 @@ void BridgeMesh::tick()
+ 		uint8_t routed_buf[LT_ACK_ROUTED_MAX];
+ 		size_t rlen = lt_ack_routed(_pack[i].pa, _pack[i].hash_size, _pack[i].tag_path,
+ 					    _pack[i].hops, routed_buf);
+-		if (rlen && !onairSeenOrAdd(routed_buf, LT_ACK_LEN)) {
++		if (rlen && !onairSeen(routed_buf, LT_ACK_LEN)) {
+ 			if (sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, routed_buf, rlen,
+ 					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
++				onairAdd(routed_buf, LT_ACK_LEN);
+ 				_stats.lt_tx_acks++;
+ 				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x);
+ 			}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 58ac803..1b89152 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -93,7 +93,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t y_tags[5][4];
+ 		uint8_t via[4];
+ 		uint8_t group[8];
+-		uint8_t group_len;
++		bool has_group;
+ 		uint32_t at_ts;
+ 		uint32_t expires_ts;
+ 		uint8_t payload[32];
+@@ -135,13 +135,41 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t pc[29];
+ 		uint8_t pc_len;
+ 		uint8_t group[8];
+-		uint8_t group_len;
++		bool has_group;
++		uint8_t ref_x[4];
++		uint32_t sent_ts;
+ 		bool reply_scoped;
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 	};
++#ifdef CONFIG_ESP_SPIRAM
+ 	static constexpr size_t FB_CAP = 16;
++	static constexpr size_t SREF_CAP = 16;
++	static constexpr size_t DONE_CAP = 16;
++#else
++	static constexpr size_t FB_CAP = 8;
++	static constexpr size_t SREF_CAP = 8;
++	static constexpr size_t DONE_CAP = 8;
++#endif
+ 	FallbackEntry _fb[FB_CAP];
+ 
++	/* Sent command group references (P1.1 / P2.8): only actual sends can be answered */
++	struct SendRef {
++		bool used;
++		uint8_t group[8];
++		uint8_t ref_x[4];
++		uint32_t sent_ts;
++	};
++	SendRef _srefs[SREF_CAP];
++	size_t _sref_pos;
++
++	/* Closed command groups ring */
++	struct DoneGroup {
++		bool used;
++		uint8_t group[8];
++	};
++	DoneGroup _done_groups[DONE_CAP];
++	size_t _done_pos;
++
+ 	/* Pending routed ACKs waiting for 2 s claim round (E-7c) */
+ 	struct PendingAck {
+ 		bool used;
+@@ -160,9 +188,15 @@ class BridgeMesh : public Dispatcher {
+ 
+ 	/* Helpers */
+ 	bool dedupSeenOrAdd(const uint8_t id[32]);
+-	bool onairSeenOrAdd(const uint8_t *data, size_t len);
++	bool onairSeen(const uint8_t *data, size_t len) const;
++	void onairAdd(const uint8_t *data, size_t len);
+ 	uint32_t nowUnix() const;
+-	void cancelGroup(const uint8_t *group, uint8_t group_len);
++	bool isGroupDone(const uint8_t group[8]) const;
++	void markGroupDone(const uint8_t group[8]);
++	void cancelGroup(const uint8_t group[8]);
++	const MailboxEntry *findUntimedGroupY(const uint8_t group[8], const uint8_t x[4]) const;
++	void onLiveReportAnswer(const uint8_t x[4], uint32_t now);
++	void publishDoneClaim(const uint8_t group[8], const uint8_t x[4], uint32_t now);
+ 
+ 	void handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype);
+ 	void handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
+@@ -171,7 +205,7 @@ class BridgeMesh : public Dispatcher {
+ 	void handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32], uint32_t created_at,
+ 				    const char *tags_json, const char *content, size_t content_len);
+ 	void handleRelayDelete5(const uint8_t pk[32], const char *tags_json);
+-	void handleRelayClaim24244(const char *tags_json);
++	void handleRelayClaim24244(uint32_t created_at, const char *tags_json);
+ 
+ 	bool sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 				const uint8_t *inner, size_t inner_len,

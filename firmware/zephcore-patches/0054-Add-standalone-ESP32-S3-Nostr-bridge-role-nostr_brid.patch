@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 2 Dec 2026 22:55:45 +0100
-Subject: [PATCH 54/62] Add standalone ESP32-S3 Nostr bridge role
+Subject: [PATCH 54/67] Add standalone ESP32-S3 Nostr bridge role
  (nostr_bridge)
 
 ---

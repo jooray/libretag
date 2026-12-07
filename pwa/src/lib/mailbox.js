@@ -172,8 +172,11 @@ export async function checkSlotEntries(tag, pt, nowS, g = [], kind = '', untilS 
   if (!grids.length) return [];
   const lt = kind === 'LOST' || kind === 'TRACK';
   const per = grids.map((gr) => {
-    const fromK = gr.offsetsS.findIndex((o) => Math.floor(gr.t0 / 1000) + o + 1 > nowS + 5) + 1;
-    return [gr, fromK > 0 ? commandSlots(gr.offsetsS, fromK, untilS - Math.floor(gr.t0 / 1000), kind === 'LOST', MAILBOX_CHECKS) : []];
+    const t0s = Math.floor(gr.t0 / 1000);
+    const fromK = gr.offsetsS.findIndex((o) => t0s + o + 1 > nowS + 5) + 1;
+    // P2.11: bridges reject timed entries with at > heard_at(via) + 25 h (PROTOCOL.md 4)
+    const gridUntilS = Math.min(untilS, t0s + 25 * 3600 - 60);
+    return [gr, fromK > 0 && gridUntilS > nowS + 5 ? commandSlots(gr.offsetsS, fromK, gridUntilS - t0s, kind === 'LOST', MAILBOX_CHECKS) : []];
   });
   const out = [];
   const tries = Math.max(...per.map(([, ks]) => ks.length));
@@ -189,7 +192,7 @@ export async function checkSlotEntries(tag, pt, nowS, g = [], kind = '', untilS 
       const vias = gr.vias?.length ? gr.vias : [bytesToHex(reportTag(tag.chain.view(e), gr.n, 0))];
       const pc = await sealSlotCommand(ks, k, pt);
       out.push({ n: gr.n, at: atS, ys: [y], tags: [['v', '2'], ['y', y], ['route', lt || i > 0 ? 'both' : 'flood'], ...g,
-        ['expiration', String(atS + CHECK_SLOT_TTL_S)], ['at', String(atS)], ...vias.map((v) => ['via', v]),
+        ['expiration', String(Math.min(atS + CHECK_SLOT_TTL_S, untilS))], ['at', String(atS)], ...vias.map((v) => ['via', v]),
         ...(fbs[si] ? [] : [['fb', '0']])], content: b64encode(pc) });
     }
   }

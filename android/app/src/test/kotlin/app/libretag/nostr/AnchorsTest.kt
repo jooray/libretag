@@ -54,10 +54,11 @@ class AnchorsTest {
     @Test fun bookRenewsAndForgets() {
         val f = File.createTempFile("anchors", ".json").also { it.delete() }
         val b = AnchorBook(f)
-        b.record("t", 5, 2_000, 1_000)
-        b.record("t", 6, 3_000, 1_000)
-        b.record("t", 5, 4_000, 1_000)
+        b.record("t", 5, 2_000, 1_000, emptyList())
+        b.record("t", 6, 3_000, 1_000, listOf("a"))
+        b.record("t", 5, 4_000, 1_000, listOf("b"))
         assertEquals(mapOf(5L to 4_000L, 6L to 3_000L), AnchorBook(f).published("t", 1_000))
+        assertEquals(mapOf(5L to listOf("b"), 6L to listOf("a")), AnchorBook(f).publishedP("t", 1_000))
         assertEquals(mapOf(5L to 4_000L), b.published("t", 3_000))
         b.forget("t")
         assertTrue(AnchorBook(f).published("t", 0).isEmpty())
@@ -72,5 +73,20 @@ class AnchorsTest {
         assertTrue(del.verify())
         assertEquals(NostrEvent.xonly(sk).hex(), del.pubkey)
         assertEquals(null, MailboxKeys.deletion(k, 2_000, 4244, null)) // no key: nothing to sign with
+    }
+
+    /** 0.16.2: a stable bridge newly hearing the tag gets the anchors again; new ephemeral keys and open anchors do not. */
+    @Test fun retargetWhenAStableBridgeIsMissing() {
+        val heltec = "9313"; val eph = "010e"; val other = "34ec"
+        val stable = { pk: String -> pk == heltec || pk == other }
+        val out = mapOf(1L to listOf(eph), 2L to listOf(eph, heltec), 3L to emptyList(), 4L to null)
+        val wanted = listOf(1L, 2L, 3L, 4L, 5L)
+        // the morning of 2026-12-06: anchors named one-off keys, the Heltec started hearing the tag
+        assertEquals(listOf(1L, 4L), AnchorPlan.retarget(wanted, out, Targets(listOf(heltec, eph), null), stable))
+        // a new one-off key alone changes nothing
+        assertEquals(emptyList<Long>(), AnchorPlan.retarget(wanted, mapOf(1L to listOf(heltec)), Targets(listOf(heltec, "0aaa"), null), stable))
+        // nobody heard any more: targeted anchors go out open; open ones and unrecorded ones stay
+        assertEquals(listOf(1L, 2L), AnchorPlan.retarget(wanted, out, Targets.OPEN, stable))
+        assertEquals(listOf(1L, 2L, 4L), AnchorPlan.retarget(wanted, out, Targets(listOf(other), null), stable))
     }
 }

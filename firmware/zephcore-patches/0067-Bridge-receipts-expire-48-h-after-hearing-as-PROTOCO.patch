@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sun, 6 Dec 2026 09:15:23 +0100
+Subject: [PATCH 67/67] Bridge: receipts expire 48 h after hearing, as
+ PROTOCOL.md says
+
+With 1 h the receipt was gone from the relays before the app made the
+next anchors, so the app named other bridges and this one dropped them.
+---
+ zephcore/app/BridgeMesh.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 3c0601e..cbcff47 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -348,7 +348,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 				 eid_h, xh,
+ 				 is_direct ? "route" : "hops",
+ 				 is_direct ? "direct" : "0",
+-				 (unsigned long)(now + 3600u));
++				 (unsigned long)(now + 48u * 3600u)); /* PROTOCOL.md: heard + 48 h; the app names us in anchors made hours later */
+ 			size_t rlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_RECEIPT,
+ 								rtags, "", 0, json, sizeof(json), NULL);
+ 			if (rlen > 0) {

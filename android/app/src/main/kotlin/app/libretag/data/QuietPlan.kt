@@ -144,13 +144,15 @@ object QuietPlan {
     }
 
     /**
-     * R5: report [n] confirms [p] only when its counter is above the newest one when the command was
-     * queued, it is the newest report, it has CMD_ACK with the command's low four bits, and for Lost,
-     * Track and Normal the mode the command asked for.
+     * R5 / P1.6: report [n] confirms [p] only when its counter is above the newest one when the command was
+     * queued, it is the newest report, its radio time is not older than [p.queuedAt] (with 15 s skew),
+     * it has CMD_ACK with the command's low four bits, and for Lost, Track and Normal the mode asked for.
      */
-    fun confirms(p: PendingCommand, n: Long, newest: Boolean, cmdAck: Boolean, cmdSeq: Int, mode: String): Boolean {
+    fun confirms(p: PendingCommand, n: Long, newest: Boolean, cmdAck: Boolean, cmdSeq: Int, mode: String,
+                 receivedAtMs: Long? = null): Boolean {
         if (!newest || !cmdAck || (p.seq and 0x0F) != (cmdSeq and 0x0F)) return false
         if (p.queuedAtN >= 0 && n <= p.queuedAtN) return false
+        if (receivedAtMs != null && p.queuedAt > 0 && receivedAtMs + 15_000L < p.queuedAt) return false
         val want = when (p.kind) {
             "LOST" -> "LOST"
             "TRACK" -> "TRACK"

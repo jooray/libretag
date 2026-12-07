@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 5 Dec 2026 03:16:32 +0100
+Subject: [PATCH 63/67] nostr_bridge: notice a relay that went quiet or dropped
+ the subscription
+
+Before this the bridge sent pings but never checked that anything came
+back, and ignored CLOSED. A relay connection that stopped delivering
+(half-open TCP, or a subscription the relay ended) left the bridge
+publishing reports while it never saw an ACK entry or an anchor again,
+so it stopped sending ACKs (field, 2026-12-05 00:52 until a reboot).
+
+- no frame at all (pong included) for 5 min: close and reconnect
+- CLOSED: send the REQs again (at most once a minute)
+- renew the REQs every hour, asking from 10 min before the last frame
+
+Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
+---
+ zephcore/app/NostrPool.cpp | 48 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 47 insertions(+), 1 deletion(-)
+
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index a867e9b..5bb9e6c 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -26,6 +26,15 @@ LOG_MODULE_REGISTER(zephcore_nostr_pool, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ #endif
+ #define WS_TMP_BUF_LEN    1024
+ #define WS_PING_INTERVAL  30000
++/* Nothing at all from a relay (not even a pong) this long: the connection is dead even though
++ * sends still succeed. Close it and reconnect (the reconnect sends the REQs again). */
++#define WS_RX_TIMEOUT     300000
++/* Renew the subscriptions this often, in case a relay dropped them without a CLOSED */
++#define WS_RESUB_INTERVAL 3600000
++/* A relay that keeps answering CLOSED is asked again at most this often */
++#define WS_RESUB_MIN      60000
++/* A renewed REQ asks this far back before the last thing the relay sent */
++#define WS_RESUB_OVERLAP_S 600u
+ 
+ struct relay_conn {
+ 	int http_sock;
+@@ -33,6 +42,10 @@ struct relay_conn {
+ 	enum nostr_relay_state state;
+ 	int64_t next_try_ms;
+ 	int64_t last_ping_ms;
++	int64_t last_rx_ms;     /* last frame of any kind from the relay */
++	int64_t last_sub_ms;    /* last REQ sent */
++	int64_t resub_due_ms;   /* > 0: renew the REQs at this time (after a CLOSED) */
++	uint32_t last_rx_unix;  /* unix time of the last frame, for the since of a renewed REQ */
+ 	uint32_t backoff_ms;
+ 	uint8_t tmp_buf[WS_TMP_BUF_LEN];
+ 	char url[BRIDGE_RELAY_URL_LEN];
+@@ -135,10 +148,16 @@ static void close_relay(struct relay_conn *c)
+ 	c->state = NOSTR_RELAY_DOWN;
+ }
+ 
+-static void send_subscriptions(struct relay_conn *c)
++/* resume_from > 0: a renewal; ask only from shortly before then (never further back than 48 h) */
++static void send_subscriptions(struct relay_conn *c, uint32_t resume_from = 0)
+ {
+ 	uint32_t now = now_unix_s();
+ 	uint32_t since_48h = (now > 172800u) ? (now - 172800u) : 0u;
++	if (resume_from > WS_RESUB_OVERLAP_S && resume_from - WS_RESUB_OVERLAP_S > since_48h) {
++		since_48h = resume_from - WS_RESUB_OVERLAP_S;
++	}
++	c->last_sub_ms = k_uptime_get();
++	c->resub_due_ms = 0;
+ 	uint32_t since_60s = (now > 60u) ? (now - 60u) : 0u;
+ 
+ 	char req[340];
+@@ -239,6 +258,8 @@ static bool connect_relay(struct relay_conn *c)
+ 	c->last_err[0] = '\0';
+ 	c->backoff_ms = 5000;
+ 	c->last_ping_ms = k_uptime_get();
++	c->last_rx_ms = c->last_ping_ms;
++	c->last_rx_unix = now_unix_s();
+ 	LOG_INF("Relay UP: %s", c->url);
+ 
+ 	send_subscriptions(c);
+@@ -283,6 +304,8 @@ static void handle_relay_rx(struct relay_conn *c)
+ 		close_relay(c);
+ 		return;
+ 	}
++	c->last_rx_ms = k_uptime_get();
++	c->last_rx_unix = now_unix_s();
+ 	if (mtype & WEBSOCKET_FLAG_PONG) return;
+ 	if (mtype & WEBSOCKET_FLAG_PING) {
+ 		websocket_send_msg(c->ws_sock, rx_buf, (size_t)n,
+@@ -311,6 +334,15 @@ static void handle_relay_rx(struct relay_conn *c)
+ 		push_rx_event((const char *)rx_buf, (size_t)n);
+ 	} else if (strncmp((const char *)rx_buf, "[\"OK\",", 6) == 0) {
+ 		g_stats.tx_ok++;
++	} else if (strncmp((const char *)rx_buf, "[\"CLOSED\",", 10) == 0) {
++		/* The relay ended a subscription: ask again (rate-limited), or the bridge goes deaf */
++		LOG_WRN("Relay %s closed a subscription: %.80s", c->url, (const char *)rx_buf);
++		snprintf(c->last_err, sizeof(c->last_err), "sub closed");
++		if (c->resub_due_ms == 0) {
++			int64_t due = c->last_sub_ms + WS_RESUB_MIN;
++			int64_t t = k_uptime_get() + 2000;
++			c->resub_due_ms = due > t ? due : t;
++		}
+ 	}
+ }
+ 
+@@ -441,6 +473,20 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 				pmap[nfds] = i;
+ 				nfds++;
+ 
++				if (now - c->last_rx_ms >= WS_RX_TIMEOUT) {
++					LOG_WRN("Relay %s silent for %lld s, reconnecting", c->url,
++						(long long)((now - c->last_rx_ms) / 1000));
++					snprintf(c->last_err, sizeof(c->last_err), "rx timeout");
++					close_relay(c);
++					c->next_try_ms = now + 2000;
++					up--;
++					nfds--;
++					continue;
++				}
++				if ((c->resub_due_ms > 0 && now >= c->resub_due_ms) ||
++				    now - c->last_sub_ms >= WS_RESUB_INTERVAL) {
++					send_subscriptions(c, c->last_rx_unix);
++				}
+ 				if (now - c->last_ping_ms >= WS_PING_INTERVAL) {
+ 					c->last_ping_ms = now;
+ 					if (websocket_send_msg(c->ws_sock, NULL, 0,

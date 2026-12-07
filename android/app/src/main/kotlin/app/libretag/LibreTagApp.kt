@@ -1054,7 +1054,7 @@ class LibreTagApp : Application() {
             var reportEvery = cur.reportEvery
             var reportAtOnce = cur.reportAtOnce
             var anchor = cur.anchor
-            if (pending != null && app.libretag.data.QuietPlan.confirms(pending, n, isNew, r.cmdAck, r.cmdSeq, r.mode.name)) {
+            if (pending != null && app.libretag.data.QuietPlan.confirms(pending, n, isNew, r.cmdAck, r.cmdSeq, r.mode.name, receivedAtMs)) {
                 // R5: CMD_ACK with the command's bits in a report newer than the one it was queued after
                 val kind = CommandKind.of(pending.kind)
                 confirmedKind = kind
@@ -1564,10 +1564,18 @@ class LibreTagApp : Application() {
         val ahead = if (moving) app.libretag.nostr.AnchorPlan.AHEAD_MOVING else app.libretag.nostr.AnchorPlan.AHEAD
         val period = if (moving) Status.intervalS(t, t.last, nowS * 1000).toLong() else t.reportPeriodMin * 60L
         val ttl = app.libretag.nostr.AnchorPlan.ttlS(period, ahead)
-        val due = app.libretag.nostr.AnchorPlan.due(app.libretag.nostr.AnchorPlan.wanted(t.lastN, moving),
-            anchorBook.published(t.id, nowS), nowS, ttl)
+        val wanted = app.libretag.nostr.AnchorPlan.wanted(t.lastN, moving)
+        val expiring = app.libretag.nostr.AnchorPlan.due(wanted, anchorBook.published(t.id, nowS), nowS, ttl)
+        val view = runCatching { bridgeView(t, chain, null) }.getOrNull()
+        val targets = view?.untimed(nowS) ?: app.libretag.nostr.Targets.OPEN
+        // 0.16.2: a bridge that started hearing the tag gets the anchors ahead again, named (PROTOCOL.md 4.1)
+        val stable = view?.receipts.orEmpty().filter { !it.ephemeral }.map { it.pubkey }.toSet()
+        val retarget = if (view == null) emptyList()
+            else app.libretag.nostr.AnchorPlan.retarget(wanted, anchorBook.publishedP(t.id, nowS), targets) { it in stable }
+        val due = (expiring + retarget).distinct().sorted()
         if (due.isEmpty()) return@withLock
-        val targets = runCatching { bridgeView(t, chain, null).untimed(nowS) }.getOrDefault(app.libretag.nostr.Targets.OPEN)
+        if (retarget.isNotEmpty()) DiagLog.ev("anchor_retarget", "tag" to t.id, "count" to retarget.size,
+            "p" to targets.p.map { it.take(16) })
         var ok = 0
         for (n in due) {
             val e = LibreTag.epoch(n)
@@ -1575,7 +1583,7 @@ class LibreTagApp : Application() {
             val ve = chain.view(e) ?: continue
             val exp = nowS + ttl
             val ev = app.libretag.nostr.AnchorPlan.event(ce, ve, n, nowS - random.nextInt(app.libretag.nostr.AnchorPlan.SPREAD_S), exp, targets)
-            if (relays.publish(ev.toJson())) { anchorBook.record(t.id, n, exp, nowS); ok++ }
+            if (relays.publish(ev.toJson())) { anchorBook.record(t.id, n, exp, nowS, targets.p); ok++ }
             delay(PUBLISH_GAP_MS)
         }
         DiagLog.i(TAG, "${t.name}: $ok/${due.size} anchors published (n ${due.first()}..${due.last()}, ${ttl / 3600} h)")
@@ -1785,7 +1793,8 @@ class LibreTagApp : Application() {
         val cmd = Command.decode(LibreTag.hexToBytes(p.body) ?: return) ?: return
         val kind = CommandKind.of(p.kind)
         val lost = kind == CommandKind.LOST
-        val ttl = ((if (p.expiresAt > 0) p.expiresAt else p.queuedAt + (kind?.mailboxTtlS ?: 172_800L) * 1000) - System.currentTimeMillis()) / 1000
+        val maxExpS = (if (p.expiresAt > 0) p.expiresAt else p.queuedAt + (kind?.mailboxTtlS ?: 172_800L) * 1000) / 1000
+        val ttl = maxExpS - System.currentTimeMillis() / 1000
         if (ttl <= 0) return
         val entries = mutableListOf<MailboxEntry>()
         val routed = t.routedVia?.takeIf { app.libretag.data.QuietPlan.link(t) == app.libretag.data.QuietPlan.Link.ROUTED }
@@ -1806,7 +1815,7 @@ class LibreTagApp : Application() {
             if (ce != null && ys != null) entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(quick, routeOf(kind)) +
                 listOfNotNull(routed?.let { listOf("via", it) }), LibreTag.sealCommand(ce, n, cmd), null, ttl, quick, late = true)
         }
-        if (entries.isNotEmpty()) publishEntries(t, p.seq, entries.toList(), localOnly)
+        if (entries.isNotEmpty()) publishEntries(t, p.seq, entries.toList(), localOnly, maxExpS)
         entries.clear()
         val view = if (localOnly) app.libretag.nostr.BridgeLookup.View.EMPTY else bridgeView(t, chain, Status.checkPlan(t)?.n)
         // 4.1: name the bridges that heard the tag; a lost tag may be anywhere, so its entries stay open
@@ -1819,8 +1828,8 @@ class LibreTagApp : Application() {
             entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(untimed, routeOf(kind)) +
                 listOfNotNull(routed?.let { listOf("via", it) }), LibreTag.sealCommand(ce, n, cmd), null, ttl, untimed)
         }
-        entries += timedEntries(t, chain, cmd, kind, view, System.currentTimeMillis() / 1000, p.expiresAt / 1000, blind && !localOnly)
-        publishEntries(t, p.seq, entries, localOnly)
+        entries += timedEntries(t, chain, cmd, kind, view, System.currentTimeMillis() / 1000, maxExpS, blind && !localOnly)
+        publishEntries(t, p.seq, entries, localOnly, maxExpS)
     }
 
     /**
@@ -1839,14 +1848,19 @@ class LibreTagApp : Application() {
         val perGrid = grids.map { g ->
             val offs = g.offsetsS
             val fromK = offs.indexOfFirst { g.t0 / 1000 + it + 1 > nowS + 5 } + 1
-            if (fromK <= 0) g to emptyList() else g to app.libretag.proto.QuietMesh.commandSlots(offs, fromK, untilS - g.t0 / 1000,
+            // P2.11: bridges reject timed entries with at > heard_at(via) + 25 h (PROTOCOL.md 4)
+            val gridUntilS = minOf(untilS, g.t0 / 1000 + 25 * 3600L - 60L)
+            if (fromK <= 0 || gridUntilS <= nowS + 5) g to emptyList() else g to app.libretag.proto.QuietMesh.commandSlots(offs, fromK, gridUntilS - g.t0 / 1000,
                 kind == CommandKind.LOST, max = MAILBOX_CHECKS)
         }
         val out = mutableListOf<MailboxEntry>()
         val tries = perGrid.maxOf { it.second.size }
+        // P2.7: a 12 s fallback at t_k + 13 s lands outside a custom short check_s (< 15 s)
+        val shortWindow = t.checkS in 1..14
         for (i in 0 until tries) {
             val sends = perGrid.mapNotNull { (g, ks) -> ks.getOrNull(i)?.let { g to it } }
-            val fbs = app.libretag.proto.QuietMesh.pairFallback(sends.map { (g, k) -> g.t0 / 1000 + g.offsetsS[k - 1] }, lostOrTrack)
+            val fbs = if (shortWindow) List(sends.size) { false }
+                else app.libretag.proto.QuietMesh.pairFallback(sends.map { (g, k) -> g.t0 / 1000 + g.offsetsS[k - 1] }, lostOrTrack)
             sends.forEachIndexed { si, (g, k) ->
                 val ce = chain.cmd(LibreTag.epoch(g.n)) ?: return@forEachIndexed
                 val ks = app.libretag.proto.QuietMesh.slotKey(ce, g.n)
@@ -1899,7 +1913,7 @@ class LibreTagApp : Application() {
      * 4.2), the key that report commits to, and carries the command's ["g", group]. The relays that
      * accepted are counted into the command (R10).
      */
-    private suspend fun publishEntries(t: Tracker, seq: Int, entries: List<MailboxEntry>, localOnly: Boolean = false) {
+    private suspend fun publishEntries(t: Tracker, seq: Int, entries: List<MailboxEntry>, localOnly: Boolean = false, maxExpS: Long? = null) {
         if (entries.isEmpty()) return
         val group = groupOf(t.id, seq) ?: return
         val chain = chainFor(t) ?: return
@@ -1911,7 +1925,9 @@ class LibreTagApp : Application() {
             for (en in ordered) {
                 if (!stillPending(t.id, seq)) return
                 val nowS = System.currentTimeMillis() / 1000
-                val exp = (en.atS ?: nowS) + en.ttlS
+                // P2.12: never extend NIP-40 expiration past the command's original expiresAt
+                val exp = minOf((en.atS ?: nowS) + en.ttlS, maxExpS ?: Long.MAX_VALUE)
+                if (exp <= nowS) continue
                 if (en.atS != null && en.atS <= nowS + 5) continue // its slot has come
                 // a newer report came meanwhile (the command was queued just before it arrived)
                 if (!en.grid && app.libretag.nostr.MailboxPlan.stale(en.n, en.atS != null, store.get(t.id)?.lastN ?: -1, en.late)) continue

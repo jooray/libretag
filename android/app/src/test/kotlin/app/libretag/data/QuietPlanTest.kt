@@ -84,6 +84,11 @@ class QuietPlanTest {
         assertFalse(QuietPlan.confirms(lost, 41, true, true, 5, "IDLE"))
         assertTrue(QuietPlan.confirms(lost, 41, true, true, 5, "LOST"))
         assertFalse(QuietPlan.confirms(p.copy(kind = "NORMAL"), 41, true, true, 5, "LOST"))
+        // P1.6: delayed report whose radio time precedes queuedAt by more than 15 s must not confirm
+        val timed = p.copy(queuedAt = 1_000_000L)
+        assertFalse(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 980_000L))
+        assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 990_000L))
+        assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 1_005_000L))
     }
 
     /** R6: a restored device does not reuse the tag's last cmd_seq (nor its own previous one). */

@@ -474,7 +474,9 @@ def test_answer_along_the_path_cancels_the_fallback_and_closes_the_group():
     assert br.stats.c["lt_path_cmd_confirmed"] == 1
 
 
-def test_report_5_s_after_via_with_the_next_counters_y_closes_the_group():
+def test_routine_report_without_prior_send_does_not_close_the_group():
+    """P1.1: a routine report n + 1 heard before any command of group G was sent does NOT close G
+    (in Quiet Mesh a routine hello does not move the anchor, so remaining slots stay valid)."""
     via = report(420, 9)
 
     async def go():
@@ -496,13 +498,44 @@ def test_report_5_s_after_via_with_the_next_counters_y_closes_the_group():
         return br
 
     br = run(go())
-    assert br.ledger.group_done(G) and br.stats.c["lt_group_answered"] == 1
+    assert not br.ledger.group_done(G) and br.stats.c["lt_group_answered"] == 0
+
+
+def test_direct_command_heard_on_air_does_not_cancel_bridge_send():
+    """P1.4: a zero-hop DIRECT command (e.g. from the owner's own node) is never forwarded by
+    repeaters, so hearing it on air must not cancel this bridge's routed/flooded timed send."""
+    via = report(422, 0)
+    pc = command(422, 1)
+
+    async def go():
+        br = make(timed_claim_lead_s=0.05, claim=False)
+        await br.start()
+        await br.on_datagram(flood(via, P2[:1]))
+        await br.drain()
+        now = int(br.clock_ref["t"])
+        at = now + 900
+        tags = [["v", "2"], ["y", k(2120)[:4].hex()], ["route", "flood"], ["g", G],
+                ["expiration", str(now + 48 * 3600)], ["at", str(at)], ["via", via[:4].hex()]]
+        await br.on_relay_event(sign_event(owner_sk(via[:4]), now, 4244, tags,
+                                           base64.b64encode(pc).decode()).to_dict(), "wss://a")
+        # owner's phone transmits the same Pc zero-hop DIRECT right before the bridge's slot
+        br.clock_ref["t"] = at - 1
+        await br.on_datagram(direct(pc))
+        await br.drain()
+        br.clock_ref["t"] = at - 0.05
+        br.lt2.timed_tick(br.clock_ref["t"])
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert any(d.payload == pc for d in br.radio.sent)
+    assert br.stats.c["lt_cmd_heard_on_air"] == 0
 
 
 def test_the_report_an_untimed_entry_waits_for_does_not_close_the_group():
-    """R34: hearing report n, which the group's untimed entry for n waits for, answers nothing yet (no send, no
-    timed entry). The group stays open, so the timed entries the app publishes on n's grid afterwards are
-    taken; report n + 1 then closes it."""
+    """R34 / P1.1: hearing report n, which the group's untimed entry for n waits for, answers nothing yet;
+    once the command for n is sent, report n + 1 closes the group."""
     pn, pn1 = report(450, 9), report(451, 9)
 
     async def go():
@@ -510,9 +543,10 @@ def test_the_report_an_untimed_entry_waits_for_does_not_close_the_group():
         await br.start()
         now = int(br.clock_ref["t"])
         await br.on_relay_event(mailbox_event(command(450, 1), [report(450, j)[:4] for j in lt2.J_ON_AIR], "flood",
-                                              binding=True, created_at=now - 10, extra=[["g", G]]).to_dict(), "wss://a")
+                                              binding=True, created_at=now - 70, extra=[["g", G]]).to_dict(), "wss://a")
         await br.on_relay_event(mailbox_event(command(451, 1), [report(451, j)[:4] for j in lt2.J_ON_AIR], "flood",
-                                              binding=True, created_at=now - 10, extra=[["g", G]]).to_dict(), "wss://a")
+                                              binding=True, created_at=now - 70, extra=[["g", G]]).to_dict(), "wss://a")
+        br.clock_ref["t"] = now + 70
         await br.on_datagram(direct(pn))
         await br.drain()
         open_after_n = not br.ledger.group_done(G)
@@ -532,11 +566,10 @@ def test_the_report_an_untimed_entry_waits_for_does_not_close_the_group():
     assert br.ledger.group_done(G) and br.stats.c["lt_group_answered"] == 1
 
 
-def test_a_timed_entry_on_an_older_grid_is_dropped_at_its_slot_after_the_next_report():
-    """No send (near-only plain entries, heard over a repeater) and no timed entry when reports n and n + 1 were
-    heard; then a timed entry of the group on n's
-    grid arrives. At its slot the bridge sees that n + 1 (another untimed entry) came after its via: the group
-    is done and nothing goes on air."""
+def test_a_timed_entry_on_an_older_grid_still_fires_when_no_command_was_sent():
+    """P1.1: no command of group G was sent on reports n and n + 1 (near-only plain entries, heard over a
+    repeater); the tag still listens for 3 slots on the older grid, so a timed entry on n's grid is NOT
+    prematurely dropped before any command was sent."""
     pn, pn1 = report(454, 9), report(455, 9)
 
     async def go():
@@ -566,8 +599,8 @@ def test_a_timed_entry_on_an_older_grid_is_dropped_at_its_slot_after_the_next_re
 
     br, open_before = run(go())
     assert open_before
-    assert br.radio.sent == []  # the slot of the older grid: nothing
-    assert br.ledger.group_done(G) and br.stats.c["lt_cmd_group_done"] == 1
+    assert not br.ledger.group_done(G)
+    assert any(d.payload == command(454, 2) for d in br.radio.sent)
 
 
 def test_a_sibling_copy_of_an_unheard_via_is_not_an_answer():

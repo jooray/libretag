@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 4 Dec 2026 19:17:55 +0100
-Subject: [PATCH 62/62] tracker 0.10.6: a copy of a command answered in this
+Subject: [PATCH 62/67] tracker 0.10.6: a copy of a command answered in this
  wake-up sends no new report
 
 ---

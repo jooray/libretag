@@ -51,6 +51,22 @@ object AnchorPlan {
     fun due(wanted: List<Long>, published: Map<Long, Long>, nowS: Long, ttlS: Long): List<Long> =
         wanted.filter { n -> published[n].let { it == null || it - nowS < ttlS / 2 } }
 
+    /**
+     * Of the anchors already out ([publishedP]: n -> the bridges named in `p`, empty = open), those to
+     * publish again with [targets]: a bridge in [targets] that keeps a stable key ([stable]) is missing
+     * from a targeted anchor, or no bridge is known any more and the anchor is targeted (open lets any
+     * bridge lock). A bridge drops an anchor that names only others (PROTOCOL.md 4.1), so without this
+     * a bridge that started hearing the tag cannot send its ACK until the anchors run out (up to 50 h).
+     * New ephemeral keys do not count: a phone's bridge keeps its older keys for 50 h. An anchor
+     * whose `p` was not recorded (null) goes out again when [targets] names a stable bridge.
+     */
+    fun retarget(wanted: List<Long>, publishedP: Map<Long, List<String>?>, targets: Targets, stable: (String) -> Boolean): List<Long> =
+        wanted.filter { n ->
+            if (n !in publishedP) return@filter false
+            val had = publishedP[n] ?: return@filter targets.p.any(stable)
+            had.isNotEmpty() && (targets.open || targets.p.any { it !in had && stable(it) })
+        }
+
     /** The anchor's tags: ["v","2"], the y tags of both copies, the expiration, and the targeting tags. */
     fun tags(ys: List<String>, expS: Long, targets: Targets): List<List<String>> =
         listOf(listOf("v", "2")) + ys.map { listOf("y", it) } + listOf(listOf("expiration", expS.toString())) +
@@ -64,7 +80,7 @@ object AnchorPlan {
 }
 
 @Serializable
-data class AnchorRec(val tracker: String, val n: Long, val exp: Long)
+data class AnchorRec(val tracker: String, val n: Long, val exp: Long, val p: List<String>? = null)
 
 /** Which anchors this app published (tracker, n, expiration), so it renews them instead of republishing each sync. */
 class AnchorBook(private val file: File?) {
@@ -82,10 +98,15 @@ class AnchorBook(private val file: File?) {
     fun published(tracker: String, nowS: Long): Map<Long, Long> =
         list.filter { it.tracker == tracker && it.exp > nowS }.groupBy { it.n }.mapValues { e -> e.value.maxOf { it.exp } }
 
+    /** n -> the bridges the latest live anchor for it names in `p` (empty = open, null = not recorded: app before 0.16.2) */
     @Synchronized
-    fun record(tracker: String, n: Long, exp: Long, nowS: Long) {
+    fun publishedP(tracker: String, nowS: Long): Map<Long, List<String>?> =
+        list.filter { it.tracker == tracker && it.exp > nowS }.groupBy { it.n }.mapValues { e -> e.value.maxBy { it.exp }.p }
+
+    @Synchronized
+    fun record(tracker: String, n: Long, exp: Long, nowS: Long, p: List<String>) {
         list.removeAll { it.exp <= nowS || (it.tracker == tracker && it.n == n) }
-        list.add(AnchorRec(tracker, n, exp))
+        list.add(AnchorRec(tracker, n, exp, p))
         save()
     }
 

@@ -1,0 +1,235 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 5 Dec 2026 13:00:54 +0100
+Subject: [PATCH 64/67] nostr_bridge: console `diag` (last 12 ACK-path events)
+ and a dropped-event counter
+
+This build has no log backend, so LOG_* says nothing on the console.
+`diag` prints a small RAM ring: each LibreTag report heard (x, route,
+locked, anchors held), each ACK entry from the relays (heard, locked,
+p), each send with its plan and result, a skip by the plan, a copy
+already on air, a full anchor table evicting a live entry, a full RX
+queue dropping a relay event, a relay CLOSED or silent. `stats` shows
+the drops. 12 x 64 B: the Heltec V3 (no PSRAM) has about 800 B of DRAM
+left.
+
+Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
+---
+ zephcore/app/BridgeMesh.cpp  | 57 ++++++++++++++++++++++++++++++++++--
+ zephcore/app/NostrPool.cpp   |  6 ++++
+ zephcore/app/NostrPool.h     |  1 +
+ zephcore/app/main_bridge.cpp | 13 ++++++--
+ 4 files changed, 72 insertions(+), 5 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 6b775a7..f9d4c0d 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -8,6 +8,7 @@
+ #include <adapters/radio/LoRaRadio.h>
+ #include <lt_core.h>
+ #include <lt_nostr.h>
++#include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -17,6 +18,31 @@
+ 
+ LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ 
++/* Diagnostic ring for the console command `diag` (this build has no log backend) */
++#define BR_DIAG_LINES 12
++#define BR_DIAG_LEN   64
++static char s_diag[BR_DIAG_LINES][BR_DIAG_LEN];
++static uint32_t s_diag_n;
++
++void bridge_diag(const char *fmt, ...)
++{
++	char *line = s_diag[s_diag_n % BR_DIAG_LINES];
++	uint32_t up = (uint32_t)(k_uptime_get() / 1000);
++	int o = snprintf(line, BR_DIAG_LEN, "%lu ", (unsigned long)up);
++	if (o < 0 || o >= BR_DIAG_LEN) o = 0;
++	va_list ap;
++	va_start(ap, fmt);
++	vsnprintf(line + o, BR_DIAG_LEN - o, fmt, ap);
++	va_end(ap);
++	s_diag_n++;
++}
++
++void bridge_diag_dump(void (*println)(const char *))
++{
++	uint32_t first = s_diag_n > BR_DIAG_LINES ? s_diag_n - BR_DIAG_LINES : 0;
++	for (uint32_t i = first; i < s_diag_n; i++) println(s_diag[i % BR_DIAG_LINES]);
++}
++
+ namespace mesh {
+ 
+ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+@@ -381,6 +407,11 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 				executeMailboxEntry(e, *lk);
+ 			}
+ 		}
++		uint32_t na = 0;
++		for (size_t i = 0; i < ANCHOR_CAP; i++) if (_anchors[i].y_count > 0) na++;
++		bridge_diag("rep %02x%02x%02x%02x %s h=%u lock=%d anc=%lu",
++			inner[0], inner[1], inner[2], inner[3], is_direct ? "direct" : "flood",
++			(unsigned)hops, (int)lk->pk_locked, (unsigned long)na);
+ 	}
+ }
+ 
+@@ -433,7 +464,10 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		.is_ack_26b = (e.is_ack && e.payload_len == 26),
+ 	};
+ 	lt_plan_out_t po = lt_bridge_plan(&pi);
+-	if (po.how == LT_BPLAN_SKIP) return;
++	if (po.how == LT_BPLAN_SKIP) {
++		bridge_diag("LT entry y=%02x%02x%02x%02x skipped by plan", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++		return;
++	}
+ 
+ 	const uint8_t *tx_buf = e.payload;
+ 	size_t tx_len = e.payload_len;
+@@ -474,6 +508,7 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 	}
+ 
+ 	if (onairSeenOrAdd(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
++		bridge_diag("LT entry y=%02x%02x%02x%02x already on air", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+ 		e.sent = true;
+ 		return;
+ 	}
+@@ -492,6 +527,8 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
+ 		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope);
+ 	}
+ 
++	bridge_diag("LT %s y=%02x%02x%02x%02x how=%d ok=%d", e.is_ack ? "ack" : "cmd",
++		lk.x[0], lk.x[1], lk.x[2], lk.x[3], (int)po.how, (int)ok);
+ 	if (ok) {
+ 		e.sent = true;
+ 		if (e.is_ack) {
+@@ -786,7 +823,11 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 				oldest = &a;
+ 			}
+ 		}
+-		if (!slot) slot = oldest;
++		if (!slot) {
++			slot = oldest;
++			bridge_diag("anchor table full, evicting one that expires in %ld s",
++				(long)(oldest->expires_ts - now));
++		}
+ 		memcpy(slot->pk, pk, 32);
+ 		memcpy(slot->y_tags, e.y_tags, sizeof(slot->y_tags));
+ 		slot->y_count = e.y_count;
+@@ -832,6 +873,18 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	for (size_t i = 0; i < MB_CAP; i++) if (_mb[i].used && !_mb[i].sent) cnt++;
+ 	_stats.mb_entries = cnt;
+ 
++	if (e.is_ack && !e.has_at) {
++		bool heard = false, locked = false;
++		for (size_t i = 0; i < LOCK_CAP; i++) {
++			if (_locks[i].used && memcmp(_locks[i].x, e.y_tags[0], 4) == 0) {
++				heard = true;
++				locked = _locks[i].pk_locked && memcmp(_locks[i].pk, e.author_pk, 32) == 0;
++			}
++		}
++		bridge_diag("ackent %02x%02x%02x%02x heard=%d lock=%d p=%d",
++			e.y_tags[0][0], e.y_tags[0][1], e.y_tags[0][2], e.y_tags[0][3],
++			(int)heard, (int)locked, (int)e.has_target_p);
++	}
+ 	/* Late entry check: if report was heard within last 40 s and key is locked, execute now */
+ 	if (!e.has_at && now > 0) {
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 5bb9e6c..3fae9ea 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -132,6 +132,8 @@ static bool parse_ws_url(const char *url, bool *is_tls, char *host, size_t host_
+ 	return true;
+ }
+ 
++void bridge_diag(const char *fmt, ...);
++
+ static void close_relay(struct relay_conn *c)
+ {
+ 	if (c->ws_sock >= 0) {
+@@ -290,6 +292,8 @@ static void push_rx_event(const char *msg, size_t len)
+ 		}
+ 		k_msleep(2);
+ 	}
++	g_stats.rx_dropped++;
++	bridge_diag("RX queue full, event dropped (%lu so far)", (unsigned long)g_stats.rx_dropped);
+ }
+ 
+ static void handle_relay_rx(struct relay_conn *c)
+@@ -337,6 +341,7 @@ static void handle_relay_rx(struct relay_conn *c)
+ 	} else if (strncmp((const char *)rx_buf, "[\"CLOSED\",", 10) == 0) {
+ 		/* The relay ended a subscription: ask again (rate-limited), or the bridge goes deaf */
+ 		LOG_WRN("Relay %s closed a subscription: %.80s", c->url, (const char *)rx_buf);
++		bridge_diag("relay %.30s CLOSED %.40s", c->url, (const char *)rx_buf);
+ 		snprintf(c->last_err, sizeof(c->last_err), "sub closed");
+ 		if (c->resub_due_ms == 0) {
+ 			int64_t due = c->last_sub_ms + WS_RESUB_MIN;
+@@ -477,6 +482,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 					LOG_WRN("Relay %s silent for %lld s, reconnecting", c->url,
+ 						(long long)((now - c->last_rx_ms) / 1000));
+ 					snprintf(c->last_err, sizeof(c->last_err), "rx timeout");
++					bridge_diag("relay %.30s silent, reconnect", c->url);
+ 					close_relay(c);
+ 					c->next_try_ms = now + 2000;
+ 					up--;
+diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
+index 3b3a2dd..b0112e9 100644
+--- a/zephcore/app/NostrPool.h
++++ b/zephcore/app/NostrPool.h
+@@ -37,6 +37,7 @@ struct nostr_pool_stats {
+ 	uint32_t tx_err;
+ 	uint32_t rx_events;
+ 	uint32_t reconnects;
++	uint32_t rx_dropped;     /* relay events dropped because the RX queue stayed full */
+ 	uint8_t relays_up;
+ 	uint8_t relays_total;
+ };
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+index 8d3ffa9..9628804 100644
+--- a/zephcore/app/main_bridge.cpp
++++ b/zephcore/app/main_bridge.cpp
+@@ -287,9 +287,10 @@ static void cmd_stats(void)
+ 		 (unsigned long)st.mb_entries, (unsigned long)st.mb_locks,
+ 		 (unsigned long)st.announcements);
+ 	cli_println(line);
+-	snprintf(line, sizeof(line), "pool ok=%lu err=%lu rx=%lu reconnects=%lu",
++	snprintf(line, sizeof(line), "pool ok=%lu err=%lu rx=%lu reconnects=%lu dropped=%lu",
+ 		 (unsigned long)ps.tx_ok, (unsigned long)ps.tx_err,
+-		 (unsigned long)ps.rx_events, (unsigned long)ps.reconnects);
++		 (unsigned long)ps.rx_events, (unsigned long)ps.reconnects,
++		 (unsigned long)ps.rx_dropped);
+ 	cli_println(line);
+ }
+ 
+@@ -321,13 +322,15 @@ static size_t next_token(const char **p, char *out, size_t cap)
+ 	return o;
+ }
+ 
++void bridge_diag_dump(void (*println)(const char *));
++
+ static void handle_cli_line(const char *cmd)
+ {
+ 	while (*cmd == ' ' || *cmd == '\t') cmd++;
+ 	if (!*cmd) return;
+ 
+ 	if (strcmp(cmd, "help") == 0) {
+-		cli_println("status | version | stats | reboot | factory-reset");
++		cli_println("status | version | stats | diag | reboot | factory-reset");
+ 		cli_println("wifi scan | wifi set <ssid> [psk] | wifi clear");
+ 		cli_println("relay list | relay add <wss://...> | relay del <idx> | relay reset");
+ 		cli_println("radio preset <sk|cz|eu|hu|de|pl|ch|nl> | radio txpower <2..18>");
+@@ -353,6 +356,10 @@ static void handle_cli_line(const char *cmd)
+ 		cli_println(line);
+ 		return;
+ 	}
++	if (strcmp(cmd, "diag") == 0) {
++		bridge_diag_dump(cli_println);
++		return;
++	}
+ 	if (strcmp(cmd, "stats") == 0) {
+ 		cmd_stats();
+ 		return;

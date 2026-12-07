@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 5 Dec 2026 13:28:59 +0100
+Subject: [PATCH 65/67] nostr_bridge: 16 KB TLS records; a reconnect asks only
+ from the last frame
+
+relay.primal.net closed with rx -EIO 0 to 7 s after every connect
+(55 reconnects in 10 min, 5155 events): it sends full 16 KB TLS records
+and ignores max_fragment_length, and the IN buffer was 8 KB. Each
+reconnect then asked for the whole 48 h of kind 4244 again, so the
+bridge spent its time verifying the same signatures, and an ACK entry
+could wait past its 40 s window. CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384
+(mbedtls heap, no static DRAM); a reconnect asks from 10 min before the
+last frame of the previous connection; close reasons go to `diag`.
+
+Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
+---
+ zephcore/app/NostrPool.cpp               | 16 +++++++++++++---
+ zephcore/boards/common/nostr_bridge.conf |  4 +++-
+ 2 files changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 3fae9ea..8ad4a10 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -43,6 +43,7 @@ struct relay_conn {
+ 	int64_t next_try_ms;
+ 	int64_t last_ping_ms;
+ 	int64_t last_rx_ms;     /* last frame of any kind from the relay */
++	int64_t up_ms;          /* when it came up */
+ 	int64_t last_sub_ms;    /* last REQ sent */
+ 	int64_t resub_due_ms;   /* > 0: renew the REQs at this time (after a CLOSED) */
+ 	uint32_t last_rx_unix;  /* unix time of the last frame, for the since of a renewed REQ */
+@@ -146,6 +147,8 @@ static void close_relay(struct relay_conn *c)
+ 	}
+ 	if (c->state == NOSTR_RELAY_UP) {
+ 		g_stats.reconnects++;
++		bridge_diag("close %.22s %s up=%lds", c->url + 6, c->last_err,
++			    (long)((k_uptime_get() - c->up_ms) / 1000));
+ 	}
+ 	c->state = NOSTR_RELAY_DOWN;
+ }
+@@ -261,10 +264,14 @@ static bool connect_relay(struct relay_conn *c)
+ 	c->backoff_ms = 5000;
+ 	c->last_ping_ms = k_uptime_get();
+ 	c->last_rx_ms = c->last_ping_ms;
+-	c->last_rx_unix = now_unix_s();
++	c->up_ms = c->last_ping_ms;
+ 	LOG_INF("Relay UP: %s", c->url);
+ 
+-	send_subscriptions(c);
++	/* A reconnect asks only from shortly before the last frame of the previous connection:
++	 * the mailbox is still in RAM, and a relay that drops us often must not make us
++	 * verify its whole 48 h backlog again each time. */
++	send_subscriptions(c, c->last_rx_unix);
++	c->last_rx_unix = now_unix_s();
+ 	return true;
+ }
+ 
+@@ -374,6 +381,7 @@ static void drain_pub_queue(uint8_t active_n)
+ 						    WEBSOCKET_OPCODE_DATA_TEXT, true, true, 3000);
+ 			if (rc < 0) {
+ 				LOG_WRN("Send failed on %s (%d)", g_conns[i].url, rc);
++				snprintf(g_conns[i].last_err, sizeof(g_conns[i].last_err), "tx:%d", rc);
+ 				close_relay(&g_conns[i]);
+ 				g_stats.tx_err++;
+ 			} else {
+@@ -395,6 +403,7 @@ static void sync_config_urls(uint8_t *active_n)
+ 		g_conns[i].state = NOSTR_RELAY_IDLE;
+ 		g_conns[i].backoff_ms = 5000;
+ 		g_conns[i].next_try_ms = 0;
++		g_conns[i].last_rx_unix = 0; /* a relay list change asks the full 48 h again */
+ 		if (i < n) {
+ 			strncpy(g_conns[i].url, g_cfg->relays[i], BRIDGE_RELAY_URL_LEN - 1);
+ 			g_conns[i].url[BRIDGE_RELAY_URL_LEN - 1] = '\0';
+@@ -424,7 +433,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 	while (true) {
+ 		if (!zc_wifi_station_is_connected()) {
+ 			for (uint8_t i = 0; i < active_n; i++) {
+-				if (g_conns[i].ws_sock >= 0) close_relay(&g_conns[i]);
++				if (g_conns[i].ws_sock >= 0) { snprintf(g_conns[i].last_err, sizeof(g_conns[i].last_err), "wifi"); close_relay(&g_conns[i]); }
+ 			}
+ 			g_stats.relays_up = 0;
+ 			k_event_wait(&g_wifi_events, WIFI_READY_BIT, false, K_MSEC(1000));
+@@ -497,6 +506,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 					c->last_ping_ms = now;
+ 					if (websocket_send_msg(c->ws_sock, NULL, 0,
+ 							       WEBSOCKET_OPCODE_PING, true, true, 1000) < 0) {
++						snprintf(c->last_err, sizeof(c->last_err), "ping");
+ 						close_relay(c);
+ 					}
+ 				}
+diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
+index d1e04d5..fc23a3b 100644
+--- a/zephcore/boards/common/nostr_bridge.conf
++++ b/zephcore/boards/common/nostr_bridge.conf
+@@ -51,7 +51,9 @@ CONFIG_MBEDTLS=y
+ CONFIG_MBEDTLS_BUILTIN=y
+ CONFIG_MBEDTLS_ENABLE_HEAP=y
+ CONFIG_MBEDTLS_HEAP_SIZE=98304
+-CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
++# A relay may ignore max_fragment_length and send full 16 KB TLS records (relay.primal.net
++# did: rx -EIO seconds after every connect). The buffer comes from the mbedtls heap.
++CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384
+ CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048
+ CONFIG_MBEDTLS_SSL_SERVER_NAME_INDICATION=y
+ CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256=y

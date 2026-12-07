@@ -2,6 +2,28 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.16.2: anchors follow bridges, command lifecycle and bridge reliability fixes
+
+| Part | Version |
+|---|---|
+| Android app | 0.16.2 |
+| Android bridge ("Nostr bridge") | 0.6.1 |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.7.1 |
+| Web app | 0.5.4 |
+| ZephCore bridge node | patch 0068 (receipts 48 h, dedupe/fallback/done-claim fixes) |
+| Tracker firmware | 0.10.6 (unchanged) |
+
+The app publishes anchors up to 50 h ahead and names in `p` the bridges whose receipts it saw at that moment. A bridge drops an anchor that names only other bridges, so a bridge that started hearing the tag later had no key and could not send the ACK, even when the ACK entry named it. The app now publishes the anchors ahead again when a bridge with a stable key is missing from them, and publishes them open when no bridge hears the tag any more. A new one-off key of a phone's bridge does not count, because that bridge keeps its older keys for 50 h. This costs a few relay events when the bridges around a tag change. Nothing more goes on air: the ACK and the commands still go only to the bridges the entries name.
+
+Command delivery and bridge fixes across all implementations:
+
+- **Command groups stay open until a send happens:** in Python, Android and ZephCore bridges, a routine report heard before any command of the group was sent no longer closes the group or drops remaining timed slots.
+- **Zero-hop commands do not cancel bridge sends:** in Python, Android and ZephCore bridges, overhearing a DIRECT (zero-hop) command packet on air no longer marks the payload as globally delivered, so a bridge's routed or flooded send still goes out.
+- **ZephCore bridge node (Heltec):** receipts expire 48 h after hearing and multi-`p` entries are matched properly; on-air deduplication is recorded only after the radio accepts the frame (so failed TX retries work); `done` claims require freshness and local report evidence; armed 12 s fallback floods are cancelled when the tag answers; entry expirations are capped at 48 h (51 h for empty anchors) and future `created_at` > 60 s is rejected.
+- **Android app and PWA:** command confirmation checks report receive time against `queuedAt` (15 s skew); timed command entries stay within the bridges' 25 h plausibility window and never extend NIP-40 expiration past `expiresAt` on republish; Android disables fallback on custom short check windows (< 15 s); PWA populates missing `via` tags on timed ACKs promoted via `SYNC`.
+
+Release notes: `docs/release-notes/app-0.16.2.md`.
+
 ## 0.16.1: commands at check slots from the owner's node, one answer per command
 
 | Part | Version |

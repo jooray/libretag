@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 5 Dec 2026 14:14:29 +0100
+Subject: [PATCH 66/67] nostr_bridge: an entry naming several bridges in "p" is
+ ours if any is
+
+The tag loop kept only the last ["p"]. The app names every bridge whose
+receipt it saw (the Heltec and the phone's own bridge, for example), so
+an anchor or entry that listed this bridge first and another one last
+was dropped as "for another bridge": the key never locked and no ACK
+went out (field, 2026-12-05: 73 of 146 anchors stored, the 73 without p;
+after the fix 110 of 113 keys). The Python and Android bridges already
+read "p" as a list.
+
+`stats` now also counts partial websocket frames, parse and signature
+failures, missing ["v","2"], and new and merged anchors. relay.primal.net
+serves 44 junk 45 KB kind 4244 events; they are dropped as before.
+Diag ring down to 11 lines (V3 DRAM).
+
+Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
+---
+ zephcore/app/BridgeMesh.cpp  | 22 +++++++++++++++++++---
+ zephcore/app/NostrPool.cpp   |  3 +++
+ zephcore/app/main_bridge.cpp |  5 +++++
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index f9d4c0d..3c0601e 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -19,7 +19,7 @@
+ LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ 
+ /* Diagnostic ring for the console command `diag` (this build has no log backend) */
+-#define BR_DIAG_LINES 12
++#define BR_DIAG_LINES 11
+ #define BR_DIAG_LEN   64
+ static char s_diag[BR_DIAG_LINES][BR_DIAG_LEN];
+ static uint32_t s_diag_n;
+@@ -37,6 +37,8 @@ void bridge_diag(const char *fmt, ...)
+ 	s_diag_n++;
+ }
+ 
++uint32_t g_br_cnt[6]; /* partial, parse, no_v2, badsig, anchors_new, anchors_merged */
++
+ void bridge_diag_dump(void (*println)(const char *))
+ {
+ 	uint32_t first = s_diag_n > BR_DIAG_LINES ? s_diag_n - BR_DIAG_LINES : 0;
+@@ -683,6 +685,7 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ 	    !json_get_u32(obj, "kind", &kind) ||
+ 	    !json_get_tags_slice(obj, tags, sizeof(tags)) ||
+ 	    !json_get_str(obj, "content", content, sizeof(content))) {
++		g_br_cnt[1]++;
+ 		return;
+ 	}
+ 
+@@ -696,6 +699,7 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ 	/* Verify BIP-340 signature before trusting any relay event */
+ 	if (!lt_bridge_verify_event(id, pk, created_at, (uint16_t)kind, tags,
+ 				    content, strlen(content), sig)) {
++		g_br_cnt[3]++;
+ 		return;
+ 	}
+ 
+@@ -741,7 +745,10 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 					const char *content, size_t content_len)
+ {
+ 	/* Require ["v","2"] */
+-	if (!strstr(tags_json, "[\"v\",\"2\"]")) return;
++	if (!strstr(tags_json, "[\"v\",\"2\"]")) {
++		g_br_cnt[2]++;
++		return;
++	}
+ 
+ 	uint32_t now = nowUnix();
+ 
+@@ -775,7 +782,14 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			uint32_t exp = (uint32_t)strtoul(p + 13, NULL, 10);
+ 			if (exp > 0) e.expires_ts = exp;
+ 		} else if (strncmp(p, "p\",\"", 4) == 0) {
+-			if (lt_hex_decode(p + 4, e.target_p, 32)) e.has_target_p = true;
++			/* An entry may name several bridges (one ["p"] each): it is ours when any
++			 * of them is our key. Keep ours in target_p once seen; else the last one. */
++			uint8_t tp[32];
++			if (lt_hex_decode(p + 4, tp, 32)) {
++				bool have_mine = e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) == 0;
++				if (!have_mine) memcpy(e.target_p, tp, 32);
++				e.has_target_p = true;
++			}
+ 		} else if (strncmp(p, "g\",\"", 4) == 0) {
+ 			const char *q = strchr(p + 4, '"');
+ 			if (q) {
+@@ -814,6 +828,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 						memcpy(a.y_tags[a.y_count++], e.y_tags[k], 4);
+ 					}
+ 				}
++				g_br_cnt[5]++;
+ 				return;
+ 			}
+ 			if (a.y_count == 0 || (now > 0 && a.expires_ts > 0 && now >= a.expires_ts)) {
+@@ -828,6 +843,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			bridge_diag("anchor table full, evicting one that expires in %ld s",
+ 				(long)(oldest->expires_ts - now));
+ 		}
++		g_br_cnt[4]++;
+ 		memcpy(slot->pk, pk, 32);
+ 		memcpy(slot->y_tags, e.y_tags, sizeof(slot->y_tags));
+ 		slot->y_count = e.y_count;
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 8ad4a10..f09f18c 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -332,6 +332,9 @@ static void handle_relay_rx(struct relay_conn *c)
+ 
+ 	/* Drain any oversized remainder to keep stream framing synced */
+ 	if (rem > 0) {
++		extern uint32_t g_br_cnt[6];
++		g_br_cnt[0]++;
++		bridge_diag("ws partial n=%d rem=%lu", n, (unsigned long)rem);
+ 		uint8_t trash[128];
+ 		while (rem > 0) {
+ 			int r = websocket_recv_msg(c->ws_sock, trash, sizeof(trash), &mtype, &rem, 200);
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+index 9628804..3acf9e3 100644
+--- a/zephcore/app/main_bridge.cpp
++++ b/zephcore/app/main_bridge.cpp
+@@ -292,6 +292,11 @@ static void cmd_stats(void)
+ 		 (unsigned long)ps.rx_events, (unsigned long)ps.reconnects,
+ 		 (unsigned long)ps.rx_dropped);
+ 	cli_println(line);
++	extern uint32_t g_br_cnt[6];
++	snprintf(line, sizeof(line), "rx partial=%lu parse=%lu nov2=%lu badsig=%lu anc_new=%lu anc_merge=%lu",
++		 (unsigned long)g_br_cnt[0], (unsigned long)g_br_cnt[1], (unsigned long)g_br_cnt[2],
++		 (unsigned long)g_br_cnt[3], (unsigned long)g_br_cnt[4], (unsigned long)g_br_cnt[5]);
++	cli_println(line);
+ }
+ 
+ /* Parse optional quoted token from *p; returns token length. */

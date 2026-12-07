@@ -452,9 +452,9 @@ class QuietMeshTest {
     }
 
     @Test
-    fun theNextReportClosesTheGroupButASiblingCopyOnlyAfter120s() = runTest {
+    fun routineReportWithoutPriorSendDoesNotCloseGroupAndSiblingCopyOnlyAfter120s() = runTest {
         val grp = "0011223344556677"
-        // report 5 s after via with a y of the group's next counter: the timed entries are dropped
+        // P1.1: a routine report n + 1 heard before any command of grp was sent does NOT close grp
         val g = rig()
         val v = Synth.report(814); val next = Synth.report(815)
         g.b.hear(v, flood0)
@@ -465,10 +465,10 @@ class QuietMeshTest {
         advanceTimeBy(5_000)
         g.b.hear(next, hops3)
         advanceUntilIdle()
-        assertEquals(1, g.notes("done").size)
+        assertEquals("no prior send: group stays open", 0, g.notes("done").size)
         startAt(g, n + 900)
         advanceUntilIdle()
-        assertEquals("timed entry dropped", 0, g.m.sent.count { it.payload.contentEquals(pcN(3)) })
+        assertEquals("timed entry still fires", 1, g.m.sent.count { it.payload.contentEquals(pcN(3)) })
         // a sibling copy of via (a y of the same untimed entry) within 120 s is not an answer; after 120 s it is
         for ((gapMs, closes) in listOf(12_000L to false, 130_000L to true)) {
             val h = rig()
@@ -484,6 +484,25 @@ class QuietMeshTest {
             assertEquals("gap $gapMs", if (closes) 1 else 0, h.notes("done").size)
             advanceUntilIdle()
         }
+    }
+
+    @Test
+    fun directCommandHeardOnAirDoesNotCancelBridgeSend() = runTest {
+        // P1.4: a zero-hop DIRECT command (e.g. from the owner's own node) is never forwarded by repeaters,
+        // so hearing it on air must not cancel this bridge's routed/flooded timed send.
+        val g = rig()
+        val v = Synth.report(830)
+        val pc = pcN(30)
+        g.b.hear(v, hops2)
+        runCurrent()
+        val n = g.nowS()
+        g.b.onRelayEvent(cmdEntry(n, listOf("c0de0130"), "flood", pc, "00112233445566bb", at = n + 900, via = Lt2.tag(v)).toJson())
+        advanceTimeBy(899_000)
+        g.b.onDatagram(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, pc, direct)
+        runCurrent()
+        startAt(g, n + 900)
+        advanceUntilIdle()
+        assertTrue("bridge still sends timed command", g.m.sent.any { it.payload.contentEquals(pc) })
     }
 
     @Test
@@ -513,10 +532,9 @@ class QuietMeshTest {
     }
 
     @Test
-    fun aTimedEntryOnAnOlderGridIsDroppedAtItsSlotAfterTheNextReport() = runTest {
-        // reports n and n + 1 heard over a repeater, their near-only plain entries not sendable from here, so
-        // nothing to answer; then a timed entry of the group on n's grid arrives: at its slot n + 1 (another
-        // untimed entry, heard after the via) closes the group, nothing goes out
+    fun aTimedEntryOnAnOlderGridStillFiresWhenNoCommandWasSent() = runTest {
+        // P1.1: reports n and n + 1 heard over a repeater, their near-only plain entries not sendable from here,
+        // so no command of grp was sent; the tag still listens for 3 slots on n's grid, so the timed entry fires
         val grp = "00112233445566aa"
         val g = rig()
         val pn = Synth.report(824); val pn1 = Synth.report(825)
@@ -535,8 +553,8 @@ class QuietMeshTest {
         assertEquals((m + 900) * 1000, g.b.nextDueMs())
         startAt(g, m + 900)
         advanceUntilIdle()
-        assertEquals(0, g.m.sent.count { it.payload.contentEquals(pcN(16)) })
-        assertEquals(listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), g.notes("done").single().tags)
+        assertTrue("timed entry on older grid still fires", g.m.sent.any { it.payload.contentEquals(pcN(16)) })
+        assertEquals(0, g.notes("done").size)
     }
 
     @Test

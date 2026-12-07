@@ -438,11 +438,15 @@ class Bridge(
             if (!meta.forUs) return // a DIRECT packet with path entries left is for the next repeater
             when {
                 dataType == Frames.DATA_TYPE_LIBRETAG && Lt2.isUplinkPacket(payload.size) -> onLt2Report(payload, meta, now)
-                payload.size == Lt2.COMMAND_LEN -> mailbox.heardOnAir(payload, now).let {
+                payload.size == Lt2.COMMAND_LEN -> {
                     if (dataType == QuietMesh.DATA_TYPE_RETRY) synchronized(lock) { heardFallback[payload.hex()] = now }
+                    // P1.4: only a flooded command proves mesh-wide delivery; a zero-hop DIRECT packet
+                    // (e.g. from the owner's node) is never forwarded by repeaters and must not cancel
+                    // a bridge's routed or flooded send.
+                    val hit = if (!meta.isDirect || dataType == QuietMesh.DATA_TYPE_RETRY) mailbox.heardOnAir(payload, now) else null
                     mailboxChanged()
                     fl("rx", "xc" to payload.copyOf(4), "len" to payload.size, "dtype" to dataType, "route" to meta.route)
-                    if (it != null) log(Activity.Direction.INFO, "libretag", "príkaz ${it.ys.first()} už vyslal iný most")
+                    if (hit != null) log(Activity.Direction.INFO, "libretag", "príkaz ${hit.ys.first()} už vyslal iný most")
                 }
                 // an ACK another bridge or the owner's node sent: the same Pa is not sent again
                 dataType == Frames.DATA_TYPE_LIBRETAG && (payload.size == QuietMesh.ACK_LEN || payload.size in QuietMesh.ROUTED_ACK_LENS) -> {
@@ -1172,25 +1176,27 @@ class Bridge(
      * and closing would refuse the timed entries the app publishes on x's grid afterwards.
      */
     /**
-     * A report of the group heard after [rec] (the via of a timed entry of [g]) that answers it (R34): a y of
-     * another untimed entry than the via's, or a sibling copy 120 s or more after it. Its x, or null.
+     * A report of the group heard after an actual send of [g] that answers it (P1.1 / R34).
+     * Without a prior send of [g], a routine report after [rec] does not close the group.
      */
     private fun answeredSince(g: String, rec: ReportPaths.Entry, now: Long): String? {
+        val refs = synchronized(lock) { sendRefs[g]?.toMap() }.orEmpty()
+        if (refs.isEmpty()) return null
         val heard = synchronized(lock) { groupHeard[g]?.toMap() }.orEmpty()
-        val viaEntry = mailbox.groupEntryOf(g, rec.x)
         return heard.entries.firstOrNull { (x, t) ->
-            x != rec.x && t > rec.heardAtMs && now - t <= config.timedMaxAfterReportMs &&
-                (viaEntry == null || mailbox.groupEntryOf(g, x) != viaEntry || t >= rec.heardAtMs + QuietMesh.SIBLING_GUARD_MS)
+            val e = mailbox.groupEntryOf(g, x)
+            e != null && x != rec.x && t > rec.heardAtMs && now - t <= config.timedMaxAfterReportMs &&
+                refs.none { (r, rh) -> mailbox.groupEntryOf(g, r) == e && (r == x || t < rh + QuietMesh.SIBLING_GUARD_MS) }
         }?.key
     }
 
     private fun closesGroup(g: String, x: String, heardAt: Long, now: Long): Boolean {
         val e = mailbox.groupEntryOf(g, x) ?: return false
-        val refs = HashMap<String, Long?>(synchronized(lock) { sendRefs[g]?.toMap() }.orEmpty())
-        for (v in mailbox.groupTimed(g).flatMap { it.vias }) if (refs[v] == null) refs[v] = reportPaths.get(v, now)?.heardAtMs
+        // P1.1: close only after an actual send of g, not on unsent timed vias alone
+        val refs = synchronized(lock) { sendRefs[g]?.toMap() }.orEmpty()
         if (refs.isEmpty()) return false
         return refs.none { (r, rh) ->
-            mailbox.groupEntryOf(g, r) == e && (r == x || rh == null || heardAt < rh + QuietMesh.SIBLING_GUARD_MS)
+            mailbox.groupEntryOf(g, r) == e && (r == x || heardAt < rh + QuietMesh.SIBLING_GUARD_MS)
         }
     }
 

@@ -889,13 +889,21 @@ export class App {
       const standing = still(prev, pos);
       const gap = prev ? receivedAt - prev.receivedAt : 0;
       t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, ack?.live === true, standing, gap >= 24 * 3600_000);
-      for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) if (g && g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
+      for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) {
+        if (!g) continue;
+        if (g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
+        else if (!g.vias?.length) {
+          const pv = [...new Set((t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x))].slice(-5);
+          if (pv.length) g.vias = pv;
+        }
+      }
     }
     let confirmed = false;
     const pend = t.pending;
-    // R5: a newer report than the one the command was queued after, the command's bits, and the mode it asked for
+    // R5 / P1.6: a newer report than the one the command was queued after, not older than queuedAt (15 s skew), the command's bits, and the mode it asked for
     const modeOk = !pend || ({ LOST: 'LOST', TRACK: 'TRACK', NORMAL: 'IDLE' }[pend.kind] ?? r.mode) === r.mode;
-    if (pend && isNew && r.cmdAck && (pend.seq & 15) === r.cmdSeq && modeOk && (pend.queuedAtN == null || n > pend.queuedAtN)) {
+    const timeOk = !pend || !pend.queuedAt || heardBy + 15_000 >= pend.queuedAt;
+    if (pend && isNew && r.cmdAck && (pend.seq & 15) === r.cmdSeq && modeOk && timeOk && (pend.queuedAtN == null || n > pend.queuedAtN)) {
       confirmed = true;
       t.lastCommand = { kind: pend.kind, confirmedAt: receivedAt };
       if (pend.kind === 'LOST') { t.modeUntil = receivedAt + LOST_MIN * 60_000; t.modeIntervalS = 600; }
