@@ -85,7 +85,7 @@ h1,h2,h3,p{margin:0}
 .dotc.off{background:transparent;border:2px solid var(--ink3)}
 .dotc.part{background:var(--warn)}
 
-.main{min-height:0;display:grid;grid-template-columns:1fr;grid-template-rows:auto 1fr;overflow:hidden}
+.main{grid-row:3;min-height:0;display:grid;grid-template-columns:1fr;grid-template-rows:auto 1fr;overflow:hidden}
 #mapwrap{position:relative;height:36vh;min-height:220px;background:var(--map-paper);border-bottom:1px solid var(--line)}
 #mapwrap.collapsed{display:none}
 #map{position:absolute;inset:0}
