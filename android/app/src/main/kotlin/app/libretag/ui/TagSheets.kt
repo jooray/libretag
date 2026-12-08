@@ -264,7 +264,7 @@ object TagSheets {
             p.nextInS?.let { rows += a.getString(R.string.diag_next_in) to Format.duration(a, it * 1000) }
             if (p.quiet) rows += a.getString(R.string.diag_quiet) to (p.quietReason ?: "zone")
             // 0.14.0: copy, link and the anchor's grids (PROTOCOL.md 2.6)
-            if (p.j >= 0) rows += "j" to "${p.j}" + (p.route?.let { " · $it" } ?: "") + (if (p.nodeDirect) " · direct" else "") + (if (p.sync) " · SYNC" else "")
+            if (p.j >= 0) rows += "j" to "${p.j}" + (p.route?.let { " · $it" } ?: "") + (if (p.nodeDirect) " · direct" else "") + (if (p.anchorDelta in 1 until 65535) " · Δ${p.anchorDelta}" else "") + (if (p.schedMismatch) " · SCHED_MISMATCH" else "") + (if (p.mustFlood) " · MUST_FLOOD" else "")
             rows += a.getString(R.string.diag_checks) to (Status.checkPlan(t)?.let { pl ->
                 "A n=${pl.n} · ${Format.every(a, pl.intervalMin * 60)}" + (pl.next(System.currentTimeMillis())?.let { (k, at) -> " · k=$k ${Format.clock(a, at)}" } ?: "")
             } ?: "?") + (if (t.anchor.cands.isNotEmpty()) " · +${t.anchor.cands.size}" else "") + (if (!t.anchor.known) " · unknown" else "")

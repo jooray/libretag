@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { b64decode, bytesToHex, hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
-import { ackEntries, ackPlan, dueInGap, moreRepublish, shouldKeepAnchor, still } from '../src/lib/acks.js';
+import { ackEntries, ackPlan, moreRepublish, refreshAnchorVias, shouldKeepAnchor, foreignAckNote } from '../src/lib/acks.js';
+import { buildCommand, checkSlotEntries } from '../src/lib/mailbox.js';
+import { sendGrids } from '../src/lib/status.js';
 
 // docs/vectors/quiet-mesh-v1.json: the contract the firmware, both bridges and the Android app share
 const V = JSON.parse(readFileSync(new URL('../../docs/vectors/quiet-mesh-v1.json', import.meta.url)));
@@ -12,7 +14,7 @@ const hex = (b) => bytesToHex(b);
 const ce = chain.cmd(L.epoch(300));
 
 describe('copies on air (0, 1, 9, 10, 11)', () => {
-  it('x, sealing v2, the window opens them and reads SYNC', async () => {
+  it('x, LT3 sealing (61 B), the window opens them and reads anchor_delta', async () => {
     for (const c of V.copies) {
       const ve = chain.view(L.epoch(c.n));
       for (const j of L.J_ON_AIR) expect(hex(L.reportTag(ve, c.n, j))).toBe(c.tags[String(j)]);
@@ -21,7 +23,8 @@ describe('copies on air (0, 1, 9, 10, 11)', () => {
         const w = new L.ReportWindow(chain, c.n - 1);
         const hit = await w.open(hexToBytes(cp.p));
         expect([hit.n, hit.j]).toEqual([c.n, cp.j]);
-        expect(hit.report.sync).toBe(true);
+        expect(hit.report.anchorDelta).toBe(L.decodeReport(hexToBytes(c.pt)).anchorDelta);
+        expect(hexToBytes(cp.p).length).toBe(61);
       }
       // P8: a second copy (flood after hello) of the same counter opens via openSecond
       if (c.copies.length >= 2) {
@@ -82,13 +85,13 @@ describe('slots (PROTOCOL.md 2.6)', () => {
   });
 });
 
-describe("the app's anchor (R1, R32)", () => {
+describe("the app's anchor (LT3, PROTOCOL.md 2.6)", () => {
   for (const sc of V.app_anchor) {
     it(sc.name, () => {
       let s = Q.emptyAnchor();
       for (const st of sc.steps) {
         const ev = st.event;
-        s = ev[0] === 'confirmed' ? Q.anchorOnConfirmed(s, ev[1]) : Q.anchorOnReport(s, ev[1], ev[2], ev[3], ev[4], ev[5], ev[6] ?? true, ev[7] ?? false);
+        s = ev[0] === 'confirmed' ? Q.anchorOnConfirmed(s, ev[1]) : Q.anchorOnReport(s, ev[1], ev[2], ev[3], ev[4], ev[5], ev[6] ?? false, ev[7] ?? false);
         expect(s.a ? [s.a.n, s.a.t0] : null).toEqual(st.a);
         expect(s.cands.map((c) => [c.n, c.t0])).toEqual(st.cands);
         expect(s.known).toBe(st.known);
@@ -97,29 +100,44 @@ describe("the app's anchor (R1, R32)", () => {
   }
 });
 
+describe('the claim on the exact schedule (formal model S21)', () => {
+  const H = 3600_000;
+  it('expires half an interval after the announced next report, and not while a candidate is pending', () => {
+    let s = Q.anchorOnReport(Q.emptyAnchor(), 100, 0, 0);
+    expect(Q.anchorClaimsSchedule(s, 0, 3 * 3600, 3600, 3 * H)).toBe(true);
+    expect(Q.anchorClaimsSchedule(s, 0, 3 * 3600, 3600, 3 * H + 1800_000)).toBe(true);
+    expect(Q.anchorClaimsSchedule(s, 0, 3 * 3600, 3600, 3 * H + 1800_001)).toBe(false);
+    s = Q.anchorOnReport(s, 101, 9, 3 * H, 1, true);
+    expect(Q.anchorClaimsSchedule(s, 3 * H, 3 * 3600, 3600, 3 * H + 1)).toBe(false);
+  });
+  it('a MUST_FLOOD hello makes n the candidate; a MUST_FLOOD flood copy does not', () => {
+    const s = Q.anchorOnReport(Q.emptyAnchor(), 100, 0, 0);
+    expect(Q.anchorOnReport(s, 101, 9, 3 * H, 1, false, false, true).cands).toEqual([{ n: 101, t0: 3 * H }]);
+    expect(Q.anchorOnReport(s, 101, 0, 3 * H, 0, false, false, true)).toMatchObject({ a: { n: 101 }, cands: [] });
+  });
+});
+
 describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
   const NOW = 1_800_000_000_000;
   const pos = (o) => ({ n: 300, j: 9, x: 'aabbccdd', receivedAt: NOW - 3000, hasFix: true, lat: 48.70, lon: 21.25, haccM: 5, ...o });
   const tag = (o = {}) => ({ chain, positions: [], intervalMin: 60, extra: {}, ...o });
   it('a hello under 40 s old: one live near entry, y = x of the copy, signed by sk_n', () => {
-    const plan = ackPlan(tag(), null, pos(), NOW);
+    const plan = ackPlan(tag(), pos(), NOW);
     expect(plan).toMatchObject({ n: 300, form: 'near', live: true, hold: 4 });
     const [e] = ackEntries(tag(), plan, NOW / 1000);
     expect(e.n).toBe(300);
-    expect(e.tags).toEqual([['v', '2'], ['a', '1'], ['y', 'aabbccdd'], ['route', 'near'], ['expiration', String(NOW / 1000 + 600)]]);
+    expect(e.tags).toEqual([['v', '3'], ['a', '1'], ['y', 'aabbccdd'], ['route', 'near'], ['expiration', String(NOW / 1000 + 600)]]);
     expect(hex(b64decode(e.content))).toBe(hex(Q.ackSeal(ce, 300, 0, 4)));
   });
   it('every flood copy gets both forms on route direct, also when moved; a guarded tag hold 0', () => {
-    const prev = pos({ n: 299, lat: 48.7001 });
-    expect(still(prev, pos({ j: 0 }))).toBe(true);
-    expect(ackPlan(tag(), prev, pos({ j: 0 }), NOW)).toMatchObject({ form: 'both' });
-    expect(ackPlan(tag(), pos({ n: 299, lat: 48.75 }), pos({ j: 0 }), NOW)).toMatchObject({ form: 'both' });
-    expect(ackPlan(tag({ extra: { guard: { lat: 48.7, lon: 21.25 } } }), null, pos(), NOW).hold).toBe(0);
+    expect(ackPlan(tag(), pos({ j: 0 }), NOW)).toMatchObject({ form: 'both' });
+    expect(ackPlan(tag(), pos({ j: 0, lat: 48.75 }), NOW)).toMatchObject({ form: 'both' });
+    expect(ackPlan(tag({ extra: { guard: { lat: 48.7, lon: 21.25 } } }), pos(), NOW).hold).toBe(0);
   });
   it('late: timed entries for the next two slots of the anchor, signed by the anchor key, never copy 11, never a view share', () => {
     const t = tag({ anchor: { a: { n: 298, t0: NOW - 1800_000, vias: ['11223344'] }, cands: [], lastN: 300, seen: {}, known: true },
       positions: [pos({ receivedAt: NOW - 120_000 })] });
-    const plan = ackPlan(t, null, pos({ receivedAt: NOW - 120_000 }), NOW);
+    const plan = ackPlan(t, pos({ receivedAt: NOW - 120_000 }), NOW);
     expect(plan.live).toBe(false);
     const es = ackEntries(t, plan, NOW / 1000);
     expect(es).toHaveLength(2);
@@ -128,47 +146,80 @@ describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
       expect(e.tags).toContainEqual(['via', '11223344']);
       expect(e.tags.some((x) => x[0] === 'at')).toBe(true);
     }
-    expect(ackPlan(t, null, pos({ j: 11 }), NOW)).toBeNull();
-    expect(ackPlan(tag({ chain: L.KeyChain.fromShare(4, chain.view(4), null) }), null, pos(), NOW)).toBeNull();
+    expect(ackPlan(t, pos({ j: 11 }), NOW)).toBeNull();
+    expect(ackPlan(tag({ chain: L.KeyChain.fromShare(4, chain.view(4), null) }), pos(), NOW)).toBeNull();
   });
-  it('KEEP_ANCHOR (0.10.7+): only for >= 0.10.7, non-flood, hold > 0, uniquely known anchor < 12 h with vias', () => {
+  it('KEEP_ANCHOR (LT3, every tag): steady IDLE hello, MUST_FLOOD 0, SCHED_MISMATCH 0, known anchor < 6 h with vias', async () => {
     const base = {
-      anchor: { a: { n: 298, t0: NOW - 2 * 3600_000, vias: ['11223344'] }, cands: [], lastN: 299, seen: {}, known: true },
-      extra: { fw: '0.10.7' },
+      anchor: { a: { n: 298, t0: NOW - 2 * 3600_000, vias: ['11223344'] }, cands: [], lastN: 300, seen: {}, known: true },
     };
-    const prev = pos({ n: 299, lat: 48.7001 });
-    expect(shouldKeepAnchor(tag(base), 9, pos(), prev, NOW, 4)).toBe(true);
-    expect(ackPlan(tag(base), prev, pos(), NOW).keepAnchor).toBe(true);
-    const [e] = ackEntries(tag(base), ackPlan(tag(base), prev, pos(), NOW), NOW / 1000);
+    expect(shouldKeepAnchor(tag(base), 9, pos(), NOW)).toBe(true);
+    expect(shouldKeepAnchor(tag(base), 11, pos({ j: 11 }), NOW)).toBe(true);
+    expect(ackPlan(tag(base), pos(), NOW).keepAnchor).toBe(true);
+    const [e] = ackEntries(tag(base), ackPlan(tag(base), pos(), NOW), NOW / 1000);
     expect(Q.ackOpen13(ce, 300, 0, b64decode(e.content)).keepAnchor).toBe(true);
-    // older firmware or missing firmware -> false (wire compat)
-    expect(shouldKeepAnchor(tag({ ...base, extra: { fw: '0.10.6' } }), 9, pos(), prev, NOW, 4)).toBe(false);
-    expect(shouldKeepAnchor(tag({ ...base, extra: {} }), 9, pos(), prev, NOW, 4)).toBe(false);
-    // flood, hold == 0, moved, boot, stale anchor (>= 12 h), or unconfirmed candidates -> false
-    expect(shouldKeepAnchor(tag(base), 0, pos({ j: 0 }), prev, NOW, 4)).toBe(false);
-    expect(shouldKeepAnchor(tag(base), 9, pos(), prev, NOW, 0)).toBe(false);
-    expect(shouldKeepAnchor(tag(base), 9, pos({ lat: 48.75 }), prev, NOW, 4)).toBe(false);
-    expect(shouldKeepAnchor(tag(base), 9, pos({ boot: true }), prev, NOW, 4)).toBe(false);
-    expect(shouldKeepAnchor(tag({ ...base, anchor: { ...base.anchor, a: { n: 298, t0: NOW - 13 * 3600_000, vias: ['11223344'] } } }), 9, pos(), prev, NOW, 4)).toBe(false);
-    expect(shouldKeepAnchor(tag({ ...base, anchor: { ...base.anchor, cands: [{ n: 299, t0: NOW - 3600_000 }] } }), 9, pos(), prev, NOW, 4)).toBe(false);
-    // dueInGap matches hold as well as 24 h
-    expect(dueInGap(12 * 3600_000, 4, 3600)).toBe(true);
-    expect(dueInGap(11 * 3600_000, 4, 3600)).toBe(false);
-    expect(dueInGap(2 * 3600_000, 0, 3600)).toBe(true);
-    // Post-report ordering: SYNC clears cands -> KEEP_ANCHOR reactivates; gap sets known=false -> KEEP_ANCHOR=false
-    const preSync = { a: { n: 290, t0: NOW - 13 * 3600_000, vias: ['aa'] }, cands: [{ n: 299, t0: NOW - 3600_000, vias: ['bb'] }], lastN: 299, seen: {}, known: true };
-    const postSync = Q.anchorOnReport(preSync, 300, 9, NOW, true, false, true, false);
-    expect(postSync.a.n).toBe(299);
-    expect(postSync.cands).toEqual([]);
-    expect(shouldKeepAnchor(tag({ anchor: postSync, extra: { fw: '0.10.7' } }), 9, pos(), prev, NOW, 4)).toBe(true);
-    const postGap = Q.anchorOnReport(postSync, 303, 9, NOW + 3 * 3600_000, false, false, true, false);
-    expect(postGap.known).toBe(false);
-    expect(shouldKeepAnchor(tag({ anchor: postGap, extra: { fw: '0.10.7' } }), 9, pos({ n: 303 }), prev, NOW + 3 * 3600_000, 4)).toBe(false);
+    // no firmware gate: a tag without a known firmware version gets it too
+    expect(shouldKeepAnchor(tag({ ...base, extra: {} }), 9, pos(), NOW)).toBe(true);
+    // a late report gets timed entries, never KEEP_ANCHOR
+    expect(ackPlan(tag(base), pos({ receivedAt: NOW - 120_000 }), NOW).keepAnchor).toBe(false);
+    // flood, MUST_FLOOD, SCHED_MISMATCH, BOOT, CMD_ACK, not IDLE -> false
+    expect(shouldKeepAnchor(tag(base), 0, pos({ j: 0 }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ mustFlood: true }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ schedMismatch: true }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ boot: true }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ cmdAck: true }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ mode: 'TRACK' }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ mode: 'LOST' }), NOW)).toBe(false);
+    // A unknown, missing, without vias, 6 h old or older, or age + next_in reaching 20 h -> false
+    expect(shouldKeepAnchor(tag({ anchor: { ...base.anchor, known: false } }), 9, pos(), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag({ anchor: { ...base.anchor, a: null } }), 9, pos(), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag({ anchor: { ...base.anchor, a: { n: 298, t0: NOW - 3600_000, vias: [] } } }), 9, pos(), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag({ anchor: { ...base.anchor, a: { n: 298, t0: NOW - 6 * 3600_000, vias: ['11223344'] } } }), 9, pos(), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ nextInS: 18 * 3600 }), NOW)).toBe(false);
+    expect(shouldKeepAnchor(tag(base), 9, pos({ nextInS: 17 * 3600 }), NOW)).toBe(true);
+    // Audit 2.1 C & D: refreshAnchorVias switches viaN and vias atomically to latest hello (matching sk_n) without moving n or t0
+    const ref = refreshAnchorVias(base.anchor, 300, 'deadbeef');
+    expect(ref.a.n).toBe(298);
+    expect(ref.a.viaN).toBe(300);
+    expect(ref.a.vias).toEqual(['deadbeef']);
+    expect(refreshAnchorVias(ref, 300, 'cafebabe').a.vias).toEqual(['deadbeef', 'cafebabe']);
+    // gridOf / sendGrids MUST preserve viaN so timed commands & ACKs sign with sk_{viaN} while sealing with g.n!
+    const refreshedTag = tag({ ...base, anchor: ref });
+    const grids = sendGrids(refreshedTag, NOW);
+    expect(grids[0].n).toBe(298);
+    expect(grids[0].viaN).toBe(300);
+    expect(grids[0].vias).toEqual(['deadbeef']);
+    const timedCmds = await checkSlotEntries(refreshedTag, buildCommand('BEEP', 1), NOW / 1000, [['g', '0011223344556677']], 'BEEP', NOW / 1000 + 7200);
+    expect(timedCmds.length).toBeGreaterThan(0);
+    expect(timedCmds[0].n).toBe(300); // signed by sk_{viaN} matching via 'deadbeef'
+    expect(timedCmds[0].tags.some((t) => t[0] === 'via' && t[1] === 'deadbeef')).toBe(true);
+    const timedAckPlan = { n: 300, j: 9, x: 'deadbeef', form: 'near', live: false, hold: 4, more: false };
+    const timedAcks = ackEntries(refreshedTag, timedAckPlan, NOW / 1000);
+    expect(timedAcks.length).toBeGreaterThan(0);
+    expect(timedAcks[0].n).toBe(300); // signed by sk_{viaN} matching via 'deadbeef'
+    // Post-report ordering: anchor_delta = 1 confirms the candidate (vias kept) -> KEEP_ANCHOR; a delta to an unseen
+    // report makes A unknown -> no KEEP_ANCHOR
+    const pre = { a: { n: 290, t0: NOW - 13 * 3600_000, vias: ['aa'] }, cands: [{ n: 299, t0: NOW - 3600_000, vias: ['bb'] }], lastN: 299, seen: {}, known: true };
+    const post = Q.anchorOnReport(pre, 300, 9, NOW, 1, false, false);
+    expect(post.a).toEqual({ n: 299, t0: NOW - 3600_000, vias: ['bb'] });
+    expect(post.cands).toEqual([]);
+    expect(shouldKeepAnchor(tag({ anchor: post }), 9, pos(), NOW)).toBe(true);
+    const lost = Q.anchorOnReport(post, 303, 9, NOW + 3 * 3600_000, 2, false, false);
+    expect(lost.a).toBeNull();
+    expect(lost.known).toBe(false);
+    expect(shouldKeepAnchor(tag({ anchor: lost }), 9, pos({ n: 303 }), NOW + 3 * 3600_000)).toBe(false);
+    // the 64 reports the anchor remembers resolve a long anchor_delta; a live ACK without KEEP_ANCHOR makes n the one candidate
+    let s = Q.anchorOnReport(Q.emptyAnchor(), 400, 9, 1000, 0, false, false);
+    for (let n = 401; n <= 460; n++) s = Q.anchorOnReport(s, n, 9, n * 1000, 0, false, false);
+    s = Q.anchorOnReport(s, 461, 9, 461_000, 61, true, false);
+    expect(s.a).toEqual({ n: 400, t0: 1000 });
+    expect(s.cands).toEqual([{ n: 461, t0: 461_000 }]);
+    expect(s.known).toBe(true);
   });
   it('timed ACKs respect the 25 h bridge via plausibility cap (P2.11)', () => {
     const oldAnchor = { a: { n: 298, t0: NOW - 25 * 3600_000, vias: ['11223344'] }, cands: [], lastN: 300, seen: {}, known: true };
     const t = tag({ anchor: oldAnchor, positions: [pos({ receivedAt: NOW - 120_000 })] });
-    const plan = ackPlan(t, null, pos({ receivedAt: NOW - 120_000 }), NOW);
+    const plan = ackPlan(t, pos({ receivedAt: NOW - 120_000 }), NOW);
     expect(ackEntries(t, plan, NOW / 1000)).toEqual([]);
   });
 });
@@ -185,5 +236,38 @@ describe('timed ACKs and a command queued after them (PROTOCOL.md 3.3)', () => {
     expect(moreRepublish({ ...set, plan: { ...plan, more: true } }, { pending: { seq: 1 }, lastN: 300 }, 1000)).toBeNull();
     expect(moreRepublish(set, { pending: { seq: 1 }, lastN: 300 }, 1499)).toBeNull();
     expect(moreRepublish({ ...set, plan: { ...plan, live: true } }, { pending: { seq: 1 }, lastN: 300 }, 1000)).toBeNull();
+  });
+});
+
+describe('another controller\'s ACK ("ack sent" note, formal model foreign_ack_without_own_ack)', () => {
+  const own = (id) => id === 'aaaa';
+  it('a live note for another entry is foreign; ours, a timed one or a claim are not', () => {
+    expect(foreignAckNote({ tags: [['ack', '1'], ['y', 'x'], ['e', 'bbbb']] }, own)).toBe(true);
+    expect(foreignAckNote({ tags: [['ack', '2'], ['y', 'x'], ['e', 'bbbb'], ['via', 'v']] }, own)).toBe(true);
+    expect(foreignAckNote({ tags: [['ack', '1'], ['y', 'x'], ['e', 'aaaa']] }, own)).toBe(false);
+    expect(foreignAckNote({ tags: [['ack', '1'], ['y', 'x'], ['e', 'bbbb'], ['at', '123']] }, own)).toBe(false);
+    expect(foreignAckNote({ tags: [['y', 'x'], ['hops', '1']] }, own)).toBe(false);
+    // without e it cannot be shown to be ours: it counts as re-anchoring
+    expect(foreignAckNote({ tags: [['ack', '1'], ['y', 'x']] }, own)).toBe(true);
+  });
+  it('makes the newest report the candidate with the time of its first copy, as a second sighting with liveAck', () => {
+    const NOW = 1_800_000_000_000;
+    let s = Q.anchorOnReport(Q.emptyAnchor(), 100, 0, NOW - 3600_000);           // flood: A = 100
+    s = Q.anchorOnReport(s, 101, 9, NOW, 1, false, false);                       // hello 101, no ACK of ours
+    expect(s.a.n).toBe(100);
+    expect(Q.anchorClaimsSchedule(s, NOW, 3600, 3600, NOW)).toBe(true);
+    const f = Q.anchorOnForeignAck(s, 101);
+    expect(f.cands).toEqual([{ n: 101, t0: NOW }]);
+    expect(f.a.n).toBe(100);
+    expect(Q.anchorClaimsSchedule(f, NOW, 3600, 3600, NOW)).toBe(false);
+    // the same as AppAnchor.on_report(n, j, t, live_ack=True) on a second sighting
+    expect(f).toEqual(Q.anchorOnReport(s, 101, 9, NOW + 5000, 0, true));
+    // idempotent; not for an older report; not when the anchor is already on n
+    expect(Q.anchorOnForeignAck(f, 101)).toBe(f);
+    expect(Q.anchorOnForeignAck(s, 100)).toBe(s);
+    const flooded = Q.anchorOnReport(s, 101, 0, NOW + 12_000);
+    expect(Q.anchorOnForeignAck(flooded, 101)).toBe(flooded);
+    // report 102 resolves it through anchor_delta
+    expect(Q.anchorOnReport(f, 102, 9, NOW + 3600_000, 1).a).toEqual({ n: 101, t0: NOW });
   });
 });

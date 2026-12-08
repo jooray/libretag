@@ -10,27 +10,37 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * LibreTag wire protocol v2 (PROTOCOL.md in the LibreTag repo). Mirrors host/src/libretag/lt2.py;
- * tests check it against host/tests/vectors/lt2.json.
+ * LibreTag wire protocol v3 (LT3, PROTOCOL.md in the LibreTag repo). Mirrors host/src/libretag/lt2.py;
+ * tests check it against host/tests/vectors/lt2.json. The root key derivation keeps its "LT2-*" labels
+ * (id, usb, dm, view, cmd, next, auth); every wire label is "LT3-*".
  */
 object LibreTag {
     const val KEY_SIZE = 32
     const val EPOCH_REPORTS = 64
     const val TAG_LEN = 4
     const val MAC_LEN = 8
-    /** report sealing v2 (j = 0, 1 on air): 6 B mac, 3 B commitment c to the mailbox key at P[4..7) */
-    const val RMAC_LEN = 6
-    const val COMMIT_LEN = 3
+    /** LT3 report sealing on air (j = 0, 1, 9, 10, 11): 8 B mac, 4 B commitment c to the mailbox key at P[4..8) */
+    const val RMAC_LEN = 8
+    const val COMMIT_LEN = 4
     const val COMMIT_OFF = 4
-    const val REPORT_PT_LEN = 33
-    const val REPORT_PT_LEN_STEALTH = 39
-    const val REPORT_P_LEN = 45
-    const val REPORT_P_LEN_STEALTH = 51
+    const val REPORT_PT_LEN = 46
+    const val REPORT_PT_LEN_STEALTH = 52
+    /** on air: x || c || ct (plaintext without its type byte) || mac = 4 + 4 + 45 + 8 */
+    const val REPORT_P_LEN = 61
+    const val REPORT_P_LEN_STEALTH = 67
+    /** history records (j = 2, 3, never on air): the plain seal with the type byte, 4 + 46 + 8 */
+    const val HIST_P_LEN = 58
+    const val HIST_P_LEN_STEALTH = 64
+    /** Wi-Fi packet (j = 4): 33 B plaintext, 45 B sealed (51 B stealth) */
+    const val WIFI_PT_LEN = 33
+    const val WIFI_PT_LEN_STEALTH = 39
+    const val WIFI_P_LEN = 45
+    const val WIFI_P_LEN_STEALTH = 51
     const val CMD_PT_LEN = 17
     const val CMD_P_LEN = 29
     const val MAX_NB = 5
-    const val TYPE_REPORT = 0x21
-    const val TYPE_COMMAND = 0x22
+    const val TYPE_REPORT = 0x31
+    const val TYPE_COMMAND = 0x32
     const val TYPE_BLE = 0x23
     const val TYPE_WIFI = 0x24
     const val BLE_PT_LEN = 129
@@ -60,15 +70,29 @@ object LibreTag {
     const val F_BLE_SUM = 0x40
     /** byte 15 bit 7: Wi-Fi layout of bytes 16..30 */
     const val NB_WIFI = 0x80
-    /** 0.10.0, flags bit 7: the tag's schedule anchor is report n - 1 (PROTOCOL.md 2.6) */
-    const val F_SYNC = 0x80
-    /** 0.7, byte 2 bit 3: with F_QUIET and without F_QUIET_OWNER, the reason is "parked" (STILL) */
+    /** flags bit 7: the tag WILL flood if this hello or routed copy is not ACKed */
+    const val F_MUST_FLOOD = 0x80
+    /** byte 2 bit 3: with F_QUIET and without F_QUIET_OWNER, the reason is "parked" (STILL) */
     const val M_PARKED = 0x08
-    /** mode values in byte 2 (bits 0..1; 0.9.4, bit 2 was always 0 before) */
+    /** mode values in byte 2 (bits 0..1) */
     const val M_MODE = 0x03
-    /** 0.9.4, byte 2 bit 2: the first report since a boot */
+    /** byte 2 bit 2: the first report since a boot */
     const val M_BOOT = 0x04
-    /** 0.9.4: byte 14 of a boot report without a fix, bits 0..2 (the words `status` prints as last_reset=) */
+    /** byte 2 bits 4..5: the tag's link state (0 FAR, 1 NEAR, 2 ROUTED) */
+    const val M_LINK_SHIFT = 4
+    const val M_LINK_MASK = 0x30
+    const val LINK_FAR = 0
+    const val LINK_NEAR = 1
+    const val LINK_ROUTED = 2
+    /** byte 2 bit 6: the tag still listens on a previous schedule grid */
+    const val M_PREV_ACTIVE = 0x40
+    /** byte 2 bit 7: the active anchor grid runs an older interval / report_every than the tag's config */
+    const val M_SCHED_MISMATCH = 0x80
+    /** byte 39: no hold (guarded, hold 0 or not NEAR) */
+    const val HOLD_LEFT_NONE = 255
+    /** byte 40: check time unknown (0 = off, 1..180 s) */
+    const val CHECK_S_UNKNOWN = 255
+    /** byte 41 of a BOOT report, bits 0..2 (the words `status` prints as last_reset=) */
     val BOOT_CAUSES = listOf("none", "pin", "power", "soft", "debug", "brownout", "watchdog", "crash")
 
     const val NOSTR_REPORT_KIND = 4243
@@ -100,7 +124,7 @@ object LibreTag {
 
     fun openWith(kd: ByteArray, p: ByteArray): ByteArray? = open(kd, p)
 
-    /** Copies sealed v2 and sent on air (0, 1, 9, 10, 11). */
+    /** Copies sealed for the air (0, 1, 9, 10, 11). */
     fun onAir(j: Int): Boolean = j == J_HOME || j == J_BORDER || j == QuietMesh.J_NEAR || j == QuietMesh.J_WIDE || j == QuietMesh.J_ROUTED
 
     private fun seal(kd: ByteArray, tag: ByteArray, pt: ByteArray): ByteArray {
@@ -116,20 +140,18 @@ object LibreTag {
     }
 
     fun reportTag(viewE: ByteArray, n: Long, j: Int): ByteArray =
-        hmac(viewE, "LT2-x".toByteArray(), u32(n), byteArrayOf(j.toByte())).copyOf(TAG_LEN)
+        hmac(viewE, "LT3-x".toByteArray(), u32(n), byteArrayOf(j.toByte())).copyOf(TAG_LEN)
 
+    /** One key for every copy j: the on-air seal and the plain seal both use "LT3-r". */
     private fun reportKd(viewE: ByteArray, n: Long, j: Int) =
-        hmac(viewE, "LT2-r".toByteArray(), u32(n), byteArrayOf(j.toByte()))
-
-    private fun reportKd2(viewE: ByteArray, n: Long, j: Int) =
-        hmac(viewE, "LT2-r2".toByteArray(), u32(n), byteArrayOf(j.toByte()))
+        hmac(viewE, "LT3-r".toByteArray(), u32(n), byteArrayOf(j.toByte()))
 
     private val SECP_N = BigInteger("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
 
     /** Mailbox key of report n (PROTOCOL.md 4): every kind 4244 event for report n is signed with it.
      *  Needs the command chain, so a view share cannot derive it. */
     fun mailboxSk(cmdE: ByteArray, n: Long): ByteArray {
-        var v = BigInteger(1, hmac(cmdE, "LT2-mb".toByteArray(), u32(n))).mod(SECP_N)
+        var v = BigInteger(1, hmac(cmdE, "LT3-mb".toByteArray(), u32(n))).mod(SECP_N)
         if (v.signum() == 0) v = BigInteger.ONE
         val b = v.toByteArray()
         return if (b.size >= 32) b.copyOfRange(b.size - 32, b.size) else ByteArray(32 - b.size) + b
@@ -144,19 +166,19 @@ object LibreTag {
         (p.size == REPORT_P_LEN || p.size == REPORT_P_LEN_STEALTH) &&
             MessageDigest.isEqual(reportCommit(pk, p), p.copyOfRange(COMMIT_OFF, COMMIT_OFF + COMMIT_LEN))
 
-    /** c = SHA-256("LT2-mbc" || pk_n || x || ct || mac)[0:3]: P without bytes 4..6. */
+    /** c = SHA-256("LT3-mbc" || pk_n || x || ct || mac)[0:4]: P without bytes 4..7. */
     fun reportCommit(pk: ByteArray, p: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run {
-        update("LT2-mbc".toByteArray()); update(pk); update(p, 0, TAG_LEN)
+        update("LT3-mbc".toByteArray()); update(pk); update(p, 0, TAG_LEN)
         update(p, COMMIT_OFF + COMMIT_LEN, p.size - COMMIT_OFF - COMMIT_LEN)
         digest().copyOf(COMMIT_LEN)
     }
 
-    /** Copies on air (0, 1, 9, 10, 11): v2 sealing, pt is the 33 B plaintext (its type byte is not sent), pk = pk_n.
-     *  History records (j = 2, 3): the plain seal, pk unused. */
+    /** Copies on air (0, 1, 9, 10, 11): LT3 sealing (61 B), pt is the 46 B plaintext (its type byte is not sent),
+     *  pk = pk_n. History records (j = 2, 3): the plain seal (58 B), pk unused. */
     fun sealReport(viewE: ByteArray, n: Long, j: Int, pt: ByteArray, pk: ByteArray? = null): ByteArray {
         if (!onAir(j)) return seal(reportKd(viewE, n, j), reportTag(viewE, n, j), pt)
         requireNotNull(pk) { "a report on air needs pk_n" }
-        val kd = reportKd2(viewE, n, j)
+        val kd = reportKd(viewE, n, j)
         val x = reportTag(viewE, n, j)
         val pt1 = pt.copyOfRange(1, pt.size)
         val mac = hmac(kd.copyOfRange(16, 32), x, pt1).copyOf(RMAC_LEN)
@@ -164,11 +186,18 @@ object LibreTag {
         return x + reportCommit(pk, x + ByteArray(COMMIT_LEN) + body) + body
     }
 
+    /** Packets are told apart by length: 61 / 67 B is a report copy on air (45 / 51 Wi-Fi, 141 / 147 BLE are extra packets). */
+    fun isReportLen(size: Int): Boolean = size == REPORT_P_LEN || size == REPORT_P_LEN_STEALTH
+
+    /** A report packet: 61 / 67 B for a copy on air, 58 / 64 B for a history record. LT2 lengths never open. */
     fun openReport(viewE: ByteArray, n: Long, j: Int, p: ByteArray): Report? {
-        if (p.size != REPORT_P_LEN && p.size != REPORT_P_LEN_STEALTH) return null
-        if (!MessageDigest.isEqual(p.copyOf(TAG_LEN), reportTag(viewE, n, j))) return null
-        if (!onAir(j)) return open(reportKd(viewE, n, j), p)?.let { Report.decode(it) }
-        val kd = reportKd2(viewE, n, j)
+        if (p.size < TAG_LEN || !MessageDigest.isEqual(p.copyOf(TAG_LEN), reportTag(viewE, n, j))) return null
+        if (!onAir(j)) {
+            if (p.size != HIST_P_LEN && p.size != HIST_P_LEN_STEALTH) return null
+            return open(reportKd(viewE, n, j), p)?.let { Report.decode(it) }
+        }
+        if (!isReportLen(p.size)) return null
+        val kd = reportKd(viewE, n, j)
         val mac = p.copyOfRange(p.size - RMAC_LEN, p.size)
         val pt1 = ctr(kd.copyOf(16), mac, p.copyOfRange(COMMIT_OFF + COMMIT_LEN, p.size - RMAC_LEN))
         if (!MessageDigest.isEqual(hmac(kd.copyOfRange(16, 32), p.copyOf(TAG_LEN), pt1).copyOf(RMAC_LEN), mac)) return null
@@ -182,7 +211,7 @@ object LibreTag {
     /** A [WifiPacket] (j = 4) or [BlePacket] (j = 5..8) that belongs to report n, else null. */
     fun openExtra(viewE: ByteArray, n: Long, j: Int, p: ByteArray): Any? {
         if (p.size < TAG_LEN || !MessageDigest.isEqual(p.copyOf(TAG_LEN), reportTag(viewE, n, j))) return null
-        if (j == J_WIFI && (p.size == REPORT_P_LEN || p.size == REPORT_P_LEN_STEALTH)) {
+        if (j == J_WIFI && (p.size == WIFI_P_LEN || p.size == WIFI_P_LEN_STEALTH)) {
             val pt = open(reportKd(viewE, n, j), p) ?: return null
             return if ((pt[0].toInt() and 0xFF) == TYPE_WIFI) WifiPacket.decode(pt) else null
         }
@@ -236,9 +265,19 @@ object LibreTag {
     private fun cmdSuffix(n: Long, k: Int): ByteArray = if (k == 0) u32(n) else u32(n) + u16(k)
 
     fun commandTag(cmdE: ByteArray, n: Long, k: Int = 0): ByteArray =
-        hmac(cmdE, "LT2-cx".toByteArray(), cmdSuffix(n, k)).copyOf(TAG_LEN)
+        hmac(cmdE, "LT3-cx".toByteArray(), cmdSuffix(n, k)).copyOf(TAG_LEN)
 
-    private fun commandKd(cmdE: ByteArray, n: Long, k: Int) = hmac(cmdE, "LT2-c".toByteArray(), cmdSuffix(n, k))
+    private fun commandKd(cmdE: ByteArray, n: Long, k: Int) = hmac(cmdE, "LT3-c".toByteArray(), cmdSuffix(n, k))
+
+    /** cmd_fp = SHA-256("LT3-cfp" || pt17)[0]: with the full cmd_seq what a report confirms (byte 38). */
+    fun commandFp(pt: ByteArray): Int =
+        MessageDigest.getInstance("SHA-256").run { update("LT3-cfp".toByteArray()); update(pt); digest()[0].toInt() and 0xFF }
+
+    /** sched_cfg (bytes 35..36, u16 LE): bits 0..10 interval_min, bits 11..15 report_every. */
+    fun schedCfgEncode(intervalMin: Int, reportEvery: Int): Int =
+        (intervalMin.coerceIn(0, 2047) and 0x07FF) or ((reportEvery.coerceIn(0, 31) and 0x1F) shl 11)
+
+    fun schedCfgDecode(v: Int): Pair<Int, Int> = (v and 0x07FF) to ((v shr 11) and 0x1F)
 
     fun sealCommand(cmdE: ByteArray, n: Long, cmd: Command, k: Int = 0): ByteArray =
         seal(commandKd(cmdE, n, k), commandTag(cmdE, n, k), cmd.encode())
@@ -308,7 +347,7 @@ data class LastFix(val time: Long, val lat: Double, val lon: Double)
 /** A repeater near the tracker: first two bytes of its public key (hex) and an SNR in dB. */
 data class Neighbour(val hash: String, val snrDb: Double)
 
-/** LT2 report plaintext (PROTOCOL.md 2). Without [hasFix] the position is the last fix (if [fixTime] > 0). */
+/** LT3 report plaintext, 46 B (PROTOCOL.md 2). Without [hasFix] the position is the last fix (if [fixTime] > 0). */
 data class Report(
     val hasFix: Boolean,
     val fixTime: Long,
@@ -318,6 +357,7 @@ data class Report(
     val batteryPct: Int?,
     val mode: Mode,
     val cmdAck: Boolean,
+    /** the full 8-bit cmd_seq of the last command the tag executed (byte 37) */
     val cmdSeq: Int,
     val lowBatt: Boolean,
     val nbTotal: Int,
@@ -329,8 +369,34 @@ data class Report(
     val quietOwner: Boolean = false,
     /** 0.7: with [quiet] and not [quietOwner], the tag is parked (has not moved for a few reports) */
     val parked: Boolean = false,
-    /** 0.10.0 (SYNC): the tag's schedule anchor when it built this report was report n - 1 */
-    val sync: Boolean = false,
+    /** cmd_fp of that command's plaintext (byte 38, [LibreTag.commandFp]) */
+    val cmdFp: Int = 0,
+    /** flags bit 7: the tag WILL flood if this hello or routed copy is not ACKed */
+    val mustFlood: Boolean = false,
+    /** byte 2 bits 4..5: [LibreTag.LINK_FAR], [LibreTag.LINK_NEAR] or [LibreTag.LINK_ROUTED] */
+    val link: Int = LibreTag.LINK_FAR,
+    /** byte 2 bit 6: the tag still listens on a previous schedule grid */
+    val prevActive: Boolean = false,
+    /** byte 2 bit 7: the tag's anchor grid runs an older interval / report_every than its config */
+    val schedMismatch: Boolean = false,
+    /** bytes 33..34: 0 no anchor, 1..65534 exactly n - n_a, 65535 stale */
+    val anchorDelta: Int = 0,
+    /** bytes 35..36 (sched_cfg): the tag's IDLE wake-up interval in minutes, 0 = not stated */
+    val schedIntervalMin: Int = 0,
+    /** bytes 35..36 (sched_cfg): report_every, 0 = not stated */
+    val schedReportEvery: Int = 0,
+    /** byte 39: hold left in 15 min units, null = none (guarded, hold 0 or not NEAR) */
+    val holdLeftQ: Int? = null,
+    /** byte 40: listening at checks in s (0 = off), null = unknown */
+    val checkS: Int? = null,
+    /** byte 42 bits 0..3: IDLE fallback floods left in 24 h */
+    val idleFloodsLeft: Int = 0,
+    /** byte 42 bits 4..5: the scope ladder level */
+    val floodLvl: Int = 0,
+    /** byte 43 bits 0..3: the tag's current hold in units of 3 h */
+    val holdCfg: Int = 0,
+    /** byte 43 bits 4..5: ack_patience, 0 unknown */
+    val ackPatience: Int = 0,
     /** seconds to the next wake-up that transmits (30 s / 15 min steps), null = not stated */
     val nextInS: Long? = null,
     /** charge used since the last full charge, lower bound in mAh (10 mAh steps), null = not counted */
@@ -339,12 +405,11 @@ data class Report(
     val ble: BleSummary? = null,
     /** Wi-Fi layout (bytes 16..30), at most 1 neighbour then */
     val wifi: WifiFields? = null,
-    /** 0.9.4: the first report since a boot (byte 2 bit 2) */
+    /** the first report since a boot (byte 2 bit 2) */
     val boot: Boolean = false,
-    /** 0.9.4, with [boot] and without a fix: the reset cause word (none, pin, power, soft, debug, brownout,
-     *  watchdog, crash), from byte 14; null with a fix or in the Wi-Fi seed2 layout */
+    /** with [boot]: the reset cause word (none, pin, power, soft, debug, brownout, watchdog, crash), from byte 41 */
     val bootCause: String? = null,
-    /** 0.9.4, as [bootCause]: resets in a row, capped at 31 */
+    /** as [bootCause]: resets in a row, capped at 31 */
     val bootResets: Int? = null,
 ) {
     val lastFix: LastFix? get() = if (!hasFix && fixTime > 0) LastFix(fixTime, lat, lon) else null
@@ -389,9 +454,10 @@ data class Report(
                 tail2Rssi = if (tail2L) LibreTag.qRssi(u(30)) else -95,
             ) else null
             val ble = if (bleL) BleSummary(u(28), u(29), if (u(30) == 0) null else pt[30].toInt()) else null
-            // 0.9.4: a boot report without a fix carries the reset information in byte 14
             val boot = modeB and LibreTag.M_BOOT != 0
-            val bootInfo = boot && flags and LibreTag.F_HAS_FIX == 0 && !seed2
+            // byte 41 carries the reset information in every BOOT report (also with a fix)
+            val bootInfo = u(41)
+            val (schedIv, schedRe) = LibreTag.schedCfgDecode(u(35) or (u(36) shl 8))
             val nbs = (0 until minOf((counts shr 4) and 0x07, maxNb)).map { i ->
                 val o = 16 + 3 * i
                 Neighbour(LibreTag.bytesToHex(pt.copyOfRange(o, o + 2)), pt[o + 2] / 4.0)
@@ -401,11 +467,12 @@ data class Report(
                 fixTime = t,
                 lat = if (t != 0L) s24(8) * 90.0 / (1 shl 23) else 0.0,
                 lon = if (t != 0L) s24(11) * 180.0 / (1 shl 23) else 0.0,
-                haccM = if (hacc == 255 || seed2 || bootInfo) null else hacc,
+                haccM = if (hacc == 255 || seed2) null else hacc,
                 batteryPct = if (batt == 255) null else batt,
                 mode = Mode.entries.getOrElse(modeB and LibreTag.M_MODE) { Mode.IDLE },
                 cmdAck = flags and LibreTag.F_CMD_ACK != 0,
-                cmdSeq = modeB shr 4,
+                cmdSeq = u(37),
+                cmdFp = u(38),
                 lowBatt = flags and LibreTag.F_LOW_BATT != 0,
                 nbTotal = counts and 0x0F,
                 nbDiscover = flags and LibreTag.F_NB_DISCOVER != 0,
@@ -413,23 +480,38 @@ data class Report(
                 quiet = flags and LibreTag.F_QUIET != 0,
                 quietOwner = flags and LibreTag.F_QUIET_OWNER != 0,
                 parked = modeB and LibreTag.M_PARKED != 0,
-                sync = flags and LibreTag.F_SYNC != 0,
+                mustFlood = flags and LibreTag.F_MUST_FLOOD != 0,
+                link = (modeB and LibreTag.M_LINK_MASK) shr LibreTag.M_LINK_SHIFT,
+                prevActive = modeB and LibreTag.M_PREV_ACTIVE != 0,
+                schedMismatch = modeB and LibreTag.M_SCHED_MISMATCH != 0,
+                anchorDelta = u(33) or (u(34) shl 8),
+                schedIntervalMin = schedIv,
+                schedReportEvery = schedRe,
+                holdLeftQ = u(39).takeIf { it != LibreTag.HOLD_LEFT_NONE },
+                checkS = u(40).takeIf { it != LibreTag.CHECK_S_UNKNOWN },
+                idleFloodsLeft = u(42) and 0x0F,
+                floodLvl = (u(42) shr 4) and 0x03,
+                holdCfg = u(43) and 0x0F,
+                ackPatience = (u(43) shr 4) and 0x03,
                 nextInS = LibreTag.nextInDecode(u(31)),
                 energyMah = LibreTag.energyDecode(u(32)),
                 ble = ble,
                 wifi = wifi,
                 boot = boot,
-                bootCause = if (bootInfo) LibreTag.BOOT_CAUSES[hacc and 0x07] else null,
-                bootResets = if (bootInfo) hacc shr 3 else null,
+                bootCause = if (boot) LibreTag.BOOT_CAUSES[bootInfo and 0x07] else null,
+                bootResets = if (boot) bootInfo shr 3 else null,
             )
         }
     }
 }
 
-/** LT2 command plaintext (PROTOCOL.md 3). */
+/** LT3 command plaintext (PROTOCOL.md 3). */
 data class Command(val seq: Int, val op: Int, val args: ByteArray = ByteArray(0)) {
     fun encode(): ByteArray =
         byteArrayOf(LibreTag.TYPE_COMMAND.toByte(), seq.toByte(), op.toByte()) + args.copyOf(14)
+
+    /** cmd_fp of this command's plaintext: what a report that confirms it carries in byte 38. */
+    fun fp(): Int = LibreTag.commandFp(encode())
 
     companion object {
         const val OP_SET_MODE = 1
@@ -638,7 +720,7 @@ class WifiPacket(val apCount: Int, val seed: ByteArray, val seedRssi: Int, val t
 
     companion object {
         fun decode(pt: ByteArray): WifiPacket? {
-            if ((pt.size != LibreTag.REPORT_PT_LEN && pt.size != LibreTag.REPORT_PT_LEN_STEALTH) ||
+            if ((pt.size != LibreTag.WIFI_PT_LEN && pt.size != LibreTag.WIFI_PT_LEN_STEALTH) ||
                 (pt[0].toInt() and 0xFF) != LibreTag.TYPE_WIFI) return null
             val tails = (0 until 6).mapNotNull { i ->
                 val o = 9 + 4 * i

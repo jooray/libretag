@@ -24,7 +24,8 @@ import java.security.SecureRandom
  * a [WakeRequest] waits, this phone advertises the wake advert ([BleConsole.wakePayload]), one
  * legacy, non-connectable advertising set per tag with a fresh salt each time the set starts. The
  * tag scans at every wake-up; seeing the advert it opens its console window and advertises it
- * (type 0x25), which the console scan recognises. Then the set stops, the screen that is open
+ * (type 0x35, reason WAKE, bound to the wake advert's salt), which the console scan recognises with the
+ * salts kept here ([wakeSalts]). Then the set stops, the screen that is open
  * connects ([app.libretag.ui.BleConsoleHelper]), and without one a notification offers it.
  *
  * The n-bound BLE_CONSOLE command ([BleCommandBeacon]) and the mesh routes run alongside; this
@@ -45,6 +46,15 @@ class BleWakeBeacon(private val app: LibreTagApp) {
     private var scanHeld = false
     /** screens with a [app.libretag.ui.BleConsoleHelper] in front; without one an answer is a notification */
     @Volatile var screens = 0
+    /** the wake salts this phone advertised per tag, newest last: a WAKE-reason console advert is bound to one (LT3) */
+    private val sentSalts = HashMap<String, List<ByteArray>>()
+
+    /** The wake salts advertised for tag [id] (the last [SALTS_KEPT]), to check a console advert opened by one. */
+    fun wakeSalts(id: String): List<ByteArray> = synchronized(sentSalts) { sentSalts[id].orEmpty() }
+
+    private fun rememberSalt(id: String, salt: ByteArray) = synchronized(sentSalts) {
+        sentSalts[id] = (sentSalts[id].orEmpty() + salt).takeLast(SALTS_KEPT)
+    }
 
     fun waiting(id: String): WakeRequest? = _requests.value[id]?.takeIf { it.waiting }
     fun answered(id: String): Boolean = _requests.value[id]?.answeredAt != null
@@ -124,7 +134,8 @@ class BleWakeBeacon(private val app: LibreTagApp) {
         val t = app.store.get(id) ?: return
         val key = app.consoleFor(t)?.usbKey ?: return
         val adv = BleCommandBeacon.adapter(app)?.bluetoothLeAdvertiser ?: return
-        val salt = ByteArray(6).also { random.nextBytes(it) }
+        val salt = ByteArray(BleConsole.SALT_LEN).also { random.nextBytes(it) }
+        rememberSalt(id, salt)
         val params = AdvertisingSetParameters.Builder()
             .setLegacyMode(true)
             .setConnectable(false)
@@ -165,5 +176,7 @@ class BleWakeBeacon(private val app: LibreTagApp) {
         private const val POLL_MS = 60_000L
         /** Bluetooth off or no permission: look again this soon */
         private const val RETRY_MS = 30_000L
+        /** wake salts kept per tag: the tag may answer an advert of an earlier set start */
+        const val SALTS_KEPT = 8
     }
 }

@@ -2,6 +2,30 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.0: LT3 wire format
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.0 |
+| Android app | 0.17.0 |
+| Android bridge ("Nostr bridge") | 0.7.0 |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.8.0 |
+| Web app | 0.6.0 |
+| ZephCore bridge node | patch 0075 |
+
+A breaking release: every part has to be updated together. Paired tags keep their keys across the firmware update.
+
+- **LT3 reports:** 61 B on air (four AES blocks), an 8 B MAC and a 4 B mailbox key commitment. History records (58 B), Wi-Fi packets (45 B) and Bluetooth packets (141 B) each have their own length. All wire labels are `LT3-*`; the root key labels stay, so keys and backups carry over.
+- **Exact state in every report:** `anchor_delta`, the tag's `sched_cfg`, `SCHED_MISMATCH`, `MUST_FLOOD`, link, remaining hold, check time and flood budget. The apps take the schedule from `anchor_delta` instead of guessing from gaps, and sync interval, check time and hold from the report.
+- **Commands:** the full 8-bit `cmd_seq` and a 1 B `cmd_fp` confirm a command; the tag deduplicates on both.
+- **`KEEP_ANCHOR` without a firmware gate;** the tag predicts the app's rule when it announces its next report.
+- **Bluetooth console:** console advert `0x35` with a reason and, after a wake request, bound to the phone's salt; wake advert `0x36` with an operation byte.
+- **Nostr:** kinds 4244 and 38244 carry and require `["v", "3"]`. Bridges forward 61, 45 and 141 B packets and lock keys, send receipts and detect answers only for reports.
+- **Formal model and proofs (`formal/`):** 21 scenarios, 512 fault histories and the Lean theorem `lt3_schedule_sound` (0 `sorry`). The model found three app gaps, fixed in the Android app and the web app: a report with `MUST_FLOOD` becomes the schedule candidate, the exact schedule is hidden once the announced report is half an interval overdue, and a second phone's ACK note makes the report a candidate.
+- **No backward compatibility code:** bridges start with a fresh ledger or state, the Python bridge refuses retired config keys, old migrations and version branches are gone. The tracker keeps its state migrations, so pairing survives.
+
+Release notes: `docs/release-notes/app-0.17.0.md`.
+
 ## 0.16.4: KEEP_ANCHOR bit, formal protocol verification, and cross-implementation parity
 
 | Part | Version |

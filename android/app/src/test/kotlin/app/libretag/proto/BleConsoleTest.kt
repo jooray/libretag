@@ -28,17 +28,60 @@ class BleConsoleTest {
     @Test fun advert() {
         for (e in v["adv"]!!.jsonArray) {
             val o = e.jsonObject
-            val p = BleConsole.adv(usbKey, salt, o["left_s"]!!.jsonPrimitive.int)
+            val p = BleConsole.adv(usbKey, salt, o["left_s"]!!.jsonPrimitive.int, o["reason"]!!.jsonPrimitive.int)
             assertArrayEquals(h(o, "payload"), p)
+            assertEquals(15, p.size)
+            assertEquals(0x35, p[0].toInt())
             assertTrue(BleConsole.advMatch(usbKey, p))
             assertTrue(BleConsole.isConsoleAdvert(p))
+            assertEquals(BleConsole.REASON_BOOT, BleConsole.reason(p))
+            assertArrayEquals(salt, BleConsole.salt(p))
             assertFalse(BleConsole.advMatch(ByteArray(32), p))
-            val bad = p.copyOf().also { it[3] = (it[3].toInt() xor 1).toByte() }
-            assertFalse(BleConsole.advMatch(usbKey, bad))
-            assertFalse(BleConsole.advMatch(usbKey, p.copyOf(13)))
+            // salt, left (authenticated under the tag) and the tag itself
+            for (i in listOf(2, 3, 14)) assertFalse(BleConsole.advMatch(usbKey, p.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }))
+            assertFalse(BleConsole.advMatch(usbKey, p.copyOf(14)))
+            assertFalse(BleConsole.advMatch(usbKey, p + ByteArray(1)))
+            // another reason under the same tag, or a reserved flag bit: refused
+            assertFalse(BleConsole.advMatch(usbKey, p.copyOf().also { it[1] = BleConsole.REASON_CMD.toByte() }))
+            assertFalse(BleConsole.advMatch(usbKey, p.copyOf().also { it[1] = 0x04 }))
         }
+        assertArrayEquals(h(v, "adv_tag"), BleConsole.advTag(usbKey, 0, BleConsole.left(180), salt))
+        // the AD structure on air: 19 B, `12 ff ff ff 35 …`
+        val ad = h(v, "adv_ad")
+        assertEquals("12ffffff35", LibreTag.bytesToHex(ad.copyOf(5)))
+        assertArrayEquals(BleConsole.adv(usbKey, salt, 180), ad.copyOfRange(4, ad.size))
         assertEquals(360, BleConsole.leftSeconds(BleConsole.adv(usbKey, salt, 359)))
         assertEquals(510, BleConsole.leftSeconds(BleConsole.adv(usbKey, salt, 600)))
+    }
+
+    /** LT3: a console window the phone's wake advert opened is bound to that advert's wake_salt. */
+    @Test fun wakeReasonAdvert() {
+        val o = v["adv_wake"]!!.jsonObject
+        val ws = h(o, "wake_salt")
+        val p = BleConsole.adv(usbKey, salt, o["left_s"]!!.jsonPrimitive.int, BleConsole.REASON_WAKE, ws)
+        assertArrayEquals(h(o, "payload"), p)
+        assertEquals(BleConsole.REASON_WAKE, BleConsole.reason(p))
+        assertTrue(BleConsole.advMatch(usbKey, p, ws))
+        // without the wake salt, or with another one (another phone's, or a replay against a new challenge): no
+        assertFalse(BleConsole.advMatch(usbKey, p))
+        assertFalse(BleConsole.advMatch(usbKey, p, ByteArray(6)))
+        assertFalse(BleConsole.advMatch(usbKey, p, ws.copyOf(5)))
+        // the scanner tries the salts the phone advertised for each tag
+        val other = Keys(ByteArray(32) { 9 }).usbKey
+        val keys = listOf("a" to other, "b" to usbKey)
+        assertEquals("b", app.libretag.ble.BleConsoleScanner.matchTag(p, keys) { if (it == "b") listOf(ByteArray(6), ws) else emptyList() })
+        assertNull(app.libretag.ble.BleConsoleScanner.matchTag(p, keys) { if (it == "a") listOf(ws) else listOf(ByteArray(6)) })
+        assertNull(app.libretag.ble.BleConsoleScanner.matchTag(p, keys) { emptyList() })
+        // a boot advert needs no salt
+        val boot = h(v["adv"]!!.jsonArray[0].jsonObject, "payload")
+        assertEquals("b", app.libretag.ble.BleConsoleScanner.matchTag(boot, keys) { emptyList() })
+        assertNull(app.libretag.ble.BleConsoleScanner.matchTag(boot.copyOf(14), keys) { emptyList() })
+        // the other reasons (command, local) match like a boot advert
+        for (r in listOf(BleConsole.REASON_CMD, BleConsole.REASON_LOCAL)) {
+            val q = BleConsole.adv(usbKey, salt, 180, r)
+            assertTrue(BleConsole.advMatch(usbKey, q))
+            assertEquals("b", app.libretag.ble.BleConsoleScanner.matchTag(q, keys) { emptyList() })
+        }
     }
 
     @Test fun matchAmongSeveralTags() {
@@ -114,26 +157,33 @@ class BleConsoleTest {
         }
     }
 
-    /** The wake advert (firmware 0.9.5) from fixed bytes, checked against HMAC-SHA256 computed here. */
+    /** The LT3 wake advert from fixed bytes, checked against HMAC-SHA256 computed here. */
     @Test fun wakeAdvert() {
         val key = ByteArray(32) { (it * 7 + 1).toByte() }
-        val wakeSalt = byteArrayOf(0x10, 0x21, 0x32, 0x43, 0x54, 0x65)
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256")) }
-            .doFinal("LT2-bcon-wake".toByteArray() + wakeSalt)
-        val p = BleConsole.wakePayload(key, wakeSalt)
-        assertEquals(13, p.size)
-        assertEquals(0x26, p[0].toInt())
-        assertArrayEquals(wakeSalt, p.copyOfRange(1, 7))
-        assertArrayEquals(mac.copyOf(6), p.copyOfRange(7, 13))
-        assertTrue(BleConsole.wakeMatch(key, p))
-        assertFalse(BleConsole.wakeMatch(usbKey, p))
-        assertFalse(BleConsole.wakeMatch(key, p.copyOf().also { it[2] = (it[2].toInt() xor 1).toByte() }))
-        // not a console advert: the phone's own scan ignores it
-        assertFalse(BleConsole.isConsoleAdvert(p))
-        val ad = BleConsole.wakeAd(key, wakeSalt)
-        assertEquals("10ffffff", LibreTag.bytesToHex(ad.copyOf(4)))
-        assertArrayEquals(p, ad.copyOfRange(4, ad.size))
-        assertEquals(17, ad.size)
+        val wakeSalt = byteArrayOf(0x10, 0x11, 0x32, 0x43, 0x54, 0x65)
+        for (op in listOf(BleConsole.WAKE_OP_CONSOLE, BleConsole.WAKE_OP_HERE)) {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256")) }
+                .doFinal("LT3-bcon-wake".toByteArray() + byteArrayOf(op.toByte()) + wakeSalt)
+            val p = BleConsole.wakePayload(key, wakeSalt, op)
+            assertEquals(14, p.size)
+            assertEquals(0x36, p[0].toInt())
+            assertEquals(op, p[1].toInt())
+            assertArrayEquals(wakeSalt, p.copyOfRange(2, 8))
+            assertArrayEquals(mac.copyOf(6), p.copyOfRange(8, 14))
+            assertTrue(BleConsole.wakeMatch(key, p))
+            assertFalse(BleConsole.wakeMatch(usbKey, p))
+            assertFalse(BleConsole.wakeMatch(key, p.copyOf().also { it[2] = (it[2].toInt() xor 1).toByte() }))
+            // the op is under the tag
+            assertFalse(BleConsole.wakeMatch(key, p.copyOf().also { it[1] = (1 - op).toByte() }))
+            // not a console advert: the phone's own scan ignores it
+            assertFalse(BleConsole.isConsoleAdvert(p))
+            val ad = BleConsole.wakeAd(key, wakeSalt, op)
+            assertEquals("11ffffff36", LibreTag.bytesToHex(ad.copyOf(5)))
+            assertArrayEquals(p, ad.copyOfRange(4, ad.size))
+            assertEquals(18, ad.size)
+        }
+        // only op 0 and 1
+        assertFalse(BleConsole.wakeMatch(key, BleConsole.wakePayload(key, wakeSalt, 2)))
     }
 
     /** The wake advert against the shared `bcon_wake` vectors (Python reference, C core), usb_key of k0. */

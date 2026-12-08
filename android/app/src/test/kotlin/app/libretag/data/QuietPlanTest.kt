@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,10 +23,10 @@ class QuietPlanTest {
 
     private fun pos(n: Long, agoMs: Long, j: Int = 9, via: String = "nostr", fix: Boolean = true, lat: Double = 48.70, lon: Double = 21.25,
                     mode: String = "IDLE", nextInS: Long? = 3 * 3600L, cmdAck: Boolean = false, cmdSeq: Int = 0, lowBatt: Boolean = false,
-                    battery: Int? = 80, nodeDirect: Boolean = false, boot: Boolean = false) = Position(
+                    battery: Int? = 80, nodeDirect: Boolean = false, boot: Boolean = false, anchorDelta: Int = 0) = Position(
         fixTime = 0, receivedAt = now - agoMs, hasFix = fix, lat = lat, lon = lon, altM = 0, battery = battery, mode = mode,
         hops = null, snrDb = 0.0, via = via, n = n, haccM = 6, nextInS = nextInS, j = j, cmdAck = cmdAck, cmdSeq = cmdSeq,
-        lowBatt = lowBatt, nodeDirect = nodeDirect, boot = boot)
+        lowBatt = lowBatt, nodeDirect = nodeDirect, boot = boot, anchorDelta = anchorDelta)
 
     private fun tag(vararg p: Position, ack: AckRec? = null) = Tracker(name = "Car", keyHex = "00", positions = p.toList(),
         lastN = p.maxOf { it.n }, intervalMin = 60, reportEvery = 3, lastAck = ack)
@@ -78,80 +79,156 @@ class QuietPlanTest {
         val cand = CheckPlan(101, now - h, 60, listOf(2 * 3600L), vias = listOf("11223344"))
         val prev = pos(100, h, j = 0, lat = 48.7000)
         val cur = pos(101, 0, j = 9, lat = 48.7001)
-        val t = tag(prev, cur).copy(firmware = "0.10.7", anchor = AnchorState(a = grid, cands = emptyList(), lastN = 100, known = true))
-        assertTrue(QuietPlan.shouldKeepAnchor(t, 9, cur, prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(firmware = "0.10.6"), 9, cur, prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(firmware = null), 9, cur, prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t, 0, cur.copy(j = 0), prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur, prev, now, hold = 0))
-        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(lat = 48.75), prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(boot = true), prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(t0 = now - 13 * h))), 9, cur, prev, now, hold = 4))
-        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(vias = emptyList()))), 9, cur, prev, now, hold = 4))
+        val t = tag(prev, cur).copy(anchor = AnchorState(a = grid, cands = emptyList(), lastN = 100, known = true))
+        assertTrue(QuietPlan.shouldKeepAnchor(t, 9, cur, now))
+        // LT3: no firmware gate any more, every LT3 tag takes the bit
+        assertTrue(QuietPlan.shouldKeepAnchor(t.copy(firmware = null), 9, cur, now))
+        assertTrue(QuietPlan.shouldKeepAnchor(t, QuietMesh.J_ROUTED, cur.copy(j = QuietMesh.J_ROUTED), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 0, cur.copy(j = 0), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 10, cur.copy(j = 10), now))
+        // the tag says it floods without an ACK, or its grid runs an old config: move the anchor
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(mustFlood = true), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(schedMismatch = true), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(boot = true), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(t0 = now - 7 * h))), 9, cur, now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = grid.copy(vias = emptyList()))), 9, cur, now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(known = false)), 9, cur, now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = t.anchor.copy(a = null)), 9, cur, now))
+        // never on CMD_ACK, a non-IDLE mode, or when a 24 h next_in would push the anchor past 20 h
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(cmdAck = true), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(mode = "TRACK"), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(mode = "LOST"), now))
+        assertFalse(QuietPlan.shouldKeepAnchor(t, 9, cur.copy(nextInS = 24 * 3600), now))
+        // Audit 2.1 C & D: refreshAnchorVias switches viaN and vias atomically to the latest hello (matching sk_n) without moving n or t0
+        val refreshed = QuietPlan.refreshAnchorVias(t.anchor, 101L, "deadbeef")
+        assertEquals(100L, refreshed.a?.n)
+        assertEquals(101L, refreshed.a?.signingN)
+        assertEquals(listOf("deadbeef"), refreshed.a?.vias)
+        val sameN = QuietPlan.refreshAnchorVias(refreshed, 101L, "cafebabe")
+        assertEquals(listOf("deadbeef", "cafebabe"), sameN.a?.vias)
         // Honest schedule display: with an unconfirmed candidate, checkPlan is null & scheduleUnknown is true, while sendGrids still keeps both
         val ambig = t.copy(anchor = AnchorState(a = grid, cands = listOf(cand), lastN = 101, known = true))
-        assertFalse(QuietPlan.shouldKeepAnchor(ambig, 9, cur, prev, now, hold = 4))
         assertNull(Status.checkPlan(ambig, now))
         assertTrue(Status.scheduleUnknown(ambig, now))
         assertEquals(listOf(100L, 101L), Status.sendGrids(ambig, now).map { it.n })
         assertNotNull(Status.checkPlan(t, now))
         assertFalse(Status.scheduleUnknown(t, now))
+        // the shown schedule expires once the announced report is overdue by more than half an interval
+        // (a missed flood may have moved the anchor); sends (BLE beacon, scan wake-ups) keep the grid
+        val nextAt = Status.nextAt(t, now)!!
+        assertNotNull(Status.checkPlan(t, nextAt + 30 * min))
+        assertNull(Status.checkPlan(t, nextAt + 30 * min + 1))
+        assertTrue(Status.scheduleUnknown(t, nextAt + 30 * min + 1))
+        assertNotNull(Status.gridPlan(t, nextAt + 30 * min + 1))
 
-        // Post-report ordering regression test:
-        // 1) After a 12 h refresh puts n=22 in cands, report n=23 with SYNC=true clears cands first,
-        //    so KEEP_ANCHOR immediately reactivates (no infinite candidate churn!).
+        // Post-report ordering: after a live ACK puts n=22 in cands, report n=23 with anchor_delta 1 confirms it
+        // before KEEP_ANCHOR is decided, so KEEP_ANCHOR is possible right away (no candidate churn)
         val gridFn = { gn: Long, gt: Long -> CheckPlan(gn, gt, 60, listOf(3600L)) }
-        var anc = AnchorState(a = CheckPlan(10, now - 13 * h, 60, listOf(3600L), vias = listOf("aa")),
+        val anc = AnchorState(a = CheckPlan(10, now - 13 * h, 60, listOf(3600L), vias = listOf("aa")),
             cands = listOf(CheckPlan(22, now - h, 60, listOf(3600L), vias = listOf("bb"))), lastN = 22, known = true)
-        val post23 = QuietPlan.anchorAfter(anc, 23, 9, now, sync = true, liveAck = false, still = true, dueInGap = false, x = "cc", grid = gridFn)
+        val post23 = QuietPlan.anchorAfter(anc, 23, 9, now, anchorDelta = 1, liveAck = false, schedMismatch = false, x = "cc", grid = gridFn)
         assertEquals(22L, post23.a?.n)
         assertTrue(post23.cands.isEmpty())
-        assertTrue(QuietPlan.shouldKeepAnchor(t.copy(anchor = post23), 9, cur.copy(n = 23), prev, now, hold = 4))
-        // 2) On a gap (n > m+2), post-report sets known=false FIRST, so KEEP_ANCHOR is false and re-anchoring heals!
-        val postGap = QuietPlan.anchorAfter(post23, 26, 9, now + 3 * h, sync = false, liveAck = false, still = true, dueInGap = false, x = "dd", grid = gridFn)
+        assertTrue(QuietPlan.shouldKeepAnchor(t.copy(anchor = post23), 9, cur.copy(n = 23), now))
+        // anchor_delta naming a report the app never got: unknown, KEEP_ANCHOR off so the live ACK re-anchors
+        val postGap = QuietPlan.anchorAfter(post23, 26, 9, now + 3 * h, anchorDelta = 2, liveAck = false, schedMismatch = false, x = "dd", grid = gridFn)
         assertFalse(postGap.known)
-        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = postGap), 9, cur.copy(n = 26), prev, now + 3 * h, hold = 4))
+        assertFalse(QuietPlan.shouldKeepAnchor(t.copy(anchor = postGap), 9, cur.copy(n = 26), now + 3 * h))
+        // after a gap anchor_delta still names the grid exactly: A stays 22, known
+        val postGap2 = QuietPlan.anchorAfter(post23, 26, 9, now + 3 * h, anchorDelta = 4, liveAck = false, schedMismatch = false, x = "dd", grid = gridFn)
+        assertEquals(22L, postGap2.a?.n)
+        assertTrue(postGap2.known)
+        // SCHED_MISMATCH: unknown whatever anchor_delta says
+        assertFalse(QuietPlan.anchorAfter(post23, 24, 9, now + h, anchorDelta = 2, liveAck = false, schedMismatch = true, x = null, grid = gridFn).known)
+    }
+
+    /** LT3: an anchor_delta past the anchor's own memory finds its t0 among the reports the app kept. */
+    @Test fun anchorDeltaReachesThePositionsKept() {
+        val gridFn = { gn: Long, gt: Long -> CheckPlan(gn, gt, 60, listOf(3600L)) }
+        val ps = listOf(pos(50, 60 * h, j = 9), pos(51, 57 * h, j = 9, via = "usb"), pos(52, 54 * h, j = 9).copy(approxUntil = now))
+        val seen = QuietPlan.seenOf(ps)
+        assertEquals(mapOf(50L to now - 60 * h), seen)
+        val s = AnchorState(lastN = 99, seen = mapOf(99L to now - h))
+        val a = QuietPlan.anchorAfter(s, 100, 9, now, anchorDelta = 50, liveAck = false, schedMismatch = false, x = "ee", seen = seen, grid = gridFn)
+        assertEquals(50L to now - 60 * h, a.a?.let { it.n to it.t0 })
+        assertTrue(a.known)
+        // without the positions: unknown
+        assertFalse(QuietPlan.anchorAfter(s, 100, 9, now, 50, false, false, "ee", grid = gridFn).known)
+    }
+
+    /** LT3 config sync: sched_cfg, check_s and ack_patience of a report. */
+    @Test fun configFromReport() {
+        val p = pos(5, 0)
+        assertNull(QuietPlan.configFromReport(p))
+        val c = QuietPlan.configFromReport(p.copy(schedIntervalMin = 30, schedReportEvery = 4, checkS = 45, ackPatience = 2))!!
+        assertEquals(QuietPlan.ReportConfig(30, 4, 45, true), c)
+        assertEquals(QuietPlan.ReportConfig(60, 1, null, null), QuietPlan.configFromReport(p.copy(schedIntervalMin = 60, schedReportEvery = 0)))
+        assertEquals(false, QuietPlan.configFromReport(p.copy(schedIntervalMin = 60, schedReportEvery = 1, ackPatience = 1))?.reportAtOnce)
+        // a shared tag knows its interval once a report states it
+        val shared = tag(p).copy(sharedBy = "x", sharedControl = true)
+        assertFalse(shared.intervalKnown)
+        assertTrue(shared.copy(positions = listOf(p.copy(schedIntervalMin = 60, schedReportEvery = 1))).intervalKnown)
     }
 
     // ---------------------------------------------------------------- hygiene (P12)
 
     /** R5: an old report with a matching number does not confirm. */
     @Test fun oldReportDoesNotConfirm() {
-        val p = PendingCommand(0x35, "beep", "", kind = "BEEP", queuedAtN = 40)
-        assertFalse(QuietPlan.confirms(p, 40, newest = true, cmdAck = true, cmdSeq = 5, mode = "IDLE"))   // queued after it
-        assertFalse(QuietPlan.confirms(p, 39, newest = false, cmdAck = true, cmdSeq = 5, mode = "IDLE"))  // late copy
-        assertTrue(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 5, mode = "IDLE"))
-        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 6, mode = "IDLE"))
-        // Lost, Track and Normal also need the mode asked for
-        val lost = p.copy(kind = "LOST")
-        assertFalse(QuietPlan.confirms(lost, 41, true, true, 5, "IDLE"))
-        assertTrue(QuietPlan.confirms(lost, 41, true, true, 5, "LOST"))
-        assertFalse(QuietPlan.confirms(p.copy(kind = "NORMAL"), 41, true, true, 5, "LOST"))
+        val body = app.libretag.proto.Command.buzz(0x35, 5)
+        val p = PendingCommand(0x35, "beep", LibreTag.bytesToHex(body.encode()), kind = "BEEP", queuedAtN = 40)
+        val fp = body.fp()
+        assertFalse(QuietPlan.confirms(p, 40, newest = true, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))   // queued after it
+        assertFalse(QuietPlan.confirms(p, 39, newest = false, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))  // late copy
+        assertTrue(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))
+        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = false, cmdSeq = 0x35, cmdFp = fp))
+        // LT3: all 8 bits of cmd_seq count (the low nibble alone no longer confirms)
+        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x05, cmdFp = fp))
+        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x36, cmdFp = fp))
         // P1.6: delayed report whose radio time precedes queuedAt by more than 15 s must not confirm
         val timed = p.copy(queuedAt = 1_000_000L)
-        assertFalse(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 980_000L))
-        assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 990_000L))
-        assertTrue(QuietPlan.confirms(timed, 41, true, true, 5, "IDLE", receivedAtMs = 1_005_000L))
-        // P1.6: two control-share clients choosing different 8-bit seqs with the same low nibble (0x15 vs 0x25):
-        // mode mismatch blocks false confirmation when Client A sends TRACK and Client B queued LOST
-        val clientBLost = PendingCommand(0x25, "lost", "", kind = "LOST", queuedAt = 1_000_000L, queuedAtN = 40)
-        assertFalse(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x15 and 0x0F, mode = "TRACK", receivedAtMs = 1_005_000L))
-        assertTrue(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x25 and 0x0F, mode = "LOST", receivedAtMs = 1_005_000L))
+        assertFalse(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 980_000L))
+        assertTrue(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 990_000L))
+        assertTrue(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 1_005_000L))
+    }
+
+    /** LT3 cmd_fp: two clients that picked the same cmd_seq for different commands; only the fingerprint tells them apart. */
+    @Test fun cmdFpTellsSameSeqApart() {
+        val lost = app.libretag.proto.Command.setMode(0x45, app.libretag.proto.Mode.LOST)
+        val track = app.libretag.proto.Command.setMode(0x45, app.libretag.proto.Mode.TRACK, 120, 60)
+        assertNotEquals(lost.fp(), track.fp())
+        val clientBLost = PendingCommand(0x45, "lost", LibreTag.bytesToHex(lost.encode()), kind = "LOST", queuedAt = 1_000_000L, queuedAtN = 40)
+        assertEquals(lost.fp(), QuietPlan.pendingFp(clientBLost))
+        // the tag ran client A's TRACK: same seq, other fingerprint, not confirmed
+        assertFalse(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x45, cmdFp = track.fp(), receivedAtMs = 1_005_000L))
+        assertTrue(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x45, cmdFp = lost.fp(), receivedAtMs = 1_005_000L))
+        // a pending command without a readable body never confirms
+        assertNull(QuietPlan.pendingFp(clientBLost.copy(body = "")))
+        assertFalse(QuietPlan.confirms(clientBLost.copy(body = ""), 41, true, true, 0x45, lost.fp(), 1_005_000L))
+        // the fingerprint is SHA-256("LT3-cfp" || pt)[0] (lt2.json `commands`)
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(java.io.File("../../host/tests/vectors/lt2.json").readText())
+        for (c in (v as kotlinx.serialization.json.JsonObject)["commands"]!!.let { it as kotlinx.serialization.json.JsonArray }) {
+            val o = c as kotlinx.serialization.json.JsonObject
+            val pt = LibreTag.hexToBytes((o["pt"] as kotlinx.serialization.json.JsonPrimitive).content)!!
+            assertEquals((o["fp"] as kotlinx.serialization.json.JsonPrimitive).content.toInt(), LibreTag.commandFp(pt))
+        }
     }
 
     /** R6: a restored device does not reuse the tag's last cmd_seq (nor its own previous one). */
     @Test fun restoredDeviceDoesNotReuseTheTagsSeq() {
         val r = java.util.Random(7)
         repeat(500) {
-            // a restored phone counts from 0; the tag's newest report says it last ran seq ...0x1
-            val s = QuietPlan.pickSeq(tagLow = 1, prevSeq = 0) { r.nextInt(it) }
+            // a restored phone counts from 0; the tag's newest report says it last ran seq 0x31
+            val s = QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = 0) { r.nextInt(it) }
             assertTrue(s in 1..255)
-            assertNotEquals(1, s and 0x0F)
-            val s2 = QuietPlan.pickSeq(tagLow = 1, prevSeq = s) { r.nextInt(it) }
-            assertNotEquals(s and 0x0F, s2 and 0x0F)
+            assertNotEquals(0x31, s)
+            val s2 = QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = s) { r.nextInt(it) }
+            assertNotEquals(s, s2)
+            assertNotEquals(0x31, s2)
         }
+        // LT3: only the full 8 bits are avoided, so a seq with the same low nibble is fine
+        assertEquals(0x11, QuietPlan.pickSeq(0x01, 0) { 0x10 })
         // a degenerate random source still ends with a valid choice
-        assertNotEquals(1, QuietPlan.pickSeq(1, 0) { 0 } and 0x0F)
+        assertNotEquals(1, QuietPlan.pickSeq(1, 0) { 0 })
     }
 
     /** R7: an expired Beep posts one notice: expiry is a lifetime check, the notice latch is the command's seq. */
@@ -169,7 +246,7 @@ class QuietPlanTest {
     /** P8: a relay copy then a node copy: the second is a second sighting, offered once; the first never opens again. */
     @Test fun secondSightingOnce() {
         val keys = Keys(ByteArray(32) { it.toByte() })
-        val pt = ByteArray(33).also { it[0] = 0x21 }
+        val pt = ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = LibreTag.TYPE_REPORT.toByte() }
         val n = 300L
         val relayCopy = keys.sealReport(n, 0, pt)
         val nodeCopy = keys.sealReport(n, QuietMesh.J_NEAR, pt)
@@ -188,11 +265,11 @@ class QuietPlanTest {
     @Test fun anchorKeepsGridsAndVias() {
         var built = 0
         val grid = { n: Long, t0: Long -> built++; CheckPlan(n, t0, 60, listOf(3600L)) }
-        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, sync = false, liveAck = false, still = true, dueInGap = false, x = "aa", grid = grid)
+        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, anchorDelta = 0, liveAck = false, schedMismatch = false, x = "aa", grid = grid)
         assertEquals(100L, a.a?.n); assertEquals(listOf("aa"), a.a?.vias)
-        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, false, liveAck = true, still = true, dueInGap = false, x = "bb", grid = grid)
+        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, 1, liveAck = true, schedMismatch = false, x = "bb", grid = grid)
         assertEquals(listOf(101L), a.cands.map { it.n })
-        a = QuietPlan.anchorAfter(a, 102, 9, 6 * h, sync = true, liveAck = true, still = true, dueInGap = false, x = "cc", grid = grid)
+        a = QuietPlan.anchorAfter(a, 102, 9, 6 * h, anchorDelta = 1, liveAck = true, schedMismatch = false, x = "cc", grid = grid)
         assertEquals(101L, a.a?.n); assertEquals(listOf("bb"), a.a?.vias)
         assertEquals(3, built) // the existing grid of 101 was kept, not built again
         assertEquals(101L, QuietPlan.confirmed(a, 101).a?.n)
@@ -200,16 +277,64 @@ class QuietPlanTest {
 
     @Test fun liveAckOnTheSecondSightingAddsTheCandidateAtTheFirstCopy() {
         val grid = { n: Long, t0: Long -> CheckPlan(n, t0, 60, listOf(3600L)) }
-        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, sync = false, liveAck = false, still = true, dueInGap = false, x = "aa", grid = grid)
+        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, anchorDelta = 0, liveAck = false, schedMismatch = false, x = "aa", grid = grid)
         // hello 101 from the node without rx_meta: no ACK, no candidate
-        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, false, liveAck = false, still = true, dueInGap = false, x = "bb", grid = grid)
+        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, 1, liveAck = false, schedMismatch = false, x = "bb", grid = grid)
         assertTrue(a.cands.isEmpty())
         // its relay copy 2 s later gets the live ACK entry: the tag anchors on the hello's time
-        a = QuietPlan.liveAckOnSecond(a, 101, 9, 3 * h + 2_000, sync = false, grid = grid)
+        a = QuietPlan.liveAckOnSecond(a, 101, 9, 3 * h + 2_000, anchorDelta = 1, schedMismatch = false, grid = grid)
         assertEquals(listOf(101L to 3 * h), a.cands.map { it.n to it.t0 })
         assertEquals(100L, a.a?.n)
         // an older report changes nothing
-        assertEquals(a, QuietPlan.liveAckOnSecond(a, 99, 9, 4 * h, sync = false, grid = grid))
+        assertEquals(a, QuietPlan.liveAckOnSecond(a, 99, 9, 4 * h, anchorDelta = 0, schedMismatch = false, grid = grid))
+    }
+
+    @Test fun foreignAckNoteIsALiveNoteForAnotherEntry() {
+        val own = { e: String -> e == "aaaa" }
+        assertTrue(QuietPlan.foreignAckNote(listOf(listOf("ack", "1"), listOf("y", "x"), listOf("e", "bbbb")), own))
+        assertTrue(QuietPlan.foreignAckNote(listOf(listOf("ack", "2"), listOf("y", "x"), listOf("e", "bbbb"), listOf("via", "v")), own))
+        assertFalse(QuietPlan.foreignAckNote(listOf(listOf("ack", "1"), listOf("y", "x"), listOf("e", "aaaa")), own))
+        // a timed ACK (sent at a slot) never moves the anchor
+        assertFalse(QuietPlan.foreignAckNote(listOf(listOf("ack", "1"), listOf("y", "x"), listOf("e", "bbbb"), listOf("at", "123")), own))
+        // a claim is no ACK note
+        assertFalse(QuietPlan.foreignAckNote(listOf(listOf("y", "x"), listOf("hops", "1")), own))
+        // without e it cannot be shown to be ours: it counts as re-anchoring
+        assertTrue(QuietPlan.foreignAckNote(listOf(listOf("ack", "1"), listOf("y", "x")), own))
+    }
+
+    /** Formal model `foreign_ack_without_own_ack_counterexample`: another controller ACKs hello n, this app did not. */
+    @Test fun foreignAckMakesTheNewestReportTheCandidateAtTheFirstCopy() {
+        val grid = { n: Long, t0: Long -> CheckPlan(n, t0, 60, listOf(3600L)) }
+        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, anchorDelta = 0, liveAck = false, schedMismatch = false, x = "aa", grid = grid)
+        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, 1, liveAck = false, schedMismatch = false, x = "bb", grid = grid)
+        assertEquals(100L, a.a?.n)
+        assertTrue(a.cands.isEmpty())
+        assertTrue(QuietPlan.claimsSchedule(a, 3 * h, 3600, 3600, 3 * h))
+        val f = QuietPlan.onForeignAck(a, 101, "cc", grid)
+        assertEquals(listOf(101L to 3 * h), f.cands.map { it.n to it.t0 })
+        assertEquals(listOf("cc"), f.cands.single().vias)
+        assertEquals(100L, f.a?.n)
+        assertFalse(QuietPlan.claimsSchedule(f, 3 * h, 3600, 3600, 3 * h))
+        // the same as a live ACK on a second sighting (AppAnchor.on_report(n, j, t, live_ack=True))
+        assertEquals(f.cands.map { it.n to it.t0 }, QuietPlan.liveAckOnSecond(a, 101, 9, 3 * h + 5_000, 1, false, grid = grid).cands.map { it.n to it.t0 })
+        // idempotent; not for an older report; not when the anchor is already on n
+        assertSame(f, QuietPlan.onForeignAck(f, 101, "cc", grid))
+        assertSame(a, QuietPlan.onForeignAck(a, 100, "aa", grid))
+        val flooded = QuietPlan.anchorAfter(a, 101, 0, 3 * h + 12_000, 0, liveAck = false, schedMismatch = false, x = "dd", grid = grid)
+        assertSame(flooded, QuietPlan.onForeignAck(flooded, 101, "cc", grid))
+        // report 102 resolves it through anchor_delta
+        val next = QuietPlan.anchorAfter(f, 102, 9, 4 * h, anchorDelta = 1, liveAck = false, schedMismatch = false, x = "ee", grid = grid)
+        assertEquals(101L to 3 * h, next.a?.let { it.n to it.t0 })
+        assertTrue(next.cands.isEmpty())
+    }
+
+    @Test fun mustFloodHelloMakesTheCandidate() {
+        val grid = { n: Long, t0: Long -> CheckPlan(n, t0, 60, listOf(3600L)) }
+        var a = QuietPlan.anchorAfter(AnchorState(), 100, 0, 0, anchorDelta = 0, liveAck = false, schedMismatch = false, x = "aa", grid = grid)
+        a = QuietPlan.anchorAfter(a, 101, 9, 3 * h, 1, liveAck = false, schedMismatch = false, x = "bb", mustFlood = true, grid = grid)
+        assertEquals(100L, a.a?.n)
+        assertEquals(listOf(101L to 3 * h), a.cands.map { it.n to it.t0 })
+        assertEquals(listOf("bb"), a.cands.single().vias)
     }
 
     @Test fun stillNeedsTwoFixes() {
@@ -241,6 +366,11 @@ class QuietPlanTest {
         assertEquals(StatusKind.OK, Status.of(t.copy(alerts = t.alerts), now).kind.let { if (it == StatusKind.LOW_BATTERY) StatusKind.OK else it })
         // hold 0 (guarded): the plain deadline
         assertEquals(base, QuietPlan.silentDeadline(t.copy(lastAck = AckRec(5, now - 4 * h, 0, "near", "nostr")), base, now))
+        // LT3: a hello this phone did not ACK: the hold the tag says it has left (hold_left_q, 15 min units)
+        val other = tag(p.copy(holdLeftQ = 40))
+        assertEquals(now - 4 * h + 10 * h + 3 * h + 30 * min, QuietPlan.silentDeadline(other, base, now))
+        // no hold left stated (255 on air): the plain deadline
+        assertEquals(base, QuietPlan.silentDeadline(tag(p), base, now))
     }
 
     @Test fun farAndRoutedAndViewOnly() {
@@ -359,10 +489,7 @@ class QuietPlanTest {
         assertEquals(Diagnosis.Cause.SCHEDULE_MISMATCH, Diagnosis.of(hello, Status.of(hello, now), DiagContext(), now)?.cause)
     }
 
-    @Test fun dueInGap() {
-        assertTrue(QuietPlan.dueInGap(25 * h, 4, 3 * 3600))
-        assertTrue(QuietPlan.dueInGap(13 * h, 4, 3 * 3600))
-        assertFalse(QuietPlan.dueInGap(6 * h, 4, 3 * 3600))
+    @Test fun slotCountAndTagLen() {
         assertNotNull(QuietPlan.slotCount(60).takeIf { it >= 50 })
         assertEquals(LibreTag.TAG_LEN, 4)
     }

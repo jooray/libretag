@@ -126,7 +126,7 @@ def datagram_from_event(ev: dict, payload: bytes, caps) -> Datagram:
             dg.transport_code = tc
         elif isinstance(tc, str) and len(tc) <= 6:
             try:
-                dg.transport_code = int(tc, 16) if not tc.isdigit() else int(tc)
+                dg.transport_code = int(tc, 16) if not (tc.isascii() and tc.isdigit()) else int(tc)
             except ValueError:
                 pass
         sc = ev.get("scope")

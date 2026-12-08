@@ -1,4 +1,4 @@
-// Quiet mesh (LT2, firmware 0.10.0, PWA 0.5.0): the ACK, schedule anchors and slots, as the web app needs
+// Quiet mesh (LT3, firmware 0.11.0): the ACK, schedule anchors and slots, as the web app needs
 // them. Reference: host/src/libretag/quietmesh.py. Checked against docs/vectors/quiet-mesh-v1.json.
 // PROTOCOL.md 2.6 (anchor, slots), 3.3 (ACK), 4.3 (ACK entries); SPEC.md 3.2.
 import { b64encode, bytesToHex, concatBytes, equalBytes, u16, u32, utf8ToBytes } from './bytes.js';
@@ -9,32 +9,23 @@ export const J_FLOODS = [0, 1, 10];
 export const HOLD_DEFAULT = 4; // 12 h
 export const HOLD_UNIT_S = 3 * 3600;
 export const LIVE_ACK_MAX_AGE_MS = 40_000;
-export const MAX_CANDIDATES = 2;
+/** LT3: the confirmed grid and at most one candidate (the next report's exact anchor_delta resolves it) */
+export const MAX_CANDIDATES = 1;
+/** LT3: exact receive times of the last 64 reports, so any anchor_delta up to 64 finds its t0 */
+export const SEEN_KEEP = 64;
 export const MOVE_M = 300;
-/** Minimum tracker firmware that accepts KEEP_ANCHOR (bit 6 of ACK info). Older firmware rejects bits 6..7. */
-export const KEEP_ANCHOR_MIN_FW = '0.10.7';
-/** Refresh the anchor at least this often (well under the 25 h bridge `via` plausibility window). */
-export const KEEP_ANCHOR_MAX_AGE_MS = 12 * 3600_000;
+/** Refresh the anchor at least this often (6 h; short enough to heal drift and stay well under the 25 h bridge window). */
+export const KEEP_ANCHOR_MAX_AGE_MS = 6 * 3600_000;
+/** Anchor age + next_in must stay below this (20 h) so a 24 h heartbeat cannot push the anchor past the 25 h bridge window. */
+export const KEEP_ANCHOR_BRIDGE_BUDGET_MS = 20 * 3600_000;
 const ascii = utf8ToBytes;
-
-/** True when tracker firmware version string `fw` is at least `min` (e.g. "0.10.7"). */
-export function supportsKeepAnchor(fw, min = KEEP_ANCHOR_MIN_FW) {
-  if (typeof fw !== 'string' || !fw) return false;
-  const parse = (s) => s.replace(/^v/i, '').split('-')[0].split('.').map((x) => parseInt(x, 10));
-  const a = parse(fw), b = parse(min);
-  if (a.some((n) => !Number.isFinite(n)) || b.some((n) => !Number.isFinite(n))) return false;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const d = (a[i] ?? 0) - (b[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return !fw.includes('-');
-}
 
 // ------------------------------------------------------------------ the ACK (PROTOCOL.md 3.3)
 
+/** u32(n) || u16(k), u16(k) also for k = 0 */
 const ck = (n, k) => concatBytes(u32(n), u16(k));
-export const ackKey = (cmdE, n, k) => hm(cmdE, ascii('LT2-a'), ck(n, k));
-export const ackTag = (cmdE, n, k) => hm(cmdE, ascii('LT2-ax'), ck(n, k)).slice(0, TAG_LEN);
+export const ackKey = (cmdE, n, k) => hm(cmdE, ascii('LT3-a'), ck(n, k));
+export const ackTag = (cmdE, n, k) => hm(cmdE, ascii('LT3-ax'), ck(n, k)).slice(0, TAG_LEN);
 
 /** Pa(n, k) = xa || ct || mac, 13 B. info: hold (0..15, units of 3 h) | MORE 0x10 | ROUTED 0x20 | KEEP_ANCHOR 0x40. */
 export function ackSeal(cmdE, n, k, hold = HOLD_DEFAULT, more = false, routed = false, keepAnchor = false) {
@@ -69,9 +60,9 @@ export const holdS = (hold, periodS) => (hold === 0 ? null : Math.max(hold * HOL
 
 // ------------------------------------------------------------------ slots (PROTOCOL.md 2.6)
 
-export const slotKey = (cmdE, nA) => hm(cmdE, ascii('LT2-slot'), u32(nA));
-const slotKd = (ks, k) => hm(ks, ascii('LT2-c'), u16(k));
-export const slotCommandTag = (ks, k) => hm(ks, ascii('LT2-cx'), u16(k)).slice(0, TAG_LEN);
+export const slotKey = (cmdE, nA) => hm(cmdE, ascii('LT3-slot'), u32(nA));
+const slotKd = (ks, k) => hm(ks, ascii('LT3-c'), u16(k));
+export const slotCommandTag = (ks, k) => hm(ks, ascii('LT3-cx'), u16(k)).slice(0, TAG_LEN);
 export const sealSlotCommand = (ks, k, pt) => seal(slotKd(ks, k), slotCommandTag(ks, k), pt);
 
 export async function openSlotCommand(ks, k, pc) {
@@ -83,7 +74,7 @@ export async function openSlotCommand(ks, k, pc) {
 export function slotJitter(ks, i, baseS) {
   const span = Math.floor(baseS / 5);
   if (span === 0) return 0;
-  const h = hm(ks, ascii('LT2-w'), u16(i));
+  const h = hm(ks, ascii('LT3-w'), u16(i));
   return ((h[0] | (h[1] << 8)) % span) - Math.floor(span / 2);
 }
 
@@ -121,52 +112,73 @@ export function commandSlots(offsets, fromK, untilS, lost, max = 12) {
   return out;
 }
 
-// ------------------------------------------------------------------ the app's anchor (R1, R32)
+// ------------------------------------------------------------------ the app's anchor (PROTOCOL.md 2.6, LT3)
 
-/** { a: {n, t0} | null, cands: [{n, t0}], lastN, seen: {n: t0}, known } */
+/** { a: {n, t0, vias?, viaN?} | null, cands: [{n, t0}] (at most one), lastN, seen: {n: t0}, known } */
 export const emptyAnchor = () => ({ a: null, cands: [], lastN: -1, seen: {}, known: true });
 
 const grids = (s) => [...(s.a ? [s.a] : []), ...s.cands];
-function addCand(s, g) {
-  if (s.cands.length >= MAX_CANDIDATES) return { ...s, known: false };
-  return { ...s, cands: [...s.cands, g] };
-}
 
-/** The anchor after report n, copy j, exact time t (ms). Pure: returns the new state (quietmesh.AppAnchor.on_report). */
-export function anchorOnReport(s0, n, j, t, sync, liveAck = false, still = true, dueInGap = false) {
+/**
+ * The anchor after report n, copy j, exact time t (ms; approximate reports are not passed in). Pure: returns the new
+ * state (quietmesh.AppAnchor.on_report). anchorDelta: the report's exact n - n_a (0 none, 65535 stale).
+ * liveAck: the app sent a live ACK WITHOUT KEEP_ANCHOR for this report. schedMismatch: byte 2 bit 7.
+ * mustFlood: MUST_FLOOD of a hello or routed copy. The tag moves its anchor to n either way (by the ACK, which never
+ * keeps the anchor then, or by its flood, which the app may miss), so n becomes the candidate exactly as after a
+ * re-anchoring live ACK (formal model S19).
+ */
+export function anchorOnReport(s0, n, j, t, anchorDelta = 0, liveAck = false, schedMismatch = false, mustFlood = false) {
   const s = { ...emptyAnchor(), ...s0 };
   const flood = J_FLOODS.includes(j);
-  if (n < s.lastN) return s;
+  liveAck = liveAck || (mustFlood && !flood);
+  if (n < s.lastN) return s; // older than the newest: history only
   if (n === s.lastN) {
     // the tag's t0 is its first flood copy: an A already on n keeps its time (copy 10, copy 1)
     if (flood) return { ...s, a: s.a?.n === n ? s.a : { n, t0: t }, cands: [], known: true };
-    if (liveAck && !s.cands.some((c) => c.n === n) && s.a?.n !== n) return addCand(s, { n, t0: s.seen[n] ?? t });
+    if (liveAck && !s.cands.some((c) => c.n === n) && s.a?.n !== n) return { ...s, cands: [{ n, t0: s.seen[n] ?? t }] };
     return s;
   }
-  let r = { ...s };
-  const m = s.lastN;
-  if (sync) {
-    let g = grids(s).find((x) => x.n === n - 1) ?? null;
-    if (!g && s.seen[n - 1] != null) g = { n: n - 1, t0: s.seen[n - 1] };
-    r = { ...r, a: g, cands: [], known: g != null };
-  } else if (m >= 0) {
-    if (n === m + 1) r = { ...r, cands: r.cands.filter((c) => c.n !== m) };
-    else if (n === m + 2) {
-      if (!r.a || r.a.n !== m) r = { ...r, known: false };
-    } else if (n > m + 2) r = { ...r, known: false };
-  }
   const seen = {};
-  for (const [k, v] of Object.entries({ ...r.seen, [n]: t })) if (Number(k) >= n - 8) seen[k] = v;
-  r = { ...r, seen, lastN: n };
+  for (const [k, v] of Object.entries({ ...s.seen, [n]: t })) if (Number(k) >= n - SEEN_KEEP) seen[k] = v;
+  const r = { ...s, seen, lastN: n };
   if (flood) return { ...r, a: { n, t0: t }, cands: [], known: true };
-  if (liveAck) return addCand(r, { n, t0: t });
-  return r;
+  // a hello or routed copy: the tag says exactly which report its grid is on
+  let a = null;
+  if (!schedMismatch && anchorDelta > 0 && anchorDelta < 65535) {
+    const nA = n - anchorDelta;
+    a = grids(s).find((x) => x.n === nA) ?? (seen[nA] != null ? { n: nA, t0: seen[nA] } : null);
+  }
+  const cands = liveAck && a?.n !== n ? [{ n, t0: t }] : [];
+  return { ...r, a, cands, known: a != null };
+}
+
+/**
+ * Another controller's live ACK for report n (its "ack sent" note, PROTOCOL.md 4.3) when this app's own ACK was not
+ * it: the tag re-anchored on n (the note does not say whether KEEP_ANCHOR was set, so it counts as re-anchoring).
+ * Only for the newest report n with the anchor not on n yet: n becomes the single candidate with the time of its
+ * first copy, seen[n], exactly as a second sighting with liveAck. Report n + 1 resolves it through anchor_delta.
+ * Returns s0 itself when nothing changes.
+ */
+export function anchorOnForeignAck(s0, n) {
+  if (!s0 || n !== s0.lastN || s0.a?.n === n || (s0.cands ?? []).some((c) => c.n === n) || s0.seen?.[n] == null) return s0;
+  return anchorOnReport(s0, n, J_NEAR, s0.seen[n], 0, true);
 }
 
 /** A confirmed command settles the grids: the send it answered was on grid nGrid. */
 export function anchorOnConfirmed(s, nGrid) {
   const g = grids(s).find((x) => x.n === nGrid);
   return g ? { ...s, a: g, cands: [], known: true } : s;
+}
+
+/**
+ * May the UI show A as the tag's exact schedule at `now` (ms)? Only while known, with no candidate, and until the
+ * report the newest one announced (`nextInS` after its time `lastT`) is overdue by more than half an interval: a
+ * flood the app missed entirely may have moved the anchor (formal model S21). Sends may still use the grids.
+ * (quietmesh.AppAnchor.claims_schedule)
+ */
+export function anchorClaimsSchedule(s, lastT, nextInS, intervalS, now) {
+  if (!s || s.known === false || !s.a || (s.cands?.length ?? 0) > 0) return false;
+  return now <= lastT + (nextInS + Math.floor(intervalS / 2)) * 1000;
 }
 
 export const anchorGrids = grids;

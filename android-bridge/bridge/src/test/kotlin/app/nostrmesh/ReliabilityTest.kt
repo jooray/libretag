@@ -46,7 +46,7 @@ class ReliabilityTest {
         override fun subscribe(subId: String, filters: List<JsonObject>) {}
     }
 
-    private fun TestScope.bridge(r: Publisher, cfg: BridgeConfig = BridgeConfig().legacyTiming()) =
+    private fun TestScope.bridge(r: Publisher, cfg: BridgeConfig = BridgeConfig().noAnchorLead()) =
         Bridge(this, FakeMesh(caps), r, cfg, emptyList(), clock = { t0 + testScheduler.currentTime },
             random = Random(3), newKey = keySource())
 
@@ -103,16 +103,12 @@ class ReliabilityTest {
             b.retryOutbox()
             assertEquals(before + 1, relays.attempts)
         }
-        // a state file written by 0.3.1 (no outbox field) loads with an empty outbox
-        val old = Json { ignoreUnknownKeys = true }.decodeFromString(BridgeState.serializer(), """{"v":1,"ledger":[],"lastCommandAt":5}""")
-        assertTrue(old.outbox.isEmpty())
-        assertEquals(5L, old.lastCommandAt)
     }
 
     @Test
     fun expiredEventIsDroppedAndCounted() = runTest {
         val relays = FlakyRelays()
-        val b = bridge(relays, BridgeConfig(outboxTtlMs = 3_600_000L).legacyTiming())
+        val b = bridge(relays, BridgeConfig(outboxTtlMs = 3_600_000L).noAnchorLead())
         b.hear(report(3))
         advanceUntilIdle()
         assertEquals(1, b.outboxSize)

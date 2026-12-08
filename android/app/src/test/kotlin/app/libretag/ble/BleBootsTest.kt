@@ -62,6 +62,36 @@ class BleBootsTest {
         assertFalse(BleBoots.notHere(seen, now))
     }
 
+    @Test fun unaskedBootSurvives60sRefreshAndReplayBlocked() {
+        // Audit 2.4: unasked console boot advert refreshed after 61 s must stay unasked (never flip to WITH_YOU)
+        val first = BleBoots.onAdvert(t, "console", "deadbeef0001", -60, now)
+        assertTrue(first.bleSight!!.unasked)
+        assertEquals(listOf(now), first.bleBoots)
+        val refreshed = BleBoots.onAdvert(first, "console", "deadbeef0001", -58, now + 65_000L)
+        assertTrue(refreshed.bleSight!!.unasked)
+        // Replaying the same salt after the 5-min window expired is ignored completely
+        val replayed = BleBoots.onAdvert(refreshed, "console", "deadbeef0001", -58, now + 20 * min, asked = true)
+        assertSame(refreshed, replayed)
+        // Replaying a previously asked console advert's salt after another window is also ignored
+        val asked = BleBoots.onAdvert(t, "console", "cafebabe0002", -55, now, asked = true)
+        assertFalse(asked.bleSight!!.unasked)
+        val replayedAsked = BleBoots.onAdvert(asked, "console", "cafebabe0002", -55, now + 30 * min, asked = true)
+        assertSame(asked, replayedAsked)
+        // Unasked "here" advert (no hereAskAt and asked=false) is marked unasked
+        val unaskedHere = BleBoots.onAdvert(t, "here", "112233445566", -60, now)
+        assertTrue(unaskedHere.bleSight!!.unasked)
+        // Asked "here" advert (within hereAskAt window) is accepted as asked
+        val askedHere = BleBoots.onAdvert(t.copy(hereAskAt = now - 30_000L), "here", "778899aabbcc", -60, now)
+        assertFalse(askedHere.bleSight!!.unasked)
+        // Continuous 65 s replay of an asked advert cannot extend the window past firstAt + 5 min
+        var cur = askedHere
+        for (i in 1..6) {
+            cur = BleBoots.onAdvert(cur, "here", "778899aabbcc", -60, now + i * 65_000L)
+        }
+        assertTrue(cur.bleSight!!.at <= now + BleBoots.WINDOW_MAX_MS)
+        assertEquals(now, cur.bleSight!!.firstAt)
+    }
+
     private fun pos(at: Long) = Position(fixTime = 0, receivedAt = at, hasFix = false, lat = 0.0, lon = 0.0, altM = 0,
         battery = 80, mode = "IDLE", hops = 0, snrDb = 0.0, n = 4)
 }

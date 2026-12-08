@@ -111,9 +111,12 @@ class Relay:
             elif not fut.done():
                 fut.set_result(None)
         elif msg[0] == "EVENT" and len(msg) >= 3 and isinstance(msg[2], dict) and self.on_event:
-            r = self.on_event(msg[2], self.url)
-            if asyncio.iscoroutine(r):
-                await r
+            try:
+                r = self.on_event(msg[2], self.url)
+                if asyncio.iscoroutine(r):
+                    await r
+            except Exception:
+                log.exception("%s: event handler error (ignored to keep relay session alive)", self.url)
         elif msg[0] in ("NOTICE", "CLOSED"):
             log.info("%s %s", self.url, msg)
 

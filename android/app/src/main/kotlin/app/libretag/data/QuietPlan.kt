@@ -9,19 +9,27 @@ import app.libretag.proto.QuietMesh
  * (P12: R5 to R8, R10), the silence deadline by link and the notices of A3.
  */
 object QuietPlan {
-    // ---------------------------------------------------------------- the anchor (R1, R32)
+    // ---------------------------------------------------------------- the anchor (PROTOCOL.md 2.6, LT3)
 
     /** slots a grid keeps: enough for 50 h (the longest entry lifetime) at its interval */
     fun slotCount(intervalMin: Int): Int = if (intervalMin <= 0) 0 else (50 * 60 / intervalMin + 2).coerceIn(4, 400)
 
     /**
-     * The anchor after report [n] copy [j] at exact time [t] (ms). [grid] builds the slot grid of a
-     * report (it needs the command chain): called only for grids that are new.
+     * The anchor after report [n] copy [j] at exact time [t] (ms), with the report's [anchorDelta] and
+     * [schedMismatch]. [grid] builds the slot grid of a report (it needs the command chain): called only for
+     * grids that are new. [seen] adds exact receive times of earlier reports the anchor itself no longer
+     * remembers (the positions kept), so an anchor_delta that reaches further back still finds its t0.
+     * [mustFlood]: the report's MUST_FLOOD; on a hello or routed copy it makes n the candidate like a
+     * re-anchoring live ACK.
      */
-    fun anchorAfter(s: AnchorState, n: Long, j: Int, t: Long, sync: Boolean, liveAck: Boolean, still: Boolean,
-                    dueInGap: Boolean, x: String?, grid: (Long, Long) -> CheckPlan?): AnchorState {
-        val before = toApp(s)
-        val after = before.onReport(n, j, t, sync, liveAck, still, dueInGap)
+    fun anchorAfter(s: AnchorState, n: Long, j: Int, t: Long, anchorDelta: Int, liveAck: Boolean, schedMismatch: Boolean,
+                    x: String?, seen: Map<Long, Long> = emptyMap(), mustFlood: Boolean = false,
+                    grid: (Long, Long) -> CheckPlan?): AnchorState {
+        val before = toApp(s).let { a ->
+            if (seen.isEmpty()) a
+            else a.copy(seen = seen.filterKeys { it >= n - QuietMesh.SEEN_KEEP && it < n } + a.seen)
+        }
+        val after = before.onReport(n, j, t, anchorDelta, liveAck, schedMismatch, mustFlood)
         return fromApp(after, s, grid).let { st ->
             // the x of this copy is one more `via` of the grid of n
             if (x == null) st else st.copy(
@@ -37,10 +45,36 @@ object QuietPlan {
      * window of n and anchors on n's first transmission, so n becomes a candidate with the time of
      * the first copy the app had (PROTOCOL.md 2.6, AppAnchor's second-sighting rule).
      */
-    fun liveAckOnSecond(s: AnchorState, n: Long, j: Int, t: Long, sync: Boolean, grid: (Long, Long) -> CheckPlan?): AnchorState =
-        if (n != s.lastN) s else anchorAfter(s, n, j, t, sync, liveAck = true, still = true, dueInGap = false, x = null, grid = grid)
+    fun liveAckOnSecond(s: AnchorState, n: Long, j: Int, t: Long, anchorDelta: Int, schedMismatch: Boolean, x: String? = null,
+                        grid: (Long, Long) -> CheckPlan?): AnchorState =
+        if (n != s.lastN) s else anchorAfter(s, n, j, t, anchorDelta, liveAck = true, schedMismatch = schedMismatch, x = x, grid = grid)
 
-    fun confirmed(s: AnchorState, nGrid: Long): AnchorState = fromApp(toApp(s).onCommandConfirmed(nGrid), s) { _, _ -> null }
+    /** Exact receive times (ms, by [time]) of the reports kept in [positions], by counter: the `seen` of [anchorAfter]. */
+    fun seenOf(positions: List<Position>, time: (Position) -> Long = { it.receivedAt }): Map<Long, Long> =
+        positions.filter { it.n >= 0 && !it.approx && it.receivedAt > 0 && it.via != "usb" && it.via != "usb-quiet" }
+            .groupBy { it.n }.mapValues { (_, ps) -> ps.minOf(time) }
+
+    /** The tag's IDLE config as an LT3 report states it. [checkS] and [reportAtOnce] null: not stated. */
+    data class ReportConfig(val intervalMin: Int, val reportEvery: Int, val checkS: Int?, val reportAtOnce: Boolean?)
+
+    /**
+     * Config sync from a report (LT3 bytes 35..36, 40, 43): the wake-up interval and report_every from sched_cfg,
+     * the check time from check_s, "report at once" from ack_patience (2). Null when sched_cfg is not stated.
+     */
+    fun configFromReport(p: Position): ReportConfig? {
+        if (p.schedIntervalMin <= 0) return null
+        return ReportConfig(p.schedIntervalMin, p.schedReportEvery.coerceIn(1, 24), p.checkS?.coerceIn(0, 180),
+            when (p.ackPatience) { 1 -> false; 2 -> true; else -> null })
+    }
+
+    /** [QuietMesh.AppAnchor.claimsSchedule] on the app's anchor state. */
+    fun claimsSchedule(s: AnchorState, lastT: Long, nextInS: Long, intervalS: Long, now: Long): Boolean =
+        toApp(s).claimsSchedule(lastT, nextInS, intervalS, now)
+
+    fun confirmed(s: AnchorState, nGrid: Long): AnchorState {
+        val gridN = s.grids.firstOrNull { it.n == nGrid || it.signingN == nGrid }?.n ?: nGrid
+        return fromApp(toApp(s).onCommandConfirmed(gridN), s) { _, _ -> null }
+    }
 
     private fun toApp(s: AnchorState) = QuietMesh.AppAnchor(
         a = s.a?.let { QuietMesh.Grid(it.n, it.t0) }, cands = s.cands.map { QuietMesh.Grid(it.n, it.t0) },
@@ -55,19 +89,12 @@ object QuietPlan {
 
     /**
      * The tag stands where it stood: a fix in both reports within max(MOVE_M, 3 x accuracy), and no
-     * BOOT. Without a fix it is not known to stand.
+     * BOOT. Without a fix it is not known to stand. (The "no answers" notice uses it.)
      */
     fun still(prev: Position?, cur: Position): Boolean {
         if (prev == null || cur.boot || !cur.hasFix || !prev.hasFix) return false
         val d = Geo.distanceM(prev.lat, prev.lon, cur.lat, cur.lon)
         return d <= QuietMesh.moveM(maxOf(prev.haccM ?: 0, cur.haccM ?: 0))
-    }
-
-    /** A heartbeat (24 h) or the hold flood fell due between two reports [gapMs] apart. */
-    fun dueInGap(gapMs: Long, holdUnits: Int, periodS: Long): Boolean {
-        if (gapMs >= 24 * 3600_000L) return true
-        val h = QuietMesh.holdS(holdUnits, periodS) ?: return gapMs > periodS * 1000
-        return gapMs >= h * 1000
     }
 
     // ---------------------------------------------------------------- the ACK sender (SPEC.md 3.2, A2)
@@ -109,20 +136,60 @@ object QuietPlan {
         pending || screenOpen || (notifiedAt != null && now - notifiedAt in 0 until 30_000L)
 
     /**
-     * 0.10.7 KEEP_ANCHOR (PROTOCOL.md 3.3, bit 6 of ACK info): keep the tag's current anchor instead
-     * of shifting it to this routine hello/routed report, so the schedule stays uniquely known without
-     * candidate churn. Only sent when the tag firmware is >= 0.10.7 (older firmware rejects bits 6..7),
-     * the copy is not a flood (floods always re-anchor on the tag), the app has a single confirmed
-     * anchor younger than 12 h with a valid `via`, hold > 0, and the tag did not reboot or move.
+     * KEEP_ANCHOR (PROTOCOL.md 2.6, 3.3, bit 6 of the ACK info; every LT3 tag takes it): confirm the link without
+     * moving the tag's anchor, so the schedule stays known. Decided against the anchor AFTER report [pos] was
+     * applied. Only for a hello or routed copy with MUST_FLOOD 0 and SCHED_MISMATCH 0, not BOOT or CMD_ACK, in
+     * IDLE, with the grid A known and its vias, A younger than 6 h, and A's age + next_in under 20 h.
      */
-    fun shouldKeepAnchor(t: Tracker, j: Int, pos: Position, prev: Position?, now: Long, hold: Int): Boolean {
-        val fw = t.firmware ?: return false
-        if (app.libretag.usb.ConsoleParsers.isOlder(fw, QuietMesh.KEEP_ANCHOR_MIN_FW)) return false
-        if (j in QuietMesh.J_FLOODS || hold <= 0 || pos.boot) return false
-        if (prev != null && prev.hasFix && pos.hasFix && !still(prev, pos)) return false
+    fun shouldKeepAnchor(t: Tracker, j: Int, pos: Position, now: Long): Boolean {
+        if (j in QuietMesh.J_FLOODS || pos.mustFlood || pos.schedMismatch || pos.boot || pos.cmdAck) return false
+        if (pos.mode != "IDLE") return false
         val a = t.anchor.a ?: return false
-        if (!t.anchor.known || t.anchor.cands.isNotEmpty() || a.vias.isEmpty()) return false
-        return now - a.t0 in 0 until QuietMesh.KEEP_ANCHOR_MAX_AGE_MS
+        if (!t.anchor.known || a.vias.isEmpty()) return false
+        val ageMs = now - a.t0
+        if (ageMs !in 0 until QuietMesh.KEEP_ANCHOR_MAX_AGE_MS) return false
+        val nextInMs = (pos.nextInS ?: (t.reportPeriodMin * 60L)) * 1000L
+        return ageMs + nextInMs < QuietMesh.KEEP_ANCHOR_BRIDGE_BUDGET_MS
+    }
+
+    /**
+     * Refresh the kept anchor's `viaN` and `vias` to the latest KEEP_ANCHOR hello ([n], [x])
+     * without changing `a.n` or `a.t0`. Because every report counter `n` commits to its own
+     * rotating mailbox key `pk_n` (PROTOCOL.md 4.2), timed entries referencing [x] MUST be signed
+     * by `sk_n` (while still sealing Pc/Pa with schedule anchor `a.n`), allowing newly nearby
+     * bridges or Heltec bridges that evicted older locks to accept timed entries immediately!
+     */
+    fun refreshAnchorVias(s: AnchorState, n: Long, x: String?): AnchorState {
+        val a = s.a ?: return s
+        if (x.isNullOrEmpty()) return s
+        val nextVias = if (a.signingN == n) (a.vias + x).distinct().takeLast(5) else listOf(x)
+        return s.copy(a = a.copy(vias = nextVias, viaN = n))
+    }
+
+    /**
+     * Is a kind 24244 note with [tags] (PROTOCOL.md 4.3) an "ack sent" note for a live ACK that is not this app's own?
+     * [isOwn] tells whether an entry id is one of this app's entries. A note with `at` is for a timed ACK, sent at a
+     * slot, which never moves the anchor. A note without `e` cannot be shown to be ours, so it counts as foreign.
+     */
+    fun foreignAckNote(tags: List<List<String>>, isOwn: (String) -> Boolean): Boolean {
+        fun has(k: String) = tags.any { it.isNotEmpty() && it[0] == k }
+        if (!has("ack") || has("at")) return false
+        val e = tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
+        return e.isNullOrEmpty() || !isOwn(e)
+    }
+
+    /**
+     * Another controller's live ACK for report [n] (its "ack sent" note, formal model
+     * `foreign_ack_without_own_ack`): the tag re-anchored on n (the note does not say whether KEEP_ANCHOR was set, so
+     * it counts as re-anchoring). Only for the newest report with the anchor not on n yet: n becomes the single
+     * candidate with the time of its first copy, seen[n], exactly as AppAnchor.on_report(n, j, t, live_ack=True) on a
+     * second sighting. Report n + 1 resolves it through anchor_delta. [x] (the note's y, a copy of n) joins its vias.
+     * Returns [s] itself when nothing changes.
+     */
+    fun onForeignAck(s: AnchorState, n: Long, x: String?, grid: (Long, Long) -> CheckPlan?): AnchorState {
+        val t = s.seen[n]
+        if (n != s.lastN || s.a?.n == n || s.cands.any { it.n == n } || t == null) return s
+        return anchorAfter(s, n, QuietMesh.J_NEAR, t, 0, liveAck = true, schedMismatch = false, x = x, grid = grid)
     }
 
     /**
@@ -151,36 +218,36 @@ object QuietPlan {
     // ---------------------------------------------------------------- command hygiene (P12)
 
     /**
-     * R6: a random cmd_seq 1..255 whose low four bits differ from the tag's newest report's and
-     * from this device's previous command, so a second or restored device never repeats the tag's
-     * last executed number. [rnd] gives 0..254.
+     * R6: a random cmd_seq 1..255 that differs from the tag's newest report's cmd_seq (all 8 bits, LT3) and
+     * from this device's previous command, so a second or restored device never repeats the tag's last
+     * executed number. [rnd] gives 0..254.
      */
-    fun pickSeq(tagLow: Int?, prevSeq: Int, rnd: (Int) -> Int): Int {
-        val avoid = setOfNotNull(tagLow?.and(0x0F), prevSeq.takeIf { it > 0 }?.and(0x0F))
+    fun pickSeq(tagSeq: Int?, prevSeq: Int, rnd: (Int) -> Int): Int {
+        val avoid = setOfNotNull(tagSeq?.and(0xFF), prevSeq.takeIf { it > 0 }?.and(0xFF))
         repeat(64) {
             val s = 1 + rnd(255)
-            if ((s and 0x0F) !in avoid) return s
+            if (s !in avoid) return s
         }
-        return (1..255).first { (it and 0x0F) !in avoid }
+        return (1..255).first { it !in avoid }
     }
 
+    /** cmd_fp of a pending command's 17 B plaintext (PROTOCOL.md 3), null when its body is not readable. */
+    fun pendingFp(p: PendingCommand): Int? =
+        app.libretag.proto.LibreTag.hexToBytes(p.body)?.takeIf { it.size == app.libretag.proto.LibreTag.CMD_PT_LEN }
+            ?.let { app.libretag.proto.LibreTag.commandFp(it) }
+
     /**
-     * R5 / P1.6: report [n] confirms [p] only when its counter is above the newest one when the command was
-     * queued, it is the newest report, its radio time is not older than [p.queuedAt] (with 15 s skew),
-     * it has CMD_ACK with the command's low four bits, and for Lost, Track and Normal the mode asked for.
+     * R5 / LT3: report [n] confirms [p] only when its counter is above the newest one when the command was
+     * queued, it is the newest report, its radio time is not older than [p.queuedAt] (with 15 s skew), and
+     * it has CMD_ACK with the command's full 8-bit cmd_seq and the cmd_fp of its plaintext.
      */
-    fun confirms(p: PendingCommand, n: Long, newest: Boolean, cmdAck: Boolean, cmdSeq: Int, mode: String,
+    fun confirms(p: PendingCommand, n: Long, newest: Boolean, cmdAck: Boolean, cmdSeq: Int, cmdFp: Int,
                  receivedAtMs: Long? = null): Boolean {
-        if (!newest || !cmdAck || (p.seq and 0x0F) != (cmdSeq and 0x0F)) return false
-        if (p.queuedAtN >= 0 && n <= p.queuedAtN) return false
-        if (receivedAtMs != null && p.queuedAt > 0 && receivedAtMs + 15_000L < p.queuedAt) return false
-        val want = when (p.kind) {
-            "LOST" -> "LOST"
-            "TRACK" -> "TRACK"
-            "NORMAL" -> "IDLE"
-            else -> null
-        }
-        return want == null || want == mode
+        if (!newest || !cmdAck || (p.seq and 0xFF) != (cmdSeq and 0xFF)) return false
+        if (pendingFp(p) != (cmdFp and 0xFF)) return false
+        if (n <= p.queuedAtN) return false
+        if (receivedAtMs != null && receivedAtMs + 15_000L < p.queuedAt) return false
+        return true
     }
 
     /** R7: the command's lifetime ran out. */
@@ -222,6 +289,10 @@ object QuietPlan {
         return when (link(t)) {
             Link.NEAR_NODE, Link.NEAR_BRIDGE -> {
                 val ack = t.lastAck
+                val acked = ack != null && ack.n == p.n && !ack.timed
+                val q = p.holdLeftQ
+                // not ACKed by this phone: the hold the tag says it has left (LT3 hold_left_q, 15 min units)
+                if (!acked && q != null) return maxOf(base, (p.approxUntil ?: p.receivedAt) + q * 900_000L + periodMs + Status.SILENT_MARGIN_MS)
                 val hs = ack?.let { QuietMesh.holdS(it.hold, periodMs / 1000) }
                 if (ack == null || hs == null) base
                 else maxOf(base, ack.at + hs * 1000 + periodMs + Status.SILENT_MARGIN_MS)

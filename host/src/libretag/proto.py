@@ -16,7 +16,7 @@ __all__ = [
     "command_packet", "command_payload", "REPORT_GRP_LEN",
 ]
 
-REPORT_GRP_LEN = 51  # channel datagram (1 + 2 + 48) and stealth P have the same size
+REPORT_GRP_LEN = 67  # LT3: channel datagram (1 + 2 + 64) and stealth P have the same size
 
 
 def report_packet(keys: Keys, n: int, j: int, report: Report, stealth: bool = False,

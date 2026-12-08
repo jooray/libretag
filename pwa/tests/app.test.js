@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { App } from '../src/lib/app.js';
+import { App, isLt3Bridge } from '../src/lib/app.js';
 import { makeTag, parseKeyInput } from '../src/lib/keys.js';
 import { setLang } from '../src/lib/i18n.js';
 import { slip, statusOf } from '../src/lib/status.js';
@@ -15,6 +15,15 @@ function appWithTag() {
   app.tags.push(rec);
   return { app, rec };
 }
+
+describe('bridge announcements (kind 38244)', () => {
+  it('only one with ["v", "3"] is an LT3 bridge', () => {
+    expect(isLt3Bridge({ tags: [['d', 'x'], ['v', '3'], ['k', '4244']] })).toBe(true);
+    expect(isLt3Bridge({ tags: [['d', 'x'], ['k', '4244']] })).toBe(false);
+    expect(isLt3Bridge({ tags: [['v', '2']] })).toBe(false);
+    expect(isLt3Bridge({})).toBe(false);
+  });
+});
 
 describe('a bridge claim marks the command as sent', () => {
   it('shows it as sent, and it can no longer be cancelled', async () => {
@@ -37,6 +46,54 @@ describe('a bridge claim marks the command as sent', () => {
     const { app, rec } = appWithTag();
     expect(app.markSentFromClaim({ created_at: 1500, tags: [['y', 'ffffffff']] })).toBeNull();
     expect(rec.pending.sentAt).toBeUndefined();
+  });
+  it('a foreign "ack sent" note makes the newest report the candidate, only from a known bridge', () => {
+    const { app, rec } = appWithTag();
+    const y = (n, j) => Array.from(L.reportTag(rec.chain.view(L.epoch(n)), n, j), (b) => b.toString(16).padStart(2, '0')).join('');
+    rec.anchor = { a: { n: 4, t0: 1_000_000, vias: ['11223344'], intervalMin: 60 }, cands: [], lastN: 5, seen: { 4: 1_000_000, 5: 1_500_000 }, known: true };
+    rec.positions = [{ n: 5, j: 9, x: y(5, 9), receivedAt: 1_500_000, anchorDelta: 1 }];
+    rec.lastAck = { n: 5, x: y(5, 9), at: 1_500_000, hold: 4, live: true, keepAnchor: true, eventId: 'own_ack_ev' };
+    app._watchClaims();
+    const note = (pk, e, more = []) => ({ pubkey: pk, created_at: 1501, tags: [['ack', '1'], ['y', y(5, 9)], ['e', e], ...more] });
+    // a stranger's note is ignored
+    expect(app.markSentFromClaim(note('stranger_pk', 'other_ack_ev'))).toBeNull();
+    app.recordKnownBridge('known_bridge_pk');
+    // the note for our own KEEP_ANCHOR ACK, and a timed note, change nothing
+    expect(app.markSentFromClaim(note('known_bridge_pk', 'own_ack_ev'))).toBeNull();
+    expect(app.markSentFromClaim(note('known_bridge_pk', 'other_ack_ev', [['at', '1600']]))).toBeNull();
+    expect(rec.anchor.cands).toEqual([]);
+    // another controller's ACK: candidate 5 with the time of its first copy and its vias
+    expect(app.markSentFromClaim(note('known_bridge_pk', 'other_ack_ev'))).toBe(rec.id);
+    expect(rec.anchor.cands).toEqual([{ n: 5, t0: 1_500_000, vias: [y(5, 9)] }]);
+    expect(rec.anchor.a.n).toBe(4);
+  });
+  it('a foreign note also counts when this app did not ACK the report (routed copy)', () => {
+    const { app, rec } = appWithTag();
+    const y = (n, j) => Array.from(L.reportTag(rec.chain.view(L.epoch(n)), n, j), (b) => b.toString(16).padStart(2, '0')).join('');
+    rec.anchor = { a: { n: 4, t0: 1_000_000, vias: [] }, cands: [], lastN: 5, seen: { 4: 1_000_000, 5: 1_500_000 }, known: true };
+    rec.positions = [{ n: 5, j: 11, x: y(5, 11), receivedAt: 1_500_000, anchorDelta: 1 }];
+    rec.lastAck = null;
+    app.recordKnownBridge('b');
+    app._watchClaims();
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['ack', '2'], ['y', y(5, 11)], ['e', 'theirs'], ['via', 'aabbccdd']] })).toBe(rec.id);
+    expect(rec.anchor.cands.map((c) => [c.n, c.t0])).toEqual([[5, 1_500_000]]);
+    // a note for an older report or a y that is not a report copy of ours: nothing
+    const { app: app2, rec: rec2 } = appWithTag();
+    rec2.anchor = { a: { n: 4, t0: 1_000_000 }, cands: [], lastN: 5, seen: { 4: 1_000_000, 5: 1_500_000 }, known: true };
+    app2.recordKnownBridge('b');
+    app2._watchClaims();
+    expect(app2.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['ack', '1'], ['y', y(4, 9)], ['e', 'theirs']] })).toBeNull();
+    expect(app2.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['ack', '1'], ['y', 'ffffffff'], ['e', 'theirs']] })).toBeNull();
+    expect(rec2.anchor.cands).toEqual([]);
+  });
+  it('a foreign note that comes before its report is applied when the report arrives', () => {
+    const { app, rec } = appWithTag();
+    const y = (n, j) => Array.from(L.reportTag(rec.chain.view(L.epoch(n)), n, j), (b) => b.toString(16).padStart(2, '0')).join('');
+    rec.anchor = { a: { n: 4, t0: 1_000_000 }, cands: [], lastN: 5, seen: { 4: 1_000_000, 5: 1_500_000 }, known: true };
+    app.recordKnownBridge('b');
+    app._watchClaims();
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['ack', '1'], ['y', y(6, 9)], ['e', 'theirs']] })).toBeNull();
+    expect(app._earlyAckNotes.has(`${rec.id}:6`)).toBe(true);
   });
   it('cancelling a waiting command clears it and nothing needs the relays when no event was sent', async () => {
     const { app, rec } = appWithTag();
@@ -87,7 +144,7 @@ describe('publishing a command entry by entry', () => {
     const ns = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     cmds.forEach((e, i) => {
       expect(e.pubkey).toBe(pkOf(rec, ns[i]));
-      expect(e.tags).toContainEqual(['v', '2']);
+      expect(e.tags).toContainEqual(['v', '3']);
       expect(e.tags.some((t) => t[0] === 'nonce')).toBe(false);
     });
     const gs = new Set(cmds.map((e) => e.tags.find((t) => t[0] === 'g')[1]));

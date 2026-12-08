@@ -1,7 +1,7 @@
 """State definitions for the LibreTag multi-actor protocol model.
 
 Models the exact separated knowledge (epistemic state) of every actor:
-  - Tag (firmware LT2 / Quiet Mesh 0.10.6)
+  - Tag (firmware 0.11.0, LT3 wire format)
   - MeshCore Radio Medium & Region Topology
   - 1..N Bridges with distinct implementation profiles (Python, Android, Own-Node, Heltec ESP32-S3)
   - Nostr Relays (latency, ephemeral 24244 drops, expirations)
@@ -52,11 +52,18 @@ class CopyKind(int, Enum):
 
 @dataclass(frozen=True)
 class Grid:
-    """Schedule anchor grid: anchor report counter n, base time t0_s (unix s), early extension s."""
+    """Schedule anchor grid: anchor report counter n, base time t0_s (unix s), early extension s, interval & report_every, and signing via_n."""
     n: int
     t0_s: int
     early_s: int = 0
     vias: tuple[str, ...] = ()
+    interval_s: int = 1800
+    report_every: int = 3
+    via_n: int | None = None
+
+    @property
+    def signing_n(self) -> int:
+        return self.via_n if self.via_n is not None else self.n
 
     def slot_time_s(self, k: int, interval_s: int) -> int:
         # Deterministic simplified slot time (exact jitter is bounded within +/-10% and known identically
@@ -71,109 +78,82 @@ class Grid:
 
 @dataclass(frozen=True)
 class ProtoConfig:
-    """Protocol variant knobs to compare baseline v0.16.3 against candidate improvements."""
-    name: str = "current-0.16.3"
+    """LT3 protocol (firmware 0.11.0, app 0.17.0) plus ablations that switch one rule off.
 
-    # Candidate A (Epistemic schedule honesty):
-    # 1. When AppAnchor has non-empty candidates (unconfirmed live ACK), do NOT display A as a single exact
-    #    known schedule (because the tag may have already moved to cand and dropped A!). Show uncertain/windowed
-    #    instead of claiming exact single-grid knowledge.
-    honest_candidates_ui: bool = False
-    # 2. When n == m + 2 with sync == False: if m was NOT confirmed as a flood and could have flooded
-    #    (missed copy 0 of m, then missed m+1 which carried SYNC), mark known = False unless m was already A.
-    strict_gap2_unknown: bool = False
-    # 3. When n > m + 2 with sync == False: even if standing still, another control client or event could
-    #    have moved the anchor during the gap -> mark known = False (never assume anchor stayed fixed across >= 2 missed reports).
-    strict_gap_gt2_unknown: bool = False
-
-    # Candidate B (Owner-nearby / Quiet silence honesty):
-    # 4. When client knows its own BLE sees the tag (or is paired owner anchor near the tag), suppress
-    #    false SILENT alerts while tag is deliberately QUIET_OWNER (even if the QUIET_OWNER report was dropped!).
-    ble_owner_suppresses_silent: bool = False
-    # 5. Carry 2-bit anchor_mod4 (n_a & 3) or anchor_delta (min(3, n - n_a)) in report flags/header (v3 idea)
-    #    instead of only 1-bit SYNC (n_a == n - 1). Lets app detect missed floods across gaps of up to 3 reports!
-    anchor_delta_2bit: bool = False
-
-    # Candidate C (Multi-client cmd_seq safety):
-    # 6. Include 4-bit random command tag correlation or require either no rival client OR matching mode/time/slot
-    #    (or 8-bit cmd_seq in v3 report) to prevent 4-bit nibble aliasing across concurrent control-share clients.
-    full_cmd_seq_8bit: bool = False
-
-    # Candidate D (Heltec bridge resilience):
-    # 7. Protect locked/active entries from eviction by unverified spam anchors; evict expired/sent first.
-    heltec_priority_eviction: bool = False
-
-    # Candidate E (Timed ACK / anchor recovery without extra floods):
-    # 8. On a live ACK sent for hello n, if an "ack sent" note (kind 24244) is NOT received within 3 s,
-    #    do NOT add n to cands (because no bridge actually transmitted the ACK, so tag could NOT have moved to n!).
-    #    Wait: only safe when bridge publishes ack notes (all modern bridges do; own-node knows locally).
-    require_ack_sent_for_cand: bool = False
-
-    # Candidate F (Explicit KEEP_ANCHOR bit in ACK_INFO bit 6 = 0x40 — ZERO extra RF bytes, 0 extra floods!):
-    # Wire polarity is inverted for 0.10.0–0.10.6 compatibility: bit 6 = 0 means legacy re-anchor (reanchor=True),
-    # bit 6 = 1 (KEEP_ANCHOR, firmware >= 0.10.7) means keep existing valid anchor (reanchor=False).
-    # Routine hellos confirm link & reset hold WITHOUT churning anchor; refreshed every 12 h (< 25 h via cap)!
-    explicit_ack_anchor_bit: bool = False
+    The ablations exist to show that each rule is load-bearing: each one names the scenarios that must
+    fail without the rule (`expect_fail`). The checker treats any other failure as a real violation."""
+    name: str = "lt3"
+    # App: a hello or routed copy with MUST_FLOOD (the tag floods and moves its anchor to n unless an ACK
+    # arrives) makes n the single candidate, exactly like a re-anchoring live ACK. Passed to
+    # quietmesh.AppAnchor.on_report as must_flood=True (quietmesh, PWA and Android apply it).
+    must_flood_candidate: bool = True
+    # App UI: stop claiming the exact schedule once the report the last one announced (next_in) is overdue by
+    # more than half an interval. A flood the app missed entirely moves the tag's anchor; the old grid then
+    # lives on for only 3 slots (and 1 slot if a second report follows). AppAnchor.claims_schedule in quietmesh, PWA, Android.
+    claim_expiry: bool = True
+    # App: an "ack sent" note (kind 24244) naming another event than our own KEEP_ANCHOR ACK for report n
+    # makes n a candidate (pwa acks.js shouldReconcileForeignAck).
+    ack_note_reconcile: bool = True
+    # App: its own BLE sight of the tag suppresses SILENT while the tag may be QUIET_OWNER.
+    ble_owner_suppresses_silent: bool = True
+    # Heltec bridge 0.10.8: locked owner entries are never evicted by unlocked spam.
+    heltec_priority_eviction: bool = True
+    expect_fail: tuple[str, ...] = ()
 
     @classmethod
-    def current(cls) -> "ProtoConfig":
-        return cls(name="current-0.16.3")
+    def lt3(cls) -> "ProtoConfig":
+        return cls()
 
     @classmethod
-    def improved_v2_compat(cls) -> "ProtoConfig":
-        """Improvements that require ZERO wire-format changes (100% LT2 v2 compatible!)."""
-        return cls(
-            name="improved-v2-compat",
-            honest_candidates_ui=True,
-            strict_gap2_unknown=True,
-            strict_gap_gt2_unknown=True,
-            ble_owner_suppresses_silent=True,
-            heltec_priority_eviction=True,
-        )
+    def lt3_apps_as_is(cls) -> "ProtoConfig":
+        """The apps as they are today (pwa 0.17.0 candidate): MUST_FLOOD is not passed to AppAnchor and the
+        exact schedule is shown with no time limit."""
+        return cls(name="lt3-apps-as-is", must_flood_candidate=False, claim_expiry=False,
+                   expect_fail=("S19_must_flood_unacked_missed_flood", "S21_missed_scheduled_flood_no_hello"))
 
     @classmethod
-    def improved_v2_anchor_bit(cls) -> "ProtoConfig":
-        """Uses reserved bit 6 (0x40) of 13 B ACK for explicit re-anchoring + v2 epistemic fixes."""
-        return cls(
-            name="improved-v2-anchor-bit",
-            honest_candidates_ui=True,
-            strict_gap2_unknown=True,
-            strict_gap_gt2_unknown=True,
-            ble_owner_suppresses_silent=True,
-            heltec_priority_eviction=True,
-            explicit_ack_anchor_bit=True,
-        )
+    def lt3_no_must_flood_candidate(cls) -> "ProtoConfig":
+        return cls(name="lt3-no-must-flood-candidate (ablation)", must_flood_candidate=False,
+                   expect_fail=("S19_must_flood_unacked_missed_flood",))
 
     @classmethod
-    def improved_v3_wire(cls) -> "ProtoConfig":
-        """Next-gen improvements including 2-bit anchor delta + 8-bit cmd_seq (would be LT2 v3)."""
-        return cls(
-            name="improved-v3-wire",
-            honest_candidates_ui=True,
-            strict_gap2_unknown=True,
-            strict_gap_gt2_unknown=True,
-            ble_owner_suppresses_silent=True,
-            anchor_delta_2bit=True,
-            full_cmd_seq_8bit=True,
-            heltec_priority_eviction=True,
-        )
+    def lt3_no_claim_expiry(cls) -> "ProtoConfig":
+        return cls(name="lt3-no-claim-expiry (ablation)", claim_expiry=False,
+                   expect_fail=("S21_missed_scheduled_flood_no_hello",))
+
+    @classmethod
+    def lt3_no_ack_note(cls) -> "ProtoConfig":
+        return cls(name="lt3-no-ack-note (ablation)", ack_note_reconcile=False,
+                   expect_fail=("S15_two_clients_keep_vs_reanchor_ack",))
+
+    @classmethod
+    def lt3_fifo_heltec(cls) -> "ProtoConfig":
+        return cls(name="lt3-fifo-heltec (ablation)", heltec_priority_eviction=False,
+                   expect_fail=("S12_heltec_memory_pressure_eviction",))
 
 
 @dataclass
 class ReportPacket:
+    """The LT3 report fields the model needs (PROTOCOL.md 2, report plaintext)."""
     n: int
     j: CopyKind
     x: str                     # unique 4B tag hex for (n, j)
-    sync: bool                 # n_a == n - 1
-    anchor_delta: int          # for v3 experiment: min(3, n - n_a) if anchor else 3
+    anchor_delta: int          # bytes 33-34: n - n_a before n goes out (0 none, 65535 stale)
+    sched_mismatch: bool       # byte 2 bit 7: the anchor grid runs another interval/report_every than sched_cfg
+    must_flood: bool           # flags bit 7: the tag floods if this hello/routed copy is not ACKed
+    boot: bool                 # byte 2 bit 2
+    link: LinkMode             # byte 2 bits 4-5
+    prev_active: bool          # byte 2 bit 6
+    sched_interval_s: int      # bytes 35-36: interval_min (x 60)
+    sched_report_every: int    # bytes 35-36: report_every
     mode: TagMode
     quiet: bool
     quiet_reason: QuietReason
     has_fix: bool
-    moved: bool
+    moved: bool                # ground truth only (not on the wire)
     cmd_ack: bool
-    cmd_seq_low4: int          # wire v2: 4 bits
-    cmd_seq_full: int          # wire v3 experiment: 8 bits
+    cmd_seq: int               # byte 37: full 8-bit seq of the last executed command
+    cmd_fp: int                # byte 38: SHA-256("LT3-cfp" || pt)[0] of that command
     next_in_s: int
     scope: str | None          # region scope on flood, None on direct/unscoped
     path: tuple[str, ...]      # repeater hashes collected (flood) or send path (copy 11)
@@ -192,7 +172,8 @@ class AckPacket:
     pa_id: str                 # unique Pa identifier for dedupe
     sender_bridge: str
     tx_time_s: int
-    reanchor: bool = True      # True = legacy re-anchor (wire KEEP_ANCHOR=0); False = KEEP_ANCHOR=1 (0x40, fw >= 0.10.7)
+    keep_anchor: bool = False  # info bit 6 (0x40): keep a valid matching IDLE anchor, do not move it to n
+    ev_id: str = ""
 
 
 @dataclass
@@ -205,12 +186,34 @@ class CommandSpec:
     queued_at_s: int
     expires_at_s: int
     route_pref: Literal["near", "direct", "flood", "both"] = "flood"
+    new_interval_s: int | None = None
+    new_report_every: int | None = None
+    beep_s: int = 5
+
+    @property
+    def pt(self) -> bytes:
+        """The 17 B command plaintext (reference encoder lt2.Command)."""
+        from libretag.lt2 import Command, Mode
+        if self.kind == "BEEP":
+            c = Command.buzz(self.seq, self.beep_s)
+        elif self.kind == "INTERVAL":
+            c = Command.set_idle(self.seq, (self.new_interval_s or 0) // 60, report_every=self.new_report_every or 0)
+        else:
+            c = Command.set_mode(self.seq, {"TRACK": Mode.TRACK, "LOST": Mode.LOST, "NORMAL": Mode.IDLE}[self.kind])
+        return c.encode()
+
+    @property
+    def fp(self) -> int:
+        from libretag.lt2 import command_fp
+        return command_fp(self.pt)
 
 
 @dataclass
 class CommandPacket:
     cmd_id: str
     seq: int
+    fp: int
+    pt: bytes
     kind: str
     group: str
     target_n: int              # report n (for untimed) or anchor n_a (for timed)
@@ -278,13 +281,16 @@ class TagState:
     idle_flood_times: list[int] = field(default_factory=list)
     all_flood_times: list[int] = field(default_factory=list)
     last_cmd_seq: int = 0
+    last_cmd_fp: int = 0
     cmd_ack_left: int = 0            # 0..3 reports carrying CMD_ACK
-    answered_seqs_wakeup: set[int] = field(default_factory=set)
+    boot_pending: bool = False       # the next transmitted report carries BOOT
+    acked_near_this_window: bool = False
+    acked_routed_this_window: bool = False
     # Ground-truth counters for verification
     total_floods: int = 0
     total_direct_tx: int = 0
     total_routed_tx: int = 0
-    executed_cmds: list[tuple[str, int, int]] = field(default_factory=list)  # (cmd_id, seq, t_s)
+    executed_cmds: list[tuple[str, int, int, bytes]] = field(default_factory=list)  # (cmd_id, seq, t_s, pt)
     wakeup_idx: int = 0
 
     @property
@@ -299,6 +305,17 @@ class TagState:
     def idle_budget_left(self, now_s: int) -> int:
         self.idle_flood_times = [t for t in self.idle_flood_times if now_s - t < 86400]
         return max(0, 8 - len(self.idle_flood_times))
+
+    def sched_mismatch(self) -> bool:
+        """main_tracker.cpp sched_mismatch(): the anchor grid runs another interval/report_every than cfg."""
+        a = self.anchor
+        return a is not None and (a.interval_s != self.interval_s or a.report_every != self.report_every)
+
+    def anchor_delta_for(self, n: int) -> int:
+        """lt_sched_anchor_delta_for: 0 no anchor, n - n_a, 65535 stale."""
+        if self.anchor is None or self.anchor.n >= n:
+            return 0
+        return min(n - self.anchor.n, 65535)
 
     def active_grids(self) -> list[Grid]:
         out: list[Grid] = []
@@ -337,11 +354,11 @@ class BridgeProfile:
 
     @classmethod
     def heltec(cls) -> "BridgeProfile":
-        # Exact non-PSRAM Heltec V3 caps from firmware/zephcore/zephcore/app/BridgeMesh.h!
+        # Exact non-PSRAM Heltec V3 caps from firmware/zephcore/zephcore/app/BridgeMesh.h (0.10.8)!
         return cls(
             kind="heltec",
-            anchor_cap=176,
-            mb_cap=16,
+            anchor_cap=128,
+            mb_cap=24,
             lock_cap=32,
             fb_cap=8,
             sref_cap=8,
@@ -359,6 +376,7 @@ class PathRecord:
     hops: int                   # 0 if direct/0-hop flood, else len(path) or >=3
     scope: str | None
     heard_at_s: int
+    used_at_s: int = 0
     locked_pks: set[str] = field(default_factory=set)
 
 
@@ -407,6 +425,8 @@ class ClientAckRec:
     timed: bool
     routed: bool
     note_received: bool = False
+    keep_anchor: bool = False
+    ev_id: str = ""
 
 
 @dataclass
@@ -425,6 +445,10 @@ class ClientState:
     own_node_bridge: str | None = None
     ble_sees_tag: bool = False
     online: bool = True
+    # Client's own knowledge: hold it writes into ACKs; interval/report_every as last read from sched_cfg
+    hold: int = 4
+    interval_s: int = 1800
+    report_every: int = 3
     # Epistemic anchor state (AppAnchor)
     a: Grid | None = None
     cands: list[Grid] = field(default_factory=list)
@@ -447,14 +471,28 @@ class ClientState:
     def grids(self) -> list[Grid]:
         return ([self.a] if self.a else []) + list(self.cands)
 
-    def shows_exact_schedule(self, cfg: ProtoConfig) -> Grid | None:
-        """What grid (if any) the UI claims as the tag's known exact check schedule."""
+    @property
+    def period_s(self) -> int:
+        return self.interval_s * max(1, self.report_every)
+
+    def hold_s(self, hold_units: int | None = None) -> int | None:
+        h = self.hold if hold_units is None else hold_units
+        if h == 0:
+            return None
+        return max(h * 3 * 3600, self.period_s + 300)
+
+    def shows_exact_schedule(self, now_s: int | None = None, claim_expiry: bool = True) -> Grid | None:
+        """What grid (if any) the UI claims as the tag's known exact check schedule: A while known and no
+        candidate is pending (PROTOCOL.md 2.6), only for an IDLE tag; with claim_expiry only until the
+        announced next report is overdue by half an interval."""
         if self.last_report is None or self.last_report.mode != TagMode.IDLE:
             return None
-        if not self.known or self.a is None:
+        if not self.known or self.a is None or self.cands:
             return None
-        if cfg.honest_candidates_ui and self.cands:
-            return None
+        if claim_expiry and now_s is not None and self.last_report_at_s is not None:
+            next_in = self.last_report.next_in_s if self.last_report.next_in_s > 0 else self.period_s
+            if now_s > self.last_report_at_s + next_in + self.a.interval_s // 2:
+                return None
         return self.a
 
 
@@ -482,7 +520,7 @@ class FaultInjector:
     delay_relay_report_s: int = 0                                                  # relay propagation delay
     forged_done_claims: list[tuple[int, str, str]] = field(default_factory=list)   # (t_s, g, fake_x)
     spam_anchors_on_heltec: int = 0                                                # flood Heltec anchor table
-    spam_mailbox_on_heltec: int = 0                                                # flood Heltec MB_CAP=16
+    spam_mailbox_on_heltec: int = 0                                                # flood Heltec MB_CAP=24
 
 
 @dataclass

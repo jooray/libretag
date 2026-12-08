@@ -34,7 +34,7 @@ def direct(p):
 
 
 def ack_event(content: bytes, y: bytes, route: str, sk=None, at=None, vias=(), p=None, created_at=None, extra=()):
-    tags = [["v", "2"], ["a", "1"], ["y", y.hex()], ["route", route],
+    tags = [["v", "3"], ["a", "1"], ["y", y.hex()], ["route", route],
             ["expiration", str((created_at or T0) + 600 if at is None else at + 120)]]
     if at is not None:
         tags.append(["at", str(at)])
@@ -447,7 +447,7 @@ def test_answer_along_the_path_cancels_the_fallback_and_closes_the_group():
         now = int(br.clock_ref["t"])
         at1, at2 = now + 900, now + 1800
         for at_, c in ((at1, 1), (at2, 2)):
-            tags = [["v", "2"], ["y", k(2000 + c)[:4].hex()], ["route", "flood"], ["g", G],
+            tags = [["v", "3"], ["y", k(2000 + c)[:4].hex()], ["route", "flood"], ["g", G],
                     ["expiration", str(now + 48 * 3600)], ["at", str(at_)], ["via", via[:4].hex()]]
             await br.on_relay_event(sign_event(owner_sk(via[:4]), now, 4244, tags,
                                                base64.b64encode(command(410, c)).decode()).to_dict(), "wss://a")
@@ -485,7 +485,7 @@ def test_routine_report_without_prior_send_does_not_close_the_group():
         await br.on_datagram(direct(via))
         await br.drain()
         now = int(br.clock_ref["t"])
-        tags = [["v", "2"], ["y", k(2100)[:4].hex()], ["route", "flood"], ["g", G],
+        tags = [["v", "3"], ["y", k(2100)[:4].hex()], ["route", "flood"], ["g", G],
                 ["expiration", str(now + 48 * 3600)], ["at", str(now + 900)], ["via", via[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(via[:4]), now, 4244, tags,
                                            base64.b64encode(command(420, 2)).decode()).to_dict(), "wss://a")
@@ -514,7 +514,7 @@ def test_direct_command_heard_on_air_does_not_cancel_bridge_send():
         await br.drain()
         now = int(br.clock_ref["t"])
         at = now + 900
-        tags = [["v", "2"], ["y", k(2120)[:4].hex()], ["route", "flood"], ["g", G],
+        tags = [["v", "3"], ["y", k(2120)[:4].hex()], ["route", "flood"], ["g", G],
                 ["expiration", str(now + 48 * 3600)], ["at", str(at)], ["via", via[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(via[:4]), now, 4244, tags,
                                            base64.b64encode(pc).decode()).to_dict(), "wss://a")
@@ -550,7 +550,7 @@ def test_the_report_an_untimed_entry_waits_for_does_not_close_the_group():
         await br.on_datagram(direct(pn))
         await br.drain()
         open_after_n = not br.ledger.group_done(G)
-        tags = [["v", "2"], ["y", k(2200)[:4].hex()], ["route", "flood"], ["g", G],
+        tags = [["v", "3"], ["y", k(2200)[:4].hex()], ["route", "flood"], ["g", G],
                 ["expiration", str(now + 48 * 3600)], ["at", str(now + 900)], ["via", pn[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(pn[:4]), now, 4244, tags,
                                            base64.b64encode(command(450, 2)).decode()).to_dict(), "wss://a")
@@ -586,7 +586,7 @@ def test_a_timed_entry_on_an_older_grid_still_fires_when_no_command_was_sent():
         await br.on_datagram(flood(pn1, P2[:1]))
         await br.drain()
         assert br.radio.sent == []
-        tags = [["v", "2"], ["y", k(2500)[:4].hex()], ["route", "flood"], ["g", G],
+        tags = [["v", "3"], ["y", k(2500)[:4].hex()], ["route", "flood"], ["g", G],
                 ["expiration", str(now + 48 * 3600)], ["at", str(now + 900)], ["via", pn[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(pn[:4]), now + 300, 4244, tags,
                                            base64.b64encode(command(454, 2)).decode()).to_dict(), "wss://a")
@@ -614,7 +614,7 @@ def test_a_sibling_copy_of_an_unheard_via_is_not_an_answer():
         now = int(br.clock_ref["t"])
         await br.on_relay_event(mailbox_event(command(452, 1), [report(452, j)[:4] for j in lt2.J_ON_AIR], "flood",
                                               binding=True, created_at=now - 10, extra=[["g", G]]).to_dict(), "wss://a")
-        tags = [["v", "2"], ["y", k(2300)[:4].hex()], ["route", "flood"], ["g", G],
+        tags = [["v", "3"], ["y", k(2300)[:4].hex()], ["route", "flood"], ["g", G],
                 ["expiration", str(now + 48 * 3600)], ["at", str(now + 900)], ["via", v0[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(v0[:4]), now - 10, 4244, tags,
                                            base64.b64encode(command(452, 2)).decode()).to_dict(), "wss://a")
@@ -685,7 +685,7 @@ def test_ack_at_a_slot_goes_before_the_command_of_the_same_slot():
         ack = ack_content(431, "near", k_=1)
         await br.on_relay_event(ack_event(ack, k(2400)[:4], "near", at=at, vias=[p[:4]], created_at=now).to_dict(),
                                 "wss://a")
-        tags = [["v", "2"], ["y", k(2401)[:4].hex()], ["route", "near"], ["expiration", str(at + 120)],
+        tags = [["v", "3"], ["y", k(2401)[:4].hex()], ["route", "near"], ["expiration", str(at + 120)],
                 ["at", str(at)], ["via", p[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(p[:4]), now, 4244, tags,
                                            base64.b64encode(command(431)).decode()).to_dict(), "wss://a")
@@ -760,7 +760,7 @@ def test_radio_error_at_at_then_success_4_s_later_sends_once():
         await br.on_datagram(direct(p))
         await br.drain()
         at = int(clock["t"]) + 900
-        tags = [["v", "2"], ["y", k(2200)[:4].hex()], ["route", "near"], ["expiration", str(at + 120)],
+        tags = [["v", "3"], ["y", k(2200)[:4].hex()], ["route", "near"], ["expiration", str(at + 120)],
                 ["at", str(at)], ["via", p[:4].hex()]]
         await br.on_relay_event(sign_event(owner_sk(p[:4]), int(clock["t"]), 4244, tags,
                                            base64.b64encode(pc).decode()).to_dict(), "wss://a")
@@ -789,7 +789,7 @@ def test_timed_send_refused_until_at_plus_20_gives_a_miss_note():
         await br.on_datagram(direct(p))
         await br.drain()
         at = int(clock["t"]) + 900
-        tags = [["v", "2"], ["y", k(2201)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
+        tags = [["v", "3"], ["y", k(2201)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
                 ["at", str(at)], ["via", p[:4].hex()]]
         ev = sign_event(owner_sk(p[:4]), int(clock["t"]), 4244, tags, base64.b64encode(pc).decode())
         await br.on_relay_event(ev.to_dict(), "wss://a")
@@ -817,7 +817,7 @@ def test_no_path_miss_note_only_for_an_entry_naming_this_bridge(named):
         await br.on_datagram(flood(p, P2[:1]))
         await br.drain()
         at = int(br.clock_ref["t"]) + 900
-        tags = [["v", "2"], ["y", k(2202)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
+        tags = [["v", "3"], ["y", k(2202)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
                 ["at", str(at)], ["via", p[:4].hex()]] + ([["p", secp.pubkey(ME).hex()]] if named else [])
         ev = sign_event(owner_sk(p[:4]), int(br.clock_ref["t"]), 4244, tags, base64.b64encode(pc).decode())
         await br.on_relay_event(ev.to_dict(), "wss://a")
@@ -858,18 +858,33 @@ def test_unknown_reply_scope_is_the_narrowest_region():
 
 
 def test_blind_lost_entry_floods_in_the_country_scope_without_via():
+    heard_via = report(449, 0)
     via = report(450, 0)  # never heard
 
     async def go():
         br = make(key=ME, timed_claim_lead_s=0.05)
         br.cfg.radio.regions = ["sk-test", "sk"]
         await br.start()
-        now = int(br.clock_ref["t"])
+        t_start = int(br.clock_ref["t"])
         from nostrmesh import secp
-        tags = [["v", "2"], ["y", k(2300)[:4].hex()], ["route", "flood"], ["blind", "1"],
+        # When `via` WAS heard, a blind entry signed by a stranger cannot bypass the lock!
+        anc = sign_event(owner_sk(heard_via[:4]), t_start, 4244, [["v", "3"], ["y", heard_via[:4].hex()]], "")
+        await br.on_relay_event(anc.to_dict(), "wss://a")
+        now = t_start + 120
+        br.clock_ref["t"] = now
+        await br.on_datagram(heard(heard_via, 0))
+        await br.drain()
+        lost = q.seal_slot_command(q.slot_key(KEYS.cmd(epoch(450)), 450), 1, Command.set_mode(5, lt2.Mode.LOST, 600, 1440))
+        stranger_tags = [["v", "3"], ["y", k(2301)[:4].hex()], ["route", "flood"], ["blind", "1"],
+                         ["p", secp.pubkey(ME).hex()], ["expiration", str(now + 3600)], ["at", str(now + 55)],
+                         ["via", heard_via[:4].hex()]]
+        await br.on_relay_event(sign_event(k(2399), now, 4244, stranger_tags,
+                                           base64.b64encode(lost).decode()).to_dict(), "wss://a")
+        assert br.stats.c["lt_mailbox_unsigned"] >= 1
+        # Unheard `via` on an open bridge floods in country scope
+        tags = [["v", "3"], ["y", k(2300)[:4].hex()], ["route", "flood"], ["blind", "1"],
                 ["p", secp.pubkey(ME).hex()], ["expiration", str(now + 3600)], ["at", str(now + 60)],
                 ["via", via[:4].hex()]]
-        lost = q.seal_slot_command(q.slot_key(KEYS.cmd(epoch(450)), 450), 1, Command.set_mode(5, lt2.Mode.LOST, 600, 1440))
         await br.on_relay_event(sign_event(owner_sk(via[:4]), now, 4244, tags,
                                            base64.b64encode(lost).decode()).to_dict(), "wss://a")
         br.clock_ref["t"] = now + 60 - 0.05
@@ -909,7 +924,7 @@ def test_radio_outage_down_announced_miss_note_hooks_and_back(tmp_path):
         await br.drain()
         t0 = br.clock_ref["t"]
         at = int(t0) + 90
-        tags = [["v", "2"], ["y", k(2400)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
+        tags = [["v", "3"], ["y", k(2400)[:4].hex()], ["route", "near"], ["g", G], ["expiration", str(at + 120)],
                 ["at", str(at)], ["via", p[:4].hex()]]
         ev = sign_event(owner_sk(p[:4]), int(t0), 4244, tags, base64.b64encode(pc).decode())
         await br.on_relay_event(ev.to_dict(), "wss://a")
@@ -1003,14 +1018,15 @@ def test_degraded_from_the_probe_and_reboot_after_ten_minutes():
     assert br.health.degraded and br.health.state == "up" and Node.reboots == 0
 
 
-def test_example_config_loads_and_the_old_region_key_is_refused(tmp_path):
+def test_example_config_loads_and_unknown_keys_are_refused(tmp_path):
     from nostrmesh.config import Config
     c = Config.load(Path(__file__).resolve().parents[1] / "bridge.example.toml")
     assert c.libretag.late_max_s == 40 and c.libretag.direct_max_hops == 2 and c.watchdog.probe_s == 300
     assert "wss://nos.lol" not in c.publish
     f = tmp_path / "old.toml"
-    f.write_text('[radio]\nregion = "sk"\n[libretag]\nack_window_s = 180\nmax_hops = 0\n')
-    with pytest.raises(ValueError, match="regions"):
+    f.write_text('[radio]\nregion = "sk"\n')
+    with pytest.raises(TypeError, match="region"):
         Config.load(f)
     f.write_text('[radio]\nregions = ["sk"]\n[libretag]\nack_window_s = 180\n')
-    assert Config.load(f).radio.regions == ["sk"]  # retired [libretag] keys are only logged
+    with pytest.raises(TypeError, match="ack_window_s"):
+        Config.load(f)

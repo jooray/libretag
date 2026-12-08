@@ -222,7 +222,12 @@ describe('report interval as a command (SET_IDLE)', () => {
     expect(out.ok).toBe(1);
     expect(t.pending).toMatchObject({ kind: 'INTERVAL', wakeMin: 60, every: 2, checkS: 30 });
     expect(slip(t, statusOf(t, NOW), NOW).text).toMatch(/^Reports every 2 h · waiting/);
-    await app._addReport(t, 2, { ...pos({ n: 2 }), neighbours: [], cmdAck: true, cmdSeq: t.pending.seq & 15, nextInS: 7200 }, Date.now());
+    const fp = L.commandFp(Uint8Array.from(t.pending.body.match(/../g).map((h) => parseInt(h, 16))));
+    // LT3: the same cmd_seq with another cmd_fp is some other command, not this one
+    await app._addReport(t, 2, { ...pos({ n: 2 }), neighbours: [], cmdAck: true, cmdSeq: t.pending.seq, cmdFp: fp ^ 1, nextInS: 7200 }, Date.now());
+    expect(t.pending).not.toBeNull();
+    await app._addReport(t, 3, { ...pos({ n: 3 }), neighbours: [], cmdAck: true, cmdSeq: t.pending.seq, cmdFp: fp, nextInS: 7200,
+      schedIntervalMin: 60, schedReportEvery: 2, checkS: 30 }, Date.now());
     expect(t.pending).toBeNull();
     expect(t.intervalMin).toBe(60);
     expect(t.extra).toMatchObject({ report_every: 2, check_s: 30 });

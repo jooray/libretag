@@ -31,7 +31,7 @@ static lt_keys_t keys_at(uint32_t n)
 /* the report of quietmesh.vector_copies() */
 static void copy_report(lt_report_t *r)
 {
-	memset(r, 0, sizeof(*r));
+	lt_report_init(r);
 	r->has_fix = true;
 	r->fix_time = 1763500000;
 	r->lat_e7 = 487010000;
@@ -39,7 +39,15 @@ static void copy_report(lt_report_t *r)
 	r->hacc_m = 6;
 	r->battery = 80;
 	r->mode = LT_MODE_IDLE;
-	r->sync = true;
+	r->anchor_delta = 1;
+	r->sched_interval_min = 60;
+	r->sched_report_every = 3;
+	r->link = LT_LINK_NEAR;
+	r->hold_left_q = 40;
+	r->check_s = 30;
+	r->idle_floods_left = 8;
+	r->hold_cfg = 4;
+	r->ack_patience = 1;
 	r->next_in = lt_next_in_encode(3 * 3600);
 	r->energy = lt_energy_encode(120);
 	r->nb_total = 1;
@@ -57,22 +65,22 @@ static void test_copies(const uint8_t chan[16])
 		const struct qcopy *v = &QV_COPIES[i];
 		lt_keys_t k = keys_at(v->n);
 		lt_report_t r;
-		uint8_t pt[33], p[LT_REPORT_P_LEN_STEALTH], pkt[96], tag[4];
+		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH], pkt[112], tag[4];
 
 		CHECK(!memcmp(k.view, QV_VIEW4, 32) && !memcmp(k.cmd, QV_CMD4, 32), "epoch keys");
 		copy_report(&r);
 		lt_report_encode(&r, pt);
-		CHECK(!memcmp(pt, v->pt, 33), "copy n=%u pt (SYNC in flags bit 7)", v->n);
+		CHECK(!memcmp(pt, v->pt, LT_REPORT_PT_LEN), "copy n=%u pt", v->n);
 		for (int t = 0; t < 5; t++) {
 			lt_report_tag(k.view, v->n, js[t], tag);
 			CHECK(!memcmp(tag, v->tags[t], 4), "tag n=%u j=%u", v->n, js[t]);
 		}
-		CHECK(lt_seal_report(k.view, v->pk, v->n, v->j, &r, false, p) == 45 && !memcmp(p, v->p, 45), "P n=%u j=%u",
+		CHECK(lt_seal_report(k.view, v->pk, v->n, v->j, &r, false, p) == LT_REPORT_P_LEN && !memcmp(p, v->p, LT_REPORT_P_LEN), "P n=%u j=%u",
 		      v->n, v->j);
-		CHECK(lt_open_report_v2(k.view, v->n, v->j, v->p, 45, pt) && !memcmp(pt, v->pt, 33), "open n=%u j=%u", v->n,
+		CHECK(lt_open_report_v3(k.view, v->n, v->j, v->p, LT_REPORT_P_LEN, pt) && !memcmp(pt, v->pt, LT_REPORT_PT_LEN), "open n=%u j=%u", v->n,
 		      v->j);
 		size_t l = lt_build_channel_report_packet(k.view, v->pk, chan, v->n, v->j, &r, pkt);
-		CHECK(l == 53, "packet n=%u j=%u built", v->n, v->j);
+		CHECK(l == LT_REPORT_PACKET_LEN, "packet n=%u j=%u built", v->n, v->j);
 		if (v->j == LT_J_NEAR) {
 			l = lt_packet_set_zero_hop(pkt, l, 2);
 		} else if (v->j == LT_J_ROUTED) {
@@ -280,7 +288,9 @@ static void test_schedule(void)
 			lt_sched_on_reboot(&s);
 			break;
 		default:
-			CHECK(lt_sched_sync_for(&s, v->n) == (bool)v->sync, "schedule %d step %zu: SYNC of n=%u", scen, i, v->n);
+			CHECK(lt_sched_sync_for(&s, v->n) == (bool)v->sync && lt_sched_anchor_delta_for(&s, v->n) == v->anchor_delta,
+			      "schedule %d step %zu: anchor_delta of n=%u: %u, expected %u", scen, i, v->n,
+			      lt_sched_anchor_delta_for(&s, v->n), v->anchor_delta);
 			continue;
 		}
 		CHECK(s.anchor.valid == (bool)v->a_valid &&

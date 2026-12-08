@@ -48,7 +48,7 @@ class LimitsTest {
 
     private class Rig(val b: Bridge, val m: FakeMesh, val r: FakeRelays, val clock: () -> Long)
 
-    private fun TestScope.rig(cfg: BridgeConfig = BridgeConfig().legacyTiming()): Rig {
+    private fun TestScope.rig(cfg: BridgeConfig = BridgeConfig().noAnchorLead()): Rig {
         val m = FakeMesh(caps)
         val r = FakeRelays()
         val clock = { t0 + testScheduler.currentTime }
@@ -124,7 +124,7 @@ class LimitsTest {
 
     @Test
     fun viaGapHourlyCapAndIdenticalPayload() = runTest {
-        val g = rig(BridgeConfig(timedPerHour = 3).legacyTiming())
+        val g = rig(BridgeConfig(timedPerHour = 3).noAnchorLead())
         val vias = (0 until 3).map { reportP(it) }
         vias.forEach { g.b.hear(it) }
         advanceUntilIdle()
@@ -145,7 +145,7 @@ class LimitsTest {
 
     @Test
     fun libretagAirtimeIsSeparateAndPersisted() = runTest {
-        val g = rig(BridgeConfig(ltAirtimeFraction = 0.00007).legacyTiming()) // 252 ms: one command at SF7
+        val g = rig(BridgeConfig(ltAirtimeFraction = 0.00007).noAnchorLead()) // 252 ms: one command at SF7
         val p0 = reportP(0); val p1 = reportP(1)
         g.b.onRelayEvent(plain(50, g.nowS(), listOf(Lt2.tag(p0)), pcN(1)).toJson())
         g.b.onRelayEvent(plain(51, g.nowS(), listOf(Lt2.tag(p1)), pcN(2)).toJson())
@@ -159,7 +159,7 @@ class LimitsTest {
 
     @Test
     fun libretagReceiveLimitIsOwn() = runTest {
-        val g = rig(BridgeConfig(ltRxPerMinute = 2).legacyTiming())
+        val g = rig(BridgeConfig(ltRxPerMinute = 2).noAnchorLead())
         val ps = (0 until 3).map { reportP(it) }
         ps.forEach { g.b.hear(it) }
         g.b.hear(ps[0]) // a copy: never limited
@@ -172,7 +172,7 @@ class LimitsTest {
     /** Same scenario as test_first_hop_limit_one_noisy_repeater_does_not_block_others (host). */
     @Test
     fun firstHopLimitOneNoisyRepeaterDoesNotBlockOthers() = runTest {
-        val cfg = BridgeConfig().legacyTiming()
+        val cfg = BridgeConfig().noAnchorLead()
         assertEquals(10, cfg.ltRxPerFirstHopPerMinute)
         assertEquals(30, cfg.ltRxPerMinute)
         val g = rig(cfg)
@@ -191,7 +191,7 @@ class LimitsTest {
 
     @Test
     fun firstHopLimitSkippedWithoutAPath() = runTest {
-        val g = rig(BridgeConfig(ltRxPerMinute = 14).legacyTiming())
+        val g = rig(BridgeConfig(ltRxPerMinute = 14).noAnchorLead())
         (0 until 15).forEach { g.b.hear(synthReport(200 + it), RxMeta(hops = null)) }
         advanceUntilIdle()
         assertEquals(14, g.r.ofKind(Lt2.KIND_REPORT).size)
@@ -250,8 +250,10 @@ class LimitsTest {
 
     @Test
     fun doneClaimNeedsOwnEvidence() = runTest {
+        val peerSk = testKey(92)
+        val peerPub = testPub(92).hex()
         for (evidence in listOf(false, true)) {
-            val r = rig()
+            val r = rig(BridgeConfig(peers = listOf(peerPub)).noAnchorLead())
             val pn = reportP(0); val pn1 = reportP(1)
             r.b.hear(pn)
             advanceUntilIdle()
@@ -259,11 +261,76 @@ class LimitsTest {
             (0 until 2).forEach { i -> r.b.onRelayEvent(timed(80 + i, n, y(i), n + 900L * (i + 1), Lt2.tag(pn), pcN(i), grp).toJson()) }
             r.b.onRelayEvent(plain(90, n, listOf(Lt2.tag(pn1)), pcN(9), grp).toJson())
             if (evidence) r.b.onRelayEvent(Lt2.reportEvent(pn1, n, testKey(91)).toJson(), "wss://b")
-            val claim = NostrEvent.sign(testKey(92), n, Lt2.KIND_CLAIM, listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), "")
+            // Stranger (not a peer / not known) is always rejected
+            val stranger = NostrEvent.sign(testKey(93), n, Lt2.KIND_CLAIM, listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), "")
+            r.b.onRelayEvent(stranger.toJson(), "wss://b")
+            assertFalse(r.b.mailbox.groupDone(grp))
+            // Peer naming the anchor via as done x is rejected
+            val anchorClaim = NostrEvent.sign(peerSk, n, Lt2.KIND_CLAIM, listOf(listOf("g", grp), listOf("done", Lt2.tag(pn))), "")
+            r.b.onRelayEvent(anchorClaim.toJson(), "wss://b")
+            assertFalse(r.b.mailbox.groupDone(grp))
+            // Peer naming post-command report pn1 succeeds only with own evidence
+            val claim = NostrEvent.sign(peerSk, n, Lt2.KIND_CLAIM, listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), "")
             r.b.onRelayEvent(claim.toJson(), "wss://b")
             assertEquals(evidence, r.b.mailbox.groupDone(grp))
             assertEquals(if (evidence) 1 else 3, r.b.mailbox.size)
         }
+    }
+
+    @Test
+    fun foreignTimedEntryDoesNotCloseOwnersSlot() = runTest {
+        val g = rig()
+        val pn = reportP(0)
+        val slotY = "aa11bb22"
+        val n = g.nowS()
+        // Stranger submits a timed entry for slotY before pn is heard, at an earlier `at`
+        val stranger = NostrEvent.sign(testKey(150), n, Lt2.KIND_COMMAND,
+            listOf(listOf("v", "3"), listOf("y", slotY), listOf("via", Lt2.tag(pn)), listOf("at", "${n + 100}"),
+                listOf("expiration", "${n + 3600}")), Base64.getEncoder().encodeToString(pcN(50)))
+        g.b.onRelayEvent(stranger.toJson())
+        // Report pn locks real owner
+        g.b.hear(pn)
+        advanceUntilIdle()
+        // Owner submits a timed entry for the exact same slotY at n + 120
+        g.b.onRelayEvent(timed(151, g.nowS(), slotY, n + 120, Lt2.tag(pn), pcN(51)).toJson())
+        // Stranger's slot runs first and is discarded unsigned -> owner's slot must still transmit!
+        fireAt(g, n + 100)
+        fireAt(g, n + 120)
+        assertEquals(listOf(pcN(51).hex()), g.m.sent.map { it.payload.hex() })
+        // Direct take() of a foreign timed entry on the same y must not evict the owner's timed entry!
+        val mb = Mailbox()
+        val ownT = Mailbox.Command(id = "own", ys = listOf(slotY), flood = true, payload = pcN(52),
+            knownAtMs = n * 1000L, expiresAtMs = (n + 3600) * 1000L, createdAt = n, at = n + 200,
+            via = Lt2.tag(pn), pubkey = "pk_own", relay = "wss://a")
+        val foeT = Mailbox.Command(id = "foe", ys = listOf(slotY), flood = true, payload = pcN(53),
+            knownAtMs = n * 1000L, expiresAtMs = (n + 3600) * 1000L, createdAt = n, at = n + 180,
+            via = Lt2.tag(pn), pubkey = "pk_foe", relay = "wss://a")
+        mb.add(ownT, n * 1000L)
+        mb.add(foeT, n * 1000L)
+        mb.take(foeT, (n + 180) * 1000L)
+        assertTrue(mb.pending("own"))
+        assertEquals(listOf("own"), mb.dueTimed((n + 200) * 1000L, (n + 200) * 1000L).map { it.id })
+    }
+
+    @Test
+    fun privateBridgeDeliversLockedBlindLostWhenViaWasHeard() = runTest {
+        val m = FakeMesh(caps); val r = FakeRelays(); val clock = { t0 + testScheduler.currentTime }; m.clock = clock
+        val b = Bridge(this, m, r, BridgeConfig(acceptOpen = false).noAnchorLead(), emptyList(),
+            clock = clock, random = Random(7), newKey = keySource(), bridgeKey = testKey(500))
+        val g = Rig(b, m, r, clock)
+        val pn = reportP(0)
+        val n = g.nowS()
+        // Owner's anchor locks pn on this private bridge (acceptOpen = false)
+        g.b.hear(pn)
+        advanceUntilIdle()
+        // Locked blind LOST entry whose via WAS heard must go out on the heard path/zero-hop
+        val blindEv = ownerEntry(n,
+            listOf(listOf("y", "cc44dd55"), listOf("via", Lt2.tag(pn)), listOf("p", testPub(500).hex()),
+                listOf("route", "flood"), listOf("blind", "1"), listOf("at", "${n + 120}"),
+                listOf("expiration", "${n + 3600}")), Base64.getEncoder().encodeToString(pcN(54)))
+        g.b.onRelayEvent(blindEv.toJson())
+        fireAt(g, n + 120)
+        assertEquals(listOf(pcN(54).hex()), g.m.sent.map { it.payload.hex() })
     }
 
     @Test

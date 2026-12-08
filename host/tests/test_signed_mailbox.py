@@ -183,7 +183,7 @@ def test_a_changed_c_adds_a_key_but_never_removes_the_owners():
     att = k(95)
     from nostrmesh import secp
     att_pk = secp.pubkey(att)
-    forged = p[:4] + lt2.report_commit(att_pk, p) + p[7:]
+    forged = p[:4] + lt2.report_commit(att_pk, p) + p[8:]
     junk = bytes([7]) * 29
 
     async def go(order):
@@ -275,7 +275,7 @@ def test_bad_anchors_refused():
         ve = KEYS.view(lt2.epoch(760))
         y = lt2.report_tag(ve, 760, 0).hex()
         timed_anchor = sign_event(owner_sk(bytes.fromhex(y)), T0, lt2.NOSTR_COMMAND_KIND,
-                                  [["v", "2"], ["y", y], ["at", str(T0 + 60)], ["via", y]], "")
+                                  [["v", "3"], ["y", y], ["at", str(T0 + 60)], ["via", y]], "")
         no_v = sign_event(owner_sk(bytes.fromhex(y)), T0, lt2.NOSTR_COMMAND_KIND, [["y", y]], "")
         for ev in (timed_anchor, no_v):
             await br.on_relay_event(ev.to_dict(), "wss://a")

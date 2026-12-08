@@ -10,14 +10,14 @@ import app.nostrmesh.nostr.unhex
  * Bridge identity, announcements, receipts and targeted mailbox entries (PROTOCOL.md 4.1). Port of
  * host/src/nostrmesh/market.py, checked against mailbox-v2.json:
  *
- * - format 2 entries (`["v", "2"]`), the only format: binding route, `["p", bridge]` targeting, `["r", network]`;
+ * - format 3 entries (`["v", "3"]`, LT3), the only format: binding route, `["p", bridge]` targeting, `["r", network]`;
  * - the claim proof SHA-256(P || pubkey) that only a bridge which heard report P can make in time;
  * - the receipt hop class and the announcement (kind 38244) tags.
  */
 object Market {
     const val RECEIPT_KIND = 4245
     const val ANNOUNCE_KIND = 38244
-    const val FORMAT2 = "2"
+    const val FORMAT3 = "3"
     val ROUTES = listOf("near", "direct", "flood", "both")
     /** Bridges named per entry that count. */
     const val MAX_P = 4
@@ -34,26 +34,25 @@ object Market {
 
     fun isNetwork(s: String?) = s != null && NETWORK.matches(s)
 
-    /** What a 4244 event's tags say about who may send it and how (format 1 or 2). */
-    data class Targeting(val fmt: Int, val route: String, val p: List<String>, val r: String?) {
+    /** What a 4244 event's tags say about who may send it and how. */
+    data class Targeting(val route: String, val p: List<String>, val r: String?) {
         val open get() = p.isEmpty()
         fun pIndex(pubkey: String?): Int? = p.indexOf(pubkey).takeIf { it >= 0 }
     }
 
     /**
-     * null: malformed (no `["v", "2"]`, bad p or r, too many p tags, unknown route). Format 1 (no "v") is
-     * gone since the signed mailbox (2026-11-18).
+     * null: malformed (no `["v", "3"]`, bad p or r, too many p tags, unknown route).
      */
     fun targeting(tags0: List<List<String>>): Targeting? {
         val tags = tags0.filter { it.size >= 2 }
-        if (tags.none { it[0] == "v" && it[1] == FORMAT2 }) return null
+        if (tags.none { it[0] == "v" && it[1] == FORMAT3 }) return null
         val route = tags.firstOrNull { it[0] == "route" }?.get(1) ?: "flood"
         if (route !in ROUTES) return null
         val ps = tags.filter { it[0] == "p" }.map { it[1] }
         if (ps.size > MAX_P_TAGS || !ps.all { isLowerHex(it, 32) }) return null
         val rs = tags.filter { it[0] == "r" }.map { it[1] }
         if (rs.size > 1 || !rs.all { isNetwork(it) }) return null
-        return Targeting(2, route, ps.distinct().take(MAX_P), rs.firstOrNull())
+        return Targeting(route, ps.distinct().take(MAX_P), rs.firstOrNull())
     }
 
     /** Hearing proof on an untimed claim: only a bridge that heard report P can make it before P is on the relays. */
@@ -81,7 +80,7 @@ object Market {
         relays: List<String> = emptyList(), acceptOpen: Boolean = true, receipts: Boolean = true, anchorLeadS: Long = 60,
         lateMaxS: Long = 40, radio: Pair<String, Long>? = null, ephemeral: Boolean = false,
     ): List<List<String>> {
-        val tags = mutableListOf(listOf("d", network), listOf("k", Lt2.KIND_COMMAND.toString()))
+        val tags = mutableListOf(listOf("d", network), listOf("k", Lt2.KIND_COMMAND.toString()), listOf("v", FORMAT3))
         regions.filter { it.isNotEmpty() }.forEach { tags += listOf("region", it) } // narrow first (0.10.0)
         // the state of the radio itself, not of the software (SPEC 3.2 "Radio health")
         if (radio != null) tags += listOf("radio", radio.first, radio.second.toString())
@@ -114,7 +113,7 @@ object Market {
         val tags = ev.tags.filter { it.size >= 2 }
         val get = LinkedHashMap<String, List<String>>()
         for (t in tags) get.putIfAbsent(t[0], t)
-        if (get["k"]?.get(1) != Lt2.KIND_COMMAND.toString() || "d" !in get) return null
+        if (get["k"]?.get(1) != Lt2.KIND_COMMAND.toString() || get["v"]?.get(1) != FORMAT3 || "d" !in get) return null
         val exp = get["expiration"]?.get(1) ?: ""
         if (exp.isEmpty() || exp.length > 12 || !exp.all { it in '0'..'9' } || exp.toLong() <= nowS) return null
         val d = get.getValue("d")[1]

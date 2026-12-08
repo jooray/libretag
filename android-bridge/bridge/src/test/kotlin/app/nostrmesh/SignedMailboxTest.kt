@@ -65,10 +65,10 @@ class SignedMailboxTest {
         onDatagram(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, p, meta)
 
     private fun anchor(i: Int, createdS: Long, sk: ByteArray = Synth.sk(i)) = NostrEvent.sign(sk, createdS, Lt2.KIND_COMMAND,
-        listOf(listOf("v", "2"), listOf("y", Lt2.tag(Synth.report(i))), listOf("expiration", "${createdS + 26 * 3600}")), "")
+        listOf(listOf("v", "3"), listOf("y", Lt2.tag(Synth.report(i))), listOf("expiration", "${createdS + 26 * 3600}")), "")
 
     private fun entry(ys: List<String>, createdS: Long, payload: ByteArray = pc, sk: ByteArray? = null, at: Long? = null, via: String? = null) =
-        ownerEntry(createdS, listOf(listOf("v", "2"), listOf("route", "flood"), listOf("expiration", "${createdS + 6 * 3600}")) +
+        ownerEntry(createdS, listOf(listOf("v", "3"), listOf("route", "flood"), listOf("expiration", "${createdS + 6 * 3600}")) +
             ys.map { listOf("y", it) } + listOfNotNull(at?.let { listOf("at", "$it") }, via?.let { listOf("via", it) }),
             Base64.getEncoder().encodeToString(payload), sk)
 
@@ -263,7 +263,7 @@ class SignedMailboxTest {
         g.b.onRelayEvent(anchor(755, g.nowS()).toJson())
         assertEquals(1L, g.counter("lt_anchor_added"))
         val timedAnchor = NostrEvent.sign(Synth.sk(755), g.nowS(), Lt2.KIND_COMMAND,
-            listOf(listOf("v", "2"), listOf("y", y), listOf("at", "${g.nowS() + 60}"), listOf("via", y)), "")
+            listOf(listOf("v", "3"), listOf("y", y), listOf("at", "${g.nowS() + 60}"), listOf("via", y)), "")
         val noV = NostrEvent.sign(Synth.sk(755), g.nowS(), Lt2.KIND_COMMAND, listOf(listOf("y", y)), "")
         g.b.onRelayEvent(timedAnchor.toJson())
         g.b.onRelayEvent(noV.toJson())

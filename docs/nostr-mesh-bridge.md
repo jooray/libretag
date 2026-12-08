@@ -257,7 +257,7 @@ Important note: **repeaters forward GRP_DATA regardless of channel**. The channe
 
 1. `#nostr` (new `data_type`) for the profiles `note`, `generic`, `dm4.*`.
 2. `#roadstr` + `0x0150` stays and the bridge understands it as an **alias** of the profiles `road.report` / `road.vote`. Existing Roadbeacon and Roadstr builds do not change. Do not send new road frames into both channels. The bridge enforces this with a ledger by `id`.
-3. `#libretag` + `0xFF4C` carries LT2 reports (45 B) and commands (29 B). The bridge does not decrypt them: it publishes the report as kind 4243 and sends the command from the mailbox (kind 4244) right after the report (8.9).
+3. `#libretag` + `0xFF4C` carries LT3 reports (61 B), Wi-Fi packets (45 B), BLE packets (141 B) and commands (29 B). The bridge does not decrypt them: it publishes the report as kind 4243 and sends the command from the mailbox (kind 4244) right after the report (8.9).
 4. The channel is public by construction (key from the name). It is neither privacy nor authorization.
 
 ## 5. MeshCore<->Nostr bridge
@@ -495,7 +495,7 @@ retention_days = 30
 | `localapi.py` | `LocalApiRadio`: MeshCore Open / `meshcored` local API, a thin wrapper over `meshcore_localapi.LocalApiClient` (P-256 pairing, subscribe/join, cursor, capabilities `tx_path_data`, `rx_path`, `rx_meta`, `duty_cap`, …) |
 | `relays.py` | relay pool, `OK`/`duplicate:` as success, retries 5 s / 30 s / 2 min / 10 min, final rejections (`invalid:`, `blocked:`, …) are not retried; optional NIP-42 AUTH (`[relays] auth_key`) |
 | `inbox.py` | inbox relays of a DM recipient (10050, 10002 read): only lists with a valid signature, only hosts that resolve to public addresses |
-| `market.py` | bridge identity, announcements, receipts, format 2 targeting, claim proofs; the vectors in `host/tests/vectors/mailbox-v2.json` (also the signed mailbox: which keys a report locks) |
+| `market.py` | bridge identity, announcements, receipts, format 3 (LT3) targeting, claim proofs; the vectors in `host/tests/vectors/mailbox-v2.json` (also the signed mailbox: which keys a report locks) |
 | `ledger.py` | SQLite (`~/.config/nostrmesh/ledger.sqlite`, 30 days): events (`heard_on_radio`, `published_at`, `sent_to_radio_at`), LT2 reports by SHA-256(P), command mailbox (signed, source relay, group), deletions of mailbox events (kind 5), answered `x` tags, transmitted `Pc` hashes, timed transmissions, closed groups, airtime spent, the outbox of unpublished events |
 | `bridge.py` | mesh → relays, relays → mesh (hold, "did I hear it meanwhile?", limits, geofence, DM queue for sleeping devices), airtime budgets (one for `#libretag`, one for the rest), outbox retries, heartbeat (8.10) |
 | `radio_health.py` | the radio's own state: down and degraded detection, the announcement and miss notes that follow it, the alert and recover hooks, the recovery steps (8.10) |
@@ -534,7 +534,7 @@ The tracker firmware no longer sends a public report, inbox poll or own Nostr ev
 
 ### 8.6 One packet per wake-up
 
-With LT2, one 51 B report goes out on `#libretag` at wake-up (at the boundary possibly a copy with `j = 1`). The public report on `#nostr` (`libretag.public`) is removed: any bridge publishes the same report as kind 4243 (8.9). The bridge never needs the tracker key; the device registry no longer has `libretag_key`.
+With LT3, one 67 B report goes out on `#libretag` at wake-up (at the boundary possibly a copy with `j = 1`). The public report on `#nostr` (`libretag.public`) is removed: any bridge publishes the same report as kind 4243 (8.9). The bridge never needs the tracker key; the device registry no longer has `libretag_key`.
 
 ### 8.7 Android app "Nostr bridge" (`android-bridge/`)
 
@@ -542,7 +542,7 @@ A native app (Kotlin, Material 3) that runs through the MeshCore Open local API 
 
 - **Channels:** `#nostr` and, depending on settings, `#roadstr` and `#libretag` (LT2, 8.9).
 - **Radio → Nostr:** all profiles including `dm4x.*`, with signature verification, dedupe and limits. A `dm4x` frame follows the switches and the maximum age of its `dm4` twin; with `unregisteredExpiringDm` (on by default) it goes up from any key. Every DM also goes to up to 6 inbox relays of the recipient (kind 10050 `relay` tags, then kind 10002 `r` tags marked read or unmarked; only public `wss://`, no local names or private addresses; the lookup is cached for 6 h, or 10 min when nothing was found).
-- **LibreTag (8.9):** 45 B reports and 141 B BLE packets go up as kind 4243 (expiration +14 d). The mailbox has plain and timed entries and honours NIP-09 cancels, with the same rules as `lt2svc.py`. A ticker checks timed entries twice a second.
+- **LibreTag (8.9):** 61 B reports, 45 B Wi-Fi packets and 141 B BLE packets go up as kind 4243 (expiration +14 d). The mailbox has plain and timed entries and honours NIP-09 cancels, with the same rules as `lt2svc.py`. A ticker checks timed entries twice a second.
 - **Nostr → radio:** LT2 commands, and DMs only for devices from the registry from allowed authors. For sleeping devices it waits for them to report. A relay DM with the +14 d expiration goes down as `dm4x.ref`. The app does no road downlink; Roadbeacon has that.
 - **Radio path:** zero-hop and direct need the MeshCore Open Local API capability `tx_path_data` (and `rx_path` for direct, to know the path). Without them the app follows the Python rules for an adapter without a path: only `route=flood` entries go out (as flood), everything else waits. The path of each caught report is stored for timed entries only when the server reports it (`rx_path`); with only a hop count, a timed entry can still go zero-hop.
 - **Cryptography:** secp256k1-kmp (as Roadbeacon).
@@ -570,11 +570,11 @@ The bridge decrypts nothing and does not know `K0` or `V_e`. The wire formats ar
 | KISS | from the packet | from the packet | transport code from the packet | flood in a region (TRANSPORT_FLOOD), zero-hop, path |
 | companion serial | path length `0xFF` = DIRECT (ZephCore `onChannelDataRecv`) | hop count only | none | flood in the node's own scope, zero-hop; no routed ACKs or path sends, because no received path |
 
-**Uplink.** A 45 B datagram on `#libretag` (`0xFF4C`) becomes kind **4243**: `["y", hex(P[0:4])]`, `["expiration", now + 14 d]`, `content = base64(P)`, signed by a new random key, `created_at` = when the radio heard it. The event is signed and written to the outbox when the packet is heard, so a crash during the wait loses nothing; the outbox entry is due a minute after the wait. The wait is 0.3 to 0.8 s for a report heard directly or over 1 or 2 hops with a path when no untimed command waits for it, else 2 to 5 s (above the claim round, so only a bridge that heard the report can prove it). If an event with the same `y` and the same content is already on `dedup_min_relays` relays, it is not published. A frame the node marks `queued`, or whose receive time is more than 20 s old (`approx_after_s`), or the first drain after a companion reconnect, goes out with `created_at` = now and `["approx", earliest]`, and never locks a key, triggers a send or gets a receipt (`lt_rx_stale`).
+**Uplink.** A 61 B report (or a 45 B Wi-Fi or 141 B BLE packet) on `#libretag` (`0xFF4C`) becomes kind **4243**: `["y", hex(P[0:4])]`, `["expiration", now + 14 d]`, `content = base64(P)`, signed by a new random key, `created_at` = when the radio heard it. Only a 61 B report locks keys, triggers a send or gets a receipt; Wi-Fi and BLE packets only go up. The event is signed and written to the outbox when the packet is heard, so a crash during the wait loses nothing; the outbox entry is due a minute after the wait. The wait is 0.3 to 0.8 s for a report heard directly or over 1 or 2 hops with a path when no untimed command waits for it, else 2 to 5 s (above the claim round, so only a bridge that heard the report can prove it). If an event with the same `y` and the same content is already on `dedup_min_relays` relays, it is not published. A frame the node marks `queued`, or whose receive time is more than 20 s old (`approx_after_s`), or the first drain after a companion reconnect, goes out with `created_at` = now and `["approx", earliest]`, and never locks a key, triggers a send or gets a receipt (`lt_rx_stale`).
 
 **Receipts** (kind 4245, on by default) go out with the report event, only for a report heard directly: `["route", "direct"]` for a DIRECT arrival, `["hops", "0"]` for a flood with 0 hops. None for a flood heard over repeaters.
 
-**Mailbox.** Kind 4244 entries need `["v", "2"]`, a signature by the key the report commits to (the signed mailbox of 4.2: a key locks when an event of it named `x` at least `anchor_lead_s` before the first live hearing and it fits `c`), and the targeting tags of 4.1. Anchors name five `y` per counter. An untimed command known before the report goes out on its first live hearing; a late one (from a locked key) while the report is at most `late_max_s` (40 s) old.
+**Mailbox.** Kind 4244 entries need `["v", "3"]`, a signature by the key the report commits to (the signed mailbox of 4.2: a key locks when an event of it named `x` at least `anchor_lead_s` before the first live hearing and it fits `c`), and the targeting tags of 4.1. Anchors name five `y` per counter. An untimed command known before the report goes out on its first live hearing; a late one (from a locked key) while the report is at most `late_max_s` (40 s) old.
 
 | `route` | The bridge sends a command |
 |---|---|
@@ -624,7 +624,7 @@ The bridge decrypts nothing and does not know `K0` or `V_e`. The wire formats ar
 
 **Regions to configure.** Since firmware 0.10.3 a tag in Slovakia floods first in the scope of the kraj it is in (PROTOCOL.md 2.7), so a bridge on a kraj border can hear reports in the neighbour's scope. List the bridge's own kraj first, then the neighbouring kraje it hears tags from, then the country, e.g. `regions = ["sk-ba", "sk-tt", "sk"]` for a bridge in Bratislava. Since firmware 0.10.4 the same holds in Czechia, with the kraje `cz-pha` … `cz-msk` and the country `cz`, e.g. `regions = ["cz-jmk", "cz-zlk", "cz-vys", "cz"]` for a bridge in Brno. A reply then goes out in the scope the report came in. With a scope it can't match, the bridge answers in its first region, and a repeater that doesn't carry that region drops the reply.
 
-**Configuration:** `[libretag]` and `[radio] regions`, see `host/bridge.example.toml`. `max_hops` and `ack_window_s` are gone and only logged; `[radio] region` is gone and refused, use `regions = ["<area>", "<country>"]`.
+**Configuration:** `[libretag]` and `[radio] regions`, see `host/bridge.example.toml`. Unknown keys are refused (among them the retired `max_hops`, `ack_window_s`, `pow_*`, `accept_legacy` and `[radio] region`; use `regions = ["<area>", "<country>"]`). The ledger carries a schema version; a ledger of another version is dropped and starts empty.
 
 ### 8.10 Staying up (Python)
 

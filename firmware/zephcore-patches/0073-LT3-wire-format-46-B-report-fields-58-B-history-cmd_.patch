@@ -1,0 +1,611 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Tue, 8 Dec 2026 08:08:43 +0100
+Subject: [PATCH] LT3 wire format: 46 B report fields, 58 B history, cmd_fp,
+ BLE console 0x35/0x36, bridge 61/45/141 and ["v","3"]
+
+Tracker: fills the LT3 report bytes (anchor_delta, sched_cfg, SCHED_MISMATCH, MUST_FLOOD,
+link, PREV_ACTIVE, cmd_seq + cmd_fp, hold_left_q, check_s, boot_info in byte 41, radio budget,
+link_cfg); history records 88 B (HIST_MAGIC 0xA8, new segment files); Wi-Fi packet buffers at
+33 B; commands deduplicated by (seq, fp); next_in of a steady NEAR hello stays on the anchor's
+grid (KEEP_ANCHOR); console adverts carry the reason and bind the phone's wake_salt.
+
+Bridge: uplinks 61 B reports, 45 B Wi-Fi and 141 B BLE packets; path locks and receipts only
+for reports; mailbox entries and announcements need ["v","3"]; kind 38244 carries it.
+---
+ zephcore/app/BridgeMesh.cpp   | 146 +++++++++++++++++-----------------
+ zephcore/src/main_tracker.cpp | 128 +++++++++++++++++++++--------
+ 2 files changed, 171 insertions(+), 103 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 6cf8659..563fe5c 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -291,8 +291,8 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		return;
+ 	}
+ 
+-	/* Only 45 B reports and 141 B BLE packets go up as kind 4243 */
+-	if (inner_len != LT_REPORT_P_LEN && inner_len != LT_BLE_P_LEN) {
++	/* LT3: 61 B reports, 45 B Wi-Fi and 141 B BLE packets go up as kind 4243 */
++	if (inner_len != LT_REPORT_P_LEN && inner_len != LT_WIFI_P_LEN && inner_len != LT_BLE_P_LEN) {
+ 		return;
+ 	}
+ 
+@@ -310,78 +310,79 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	if (heard_direct) _stats.lt_rx_direct++;
+ 	else _stats.lt_rx_flood++;
+ 
+-	/* Store / update path lock for this report's x tag */
++	/* Path locks only for reports (61 B): a Wi-Fi or BLE packet never takes a lock slot */
+ 	PathLock *lk = nullptr;
+-	bool keep_locked = false;
+-	uint8_t kept_pk[32];
+-	for (size_t i = 0; i < LOCK_CAP; i++) {
+-		if (_locks[i].used && memcmp(_locks[i].x, inner, 4) == 0) {
+-			/* Never let a spoofed frame reusing x wipe an already-locked owner PathLock */
+-			if (_locks[i].pk_locked) {
+-				if (inner_len != LT_REPORT_P_LEN ||
+-				    !lt_bridge_commit_check(_locks[i].pk, inner, inner_len)) {
+-					return;
+-				}
+-				keep_locked = true;
+-				memcpy(kept_pk, _locks[i].pk, 32);
+-			}
+-			lk = &_locks[i];
+-			break;
+-		}
+-	}
+-	if (!lk) {
+-		/* Protect locked owner vias from eviction by unlocked ambient traffic:
+-		 * prefer unused, then oldest unlocked by last-use time, else oldest locked. */
+-		PathLock *oldest_unlocked = nullptr;
+-		PathLock *oldest_any = &_locks[0];
++	if (inner_len == LT_REPORT_P_LEN) {
++		bool keep_locked = false;
++		uint8_t kept_pk[32];
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+-			if (!_locks[i].used) {
++			if (_locks[i].used && memcmp(_locks[i].x, inner, 4) == 0) {
++				/* Never let a spoofed frame reusing x wipe an already-locked owner PathLock */
++				if (_locks[i].pk_locked) {
++					if (!lt_bridge_commit_check(_locks[i].pk, inner, inner_len)) {
++						return;
++					}
++					keep_locked = true;
++					memcpy(kept_pk, _locks[i].pk, 32);
++				}
+ 				lk = &_locks[i];
+ 				break;
+ 			}
+-			uint32_t ts_i = _locks[i].used_ts > _locks[i].heard_ts ? _locks[i].used_ts : _locks[i].heard_ts;
+-			uint32_t ts_any = oldest_any->used_ts > oldest_any->heard_ts ? oldest_any->used_ts : oldest_any->heard_ts;
+-			if (ts_i < ts_any) oldest_any = &_locks[i];
+-			if (!_locks[i].pk_locked) {
+-				if (!oldest_unlocked) {
+-					oldest_unlocked = &_locks[i];
+-				} else {
+-					uint32_t ts_u = oldest_unlocked->used_ts > oldest_unlocked->heard_ts
+-							? oldest_unlocked->used_ts : oldest_unlocked->heard_ts;
+-					if (ts_i < ts_u) oldest_unlocked = &_locks[i];
++		}
++		if (!lk) {
++			/* Protect locked owner vias from eviction by unlocked ambient traffic:
++			 * prefer unused, then oldest unlocked by last-use time, else oldest locked. */
++			PathLock *oldest_unlocked = nullptr;
++			PathLock *oldest_any = &_locks[0];
++			for (size_t i = 0; i < LOCK_CAP; i++) {
++				if (!_locks[i].used) {
++					lk = &_locks[i];
++					break;
++				}
++				uint32_t ts_i = _locks[i].used_ts > _locks[i].heard_ts ? _locks[i].used_ts : _locks[i].heard_ts;
++				uint32_t ts_any = oldest_any->used_ts > oldest_any->heard_ts ? oldest_any->used_ts : oldest_any->heard_ts;
++				if (ts_i < ts_any) oldest_any = &_locks[i];
++				if (!_locks[i].pk_locked) {
++					if (!oldest_unlocked) {
++						oldest_unlocked = &_locks[i];
++					} else {
++						uint32_t ts_u = oldest_unlocked->used_ts > oldest_unlocked->heard_ts
++								? oldest_unlocked->used_ts : oldest_unlocked->heard_ts;
++						if (ts_i < ts_u) oldest_unlocked = &_locks[i];
++					}
+ 				}
+ 			}
++			if (!lk) lk = oldest_unlocked ? oldest_unlocked : oldest_any;
+ 		}
+-		if (!lk) lk = oldest_unlocked ? oldest_unlocked : oldest_any;
+-	}
+-	memset(lk, 0, sizeof(*lk));
+-	lk->used = true;
+-	memcpy(lk->x, inner, 4);
+-	if (keep_locked) {
+-		memcpy(lk->pk, kept_pk, 32);
+-		lk->pk_locked = true;
+-	}
+-	lk->heard_direct = heard_direct;
+-	lk->heard_ts = now;
+-	lk->used_ts = now;
+-	const char *rscope = resolveReplyScope(pkt, is_direct);
+-	if (rscope && rscope[0]) {
+-		lk->reply_scoped = true;
+-		strncpy(lk->reply_scope, rscope, sizeof(lk->reply_scope) - 1);
+-		lk->reply_scope[sizeof(lk->reply_scope) - 1] = '\0';
+-	} else {
+-		lk->reply_scoped = false;
+-		lk->reply_scope[0] = '\0';
+-	}
+-	if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
+-		lk->hash_size = pkt->getPathHashSize();
+-		lk->hops = hops;
+-		size_t pbytes = (size_t)hops * lk->hash_size;
+-		if (pbytes <= sizeof(lk->tag_path)) {
+-			memcpy(lk->tag_path, pkt->path, pbytes);
++		memset(lk, 0, sizeof(*lk));
++		lk->used = true;
++		memcpy(lk->x, inner, 4);
++		if (keep_locked) {
++			memcpy(lk->pk, kept_pk, 32);
++			lk->pk_locked = true;
++		}
++		lk->heard_direct = heard_direct;
++		lk->heard_ts = now;
++		lk->used_ts = now;
++		const char *rscope = resolveReplyScope(pkt, is_direct);
++		if (rscope && rscope[0]) {
++			lk->reply_scoped = true;
++			strncpy(lk->reply_scope, rscope, sizeof(lk->reply_scope) - 1);
++			lk->reply_scope[sizeof(lk->reply_scope) - 1] = '\0';
++		} else {
++			lk->reply_scoped = false;
++			lk->reply_scope[0] = '\0';
++		}
++		if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
++			lk->hash_size = pkt->getPathHashSize();
++			lk->hops = hops;
++			size_t pbytes = (size_t)hops * lk->hash_size;
++			if (pbytes <= sizeof(lk->tag_path)) {
++				memcpy(lk->tag_path, pkt->path, pbytes);
++			}
++			lk->has_path = lt_bridge_reverse_path(pkt->path, hops, lk->hash_size,
++							      lk->rev_path, sizeof(lk->rev_path)) > 0;
+ 		}
+-		lk->has_path = lt_bridge_reverse_path(pkt->path, hops, lk->hash_size,
+-						      lk->rev_path, sizeof(lk->rev_path)) > 0;
+ 	}
+ 
+ 	/* Publish kind 4243 with fresh ephemeral key */
+@@ -399,8 +400,8 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			nostr_pool_publish(json, jlen);
+ 		}
+ 
+-		/* Direct-only receipt (kind 4245) */
+-		if (heard_direct && jlen > 0) {
++		/* Direct-only receipt (kind 4245), for reports only */
++		if (heard_direct && jlen > 0 && inner_len == LT_REPORT_P_LEN) {
+ 			char eid_h[65], rtags[200];
+ 			lt_hex_encode(ev_id, 32, eid_h);
+ 			snprintf(rtags, sizeof(rtags),
+@@ -945,8 +946,9 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ 		handleRelayDelete5(pk, tags);
+ 	} else if (kind == LT_KIND_LT2_CLAIM) {
+ 		handleRelayClaim24244(pk, created_at, tags);
+-	} else if (kind == LT_KIND_LT2_ANNOUNCE) {
+-		recordKnownBridge(pk);
++	} else if (kind == LT_KIND_LT2_ANNOUNCE && strstr(tags, "[\"k\",\"4244\"]") &&
++		   strstr(tags, "[\"v\",\"3\"]")) {
++		recordKnownBridge(pk); /* LT3 bridges only: an LT2 bridge cannot take our entries */
+ 	}
+ }
+ 
+@@ -1021,8 +1023,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 					uint32_t created_at, const char *tags_json,
+ 					const char *content, size_t content_len)
+ {
+-	/* Require ["v","2"] */
+-	if (!strstr(tags_json, "[\"v\",\"2\"]")) {
++	/* LT3: require ["v","3"] */
++	if (!strstr(tags_json, "[\"v\",\"3\"]")) {
+ 		g_br_cnt[2]++;
+ 		return;
+ 	}
+@@ -1326,7 +1328,7 @@ void BridgeMesh::publishAnnouncement(bool radio_up)
+ 	char tags[768];
+ 	size_t o = 0;
+ 	o += (size_t)snprintf(tags + o, sizeof(tags) - o,
+-			      "[[\"d\",\"%s\"],[\"k\",\"4244\"]", net);
++			      "[[\"d\",\"%s\"],[\"k\",\"4244\"],[\"v\",\"3\"]", net);
+ 	for (uint8_t i = 0; i < _cfg->region_count && i < BRIDGE_MAX_REGIONS; i++) {
+ 		if (_cfg->regions[i][0] && o + 32 < sizeof(tags)) {
+ 			o += (size_t)snprintf(tags + o, sizeof(tags) - o,
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index a9dadae..00713a6 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -339,7 +339,8 @@ struct persisted {
+ 	uint8_t ref_fix;          /* ref_lat/lon: the fix at the last ACK or flooded report */
+ 	uint8_t ack_nb_n;         /* repeaters heard in the report of the last near ACK (moved without GPS) */
+ 	uint8_t ack_nb[LT_MAX_NB][2];
+-	uint8_t pad10[3];
++	uint8_t last_cmd_fp;      /* LT3: lt_command_fp() of the last command, with last_cmd_seq in reports */
++	uint8_t pad10[2];
+ 	int32_t path_lat_e7, path_lon_e7;
+ 	int32_t ref_lat_e7, ref_lon_e7;
+ 	lt_area_t areas[LT_AREA_ROWS]; /* bridge areas set by `area add` or SET_AREA (PROTOCOL.md 2.7) */
+@@ -386,6 +387,7 @@ static lt_mode_t mode = LT_MODE_IDLE;
+ static uint32_t track_interval_s = 120;
+ static int64_t mode_until_ms;
+ static uint8_t last_cmd_seq;
++static uint8_t last_cmd_fp; /* LT3: report byte 38 */
+ static bool pending_ack;
+ static bool ping_requested;
+ static bool mesh_scanning; /* meshscan: keep the radio in RX while asleep */
+@@ -460,7 +462,7 @@ static struct {
+ 	bool cmd;                 /* a command came in its window: evidence for the ladder */
+ 	bool extras;              /* LOST Wi-Fi or BLE packets wait for the decision */
+ 	bool wifi_pkt;
+-	uint8_t wifi_pt[LT_REPORT_PT_LEN];
++	uint8_t wifi_pt[LT_WIFI_PT_LEN];
+ 	bool dm_due;              /* the low-battery DM, sent with the flood when the report is not ACKed */
+ 	bool early;               /* the listen window was shortened after an ACK */
+ 	bool rep_heard;           /* a repeater was heard repeating a flood copy */
+@@ -563,7 +565,7 @@ static uint8_t bconwake_buf[LT_BCON_WAKE_LEN];
+ static uint8_t bconwake_salts[BCONWAKE_SALTS][6];
+ static uint8_t bconwake_nsalts, bconwake_next;
+ static uint8_t bconwake_hmacs;         /* this scan */
+-static bool bconwake_inject;           /* console `blecmd adv <26 hex>`: fed at the next scan */
++static bool bconwake_inject;           /* console `blecmd adv <28 hex>`: fed at the next scan */
+ static uint8_t bconwake_inject_buf[LT_BCON_WAKE_LEN];
+ static uint32_t bconwake_seen, bconwake_taken;
+ #define BCONWAKE_SEEN bconwake_seen
+@@ -668,7 +670,7 @@ static bool bcon_on;  /* the console window is open (advertising, or a connectio
+ static bool pair_on;  /* a blepair window */
+ static bool bcon_authed(void);
+ static void bcon_close(const char *why);
+-static int bcon_open(uint32_t sec);
++static int bcon_open(uint32_t sec, uint8_t reason, const uint8_t *wake_salt);
+ static void bcon_flush(void);
+ static void cli_exec(char *l);
+ #endif
+@@ -755,10 +757,10 @@ static bool save_cfg(void)
+  * radio: the tracker stores only ciphertext and needs no keys for it. `log` prints the
+  * diagnostics: whether the GPS found a fix, how long it searched, whether a repeater relayed
+  * the report. */
+-#define HIST_SEG  STATE_DIR "/hist%u"
++#define HIST_SEG  STATE_DIR "/hist3_%u" /* LT3 (0.11.0): 88 B records; the LT2 files hist0, hist1 are removed */
+ #define HIST_SEG_RECS 256 /* two segments: the newest 256..512 reports */
+ #define HIST_J    2       /* sealed as copy j=2: never on air, so not findable in packet archives */
+-#define HIST_MAGIC 0xA7
++#define HIST_MAGIC 0xA8 /* LT3 */
+ enum {
+ 	HF_FIX = 1, HF_RELAYED = 2, HF_RETX = 4, HF_DROPPED = 8, HF_CMD = 16, HF_BORDER = 32,
+ 	HF_DISCOVER = 64, HF_LOW = 128,
+@@ -781,12 +783,12 @@ struct histrec {
+ 	uint16_t search_s;   /* from wake to report: GPS search (and fix timeout) */
+ 	uint8_t nb_total;
+ 	uint8_t p_len;
+-	uint8_t p[LT_REPORT_P_LEN]; /* sealed report as sent */
++	uint8_t p[LT_HIST_P_LEN]; /* the report sealed as copy j (plain seal, 58 B) */
+ 	uint8_t j;           /* LT_J_HIST, or LT_J_HIST_SILENT for a wake-up without a report; 0 = 0.5 record */
+ 	uint8_t flags2;      /* HF2_* */
+-	uint8_t rsv[5];
++	uint8_t rsv[8];
+ } __packed;
+-BUILD_ASSERT(sizeof(struct histrec) == 72, "histrec size");
++BUILD_ASSERT(sizeof(struct histrec) == 88, "histrec size");
+ 
+ static struct histrec hist_cur;
+ static bool hist_open;
+@@ -819,6 +821,8 @@ static void hist_init(void)
+ 	}
+ 	hist_count = (uint16_t)MIN(sz[hist_seg], HIST_SEG_RECS);
+ 	fs_unlink(STATE_DIR "/hist"); /* 0.5.1 ring file */
++	fs_unlink(STATE_DIR "/hist0"); /* LT2 segments (72 B records): unreadable under LT3 */
++	fs_unlink(STATE_DIR "/hist1");
+ 	hist_seq = 0;
+ 	for (unsigned i = 0; i < 2; i++) {
+ 		struct fs_file_t f;
+@@ -1229,6 +1233,7 @@ static void load_cfg(void)
+ 	cfg.anchor_count = MIN(cfg.anchor_count, (uint8_t)ANCHORS_MAX);
+ 	/* LOST/TRACK and the last command survive a reboot (a brownout must not end LOST) */
+ 	last_cmd_seq = cfg.last_cmd_seq;
++	last_cmd_fp = cfg.last_cmd_fp;
+ 	if (cfg.mode != LT_MODE_IDLE && cfg.mode <= LT_MODE_LOST && cfg.mode_left_min) {
+ 		mode = (lt_mode_t)cfg.mode;
+ 		mode_until_ms = k_uptime_get() + (int64_t)cfg.mode_left_min * 60000;
+@@ -1306,7 +1311,7 @@ static void save_mode(void)
+ 
+ 		left = ms > 0 ? (uint16_t)MIN(ms / 60000 + 1, 65535) : 0;
+ 	}
+-	bool changed = cfg.mode != (uint8_t)mode || cfg.last_cmd_seq != last_cmd_seq ||
++	bool changed = cfg.mode != (uint8_t)mode || cfg.last_cmd_seq != last_cmd_seq || cfg.last_cmd_fp != last_cmd_fp ||
+ 		       cfg.track_interval_s != track_interval_s ||
+ 		       (left > cfg.mode_left_min ? left - cfg.mode_left_min : cfg.mode_left_min - left) > 10;
+ 
+@@ -1314,6 +1319,7 @@ static void save_mode(void)
+ 		cfg.mode = (uint8_t)mode;
+ 		cfg.mode_left_min = left;
+ 		cfg.last_cmd_seq = last_cmd_seq;
++		cfg.last_cmd_fp = last_cmd_fp;
+ 		cfg.track_interval_s = (uint16_t)MIN(track_interval_s, 65535U);
+ 		save_cfg();
+ 	}
+@@ -2597,6 +2603,7 @@ static void wz_print_status(void);
+ /* the plaintext fields every report and history record share */
+ static void report_fields(lt_report_t *r, bool with_fix, uint8_t pct, bool low)
+ {
++	lt_report_init(r);
+ 	r->has_fix = with_fix && fix_valid;
+ 	if (r->has_fix) {
+ 		r->fix_time = fix_time;
+@@ -2615,6 +2622,8 @@ static void report_fields(lt_report_t *r, bool with_fix, uint8_t pct, bool low)
+ 	r->energy = lt_energy_encode(cfg.energy_uah / 1000);
+ }
+ 
++static void report_lt3_fields(lt_report_t *r, uint32_t n);
++
+ /* A wake-up without a report (owner nearby): the fix goes to the history only, sealed as copy
+  * j=3 of the next counter. */
+ static void hist_silent(const lt_wake_out_t *d)
+@@ -2627,6 +2636,7 @@ static void hist_silent(const lt_wake_out_t *d)
+ 	r.quiet = true;
+ 	r.quiet_owner = d->reason == LT_QUIET_OWNER;
+ 	r.quiet_parked = d->reason == LT_QUIET_STILL;
++	report_lt3_fields(&r, n_cur);
+ 	keys_for(n_cur);
+ 	h.magic = HIST_MAGIC;
+ 	h.n = n_cur;
+@@ -2669,6 +2679,40 @@ static lt_link_in_t link_in(bool has_fix, int32_t lat_e7, int32_t lon_e7, bool i
+ 	return in;
+ }
+ 
++/* LT3: the anchor's grid was set with another interval or report_every than the current ones */
++static bool sched_mismatch(void)
++{
++	return sched.anchor.valid &&
++	       (gx[0].base_s != (uint32_t)cfg.interval_min * 60U || gx[0].every != report_every());
++}
++
++/* LT3 report bytes the app reads the tag's schedule and link state from (PROTOCOL.md 2): what holds
++ * right before report n goes on air */
++static void report_lt3_fields(lt_report_t *r, uint32_t n)
++{
++	uint32_t now = uptime_s();
++
++	r->cmd_seq = last_cmd_seq;
++	r->cmd_fp = last_cmd_fp;
++	r->link = lk.link;
++	r->prev_active = sched.prev.valid && sched.prev_slots_left > 0;
++	r->sched_mismatch = sched_mismatch();
++	r->anchor_delta = lt_sched_anchor_delta_for(&sched, n);
++	r->sched_interval_min = cfg.interval_min;
++	r->sched_report_every = report_every();
++	r->check_s = cfg.check_s;
++	r->idle_floods_left = lt_link_budget_left(&lk, now);
++	r->flood_lvl = lk.lad.lvl & 0x03;
++	r->hold_cfg = lk.hold & LT_ACK_HOLD;
++	r->ack_patience = cfg.ack_patience;
++	r->hold_left_q = LT_HOLD_LEFT_NONE;
++	if (lk.link == LT_LINK_NEAR && lk.hold && lk.t_ack_ok) {
++		uint32_t hs = lt_hold_s(lk.hold, period_s()), age = now - lk.t_ack_s;
++
++		r->hold_left_q = age < hs ? (uint8_t)MIN((hs - age) / 900U, 254U) : 0;
++	}
++}
++
+ /* the flood levels at the tag's last fix (PROTOCOL.md 2.7): a state-file area row of the home
+  * network, else the region (kraj) at the fix; its macro-region if any (e.g. sk-zapad); the
+  * country's region; unscoped */
+@@ -2761,7 +2805,7 @@ static void queue_extras(uint8_t rt)
+ #if IS_ENABLED(CONFIG_LIBRETAG_WIFI)
+ 	if (rp.wifi_pkt && txq_n < TXQ_MAX) {
+ 		size_t l = lt_build_extra_packet(keys.k.view, cfg.channel_mode ? chan_key : nullptr, rp.n, LT_J_WIFI,
+-						 rp.wifi_pt, LT_REPORT_PT_LEN, txq[txq_n], sizeof(txq[0]));
++						 rp.wifi_pt, LT_WIFI_PT_LEN, txq[txq_n], sizeof(txq[0]));
+ 		if (l) {
+ 			txq_kind[txq_n] = FLK_EXTRA;
+ 			txq_j[txq_n] = LT_J_WIFI;
+@@ -2896,7 +2940,6 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	last_rep_country = cfg.country;
+ 	last_rep_freq = cfg.freq;
+ 	r.cmd_ack = pending_ack;
+-	r.cmd_seq = last_cmd_seq;
+ 	/* 0.9.4: the first report since the boot says so; its history record (same r) too */
+ 	r.boot = boot_report_due;
+ 	r.boot_info = lt_boot_info(lt_boot_cause(boot_rst), boot_resets_at_boot);
+@@ -2914,7 +2957,7 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 		ble_sum_valid = false;
+ 	}
+ #if IS_ENABLED(CONFIG_LIBRETAG_WIFI)
+-	uint8_t wifi_pt[LT_REPORT_PT_LEN];
++	uint8_t wifi_pt[LT_WIFI_PT_LEN];
+ 	bool wifi_pkt = false;
+ 	if (!r.has_fix && !wake_scanned) {
+ 		/* a wake-up that did not scan at its start (a console report): scan now */
+@@ -2935,7 +2978,10 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	size_t nets = plan_networks(&r);
+ 
+ 	keys_for(n_cur);
+-	r.sync = lt_sched_sync_for(&sched, n_cur); /* 0.10.0: the anchor is report n - 1 */
++	/* LT3: the schedule and link state right before n goes on air; MUST_FLOOD: a flood follows when
++	 * this hello or routed copy is not ACKed */
++	report_lt3_fields(&r, n_cur);
++	r.must_flood = keep.o.first != LT_SEND_FLOOD && keep.o.must && keep.o.flood_allowed;
+ 	memset(&rp, 0, sizeof(rp));
+ 	sent_acked = false;
+ 	sent_payload_len[0] = sent_payload_len[1] = 0;
+@@ -2979,9 +3025,14 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	} else {
+ 		uint8_t ks[32];
+ 
+-		/* a NEAR tag's hello is usually ACKed, which moves the anchor to it: the next report is
+-		 * report_every slots from it; otherwise the grid runs on */
+-		if (lk.link == LT_LINK_NEAR || !grid_valid(0)) {
++		/* LT3: a steady NEAR hello is ACKed with KEEP_ANCHOR (PROTOCOL.md 3.3), so the grid runs on.
++		 * An ACK re-anchors on this report when the app may not keep the anchor (no grid, a changed
++		 * interval or report_every, BOOT, CMD_ACK, MUST_FLOOD): the next report is report_every slots
++		 * from it then */
++		bool reanchor = !grid_valid(0) || sched_mismatch() ||
++				(lk.link == LT_LINK_NEAR && (r.boot || r.cmd_ack || r.must_flood));
++
++		if (reanchor) {
+ 			lt_slot_key(keys.k.cmd, n_cur, ks);
+ 			hello_s = lt_slot_offset(ks, report_every(), (uint32_t)cfg.interval_min * 60U);
+ 		} else {
+@@ -3554,7 +3605,7 @@ static void buzz(uint8_t seconds)
+ 
+ static void apply_command(const lt_command_t *c)
+ {
+-	if (c->seq == last_cmd_seq && last_cmd_seq != 0) {
++	if (c->seq == last_cmd_seq && c->fp == last_cmd_fp && last_cmd_seq != 0) {
+ 		pending_ack = true; /* already done (a second copy): acknowledge again, do not repeat */
+ 		cmd_ack_left = 3;
+ 		return;
+@@ -3646,7 +3697,7 @@ static void apply_command(const lt_command_t *c)
+ 		 * transmit floor. The boot switch (blecon boot off) and the reset count do not apply: the
+ 		 * owner asked. Acknowledged in the next report like every command. */
+ 		uint32_t s = lt_bcon_cmd_window_s(c->args[0]);
+-		int err = !tx_ok_now() ? -ENOSPC : bcon_open(s);
++		int err = !tx_ok_now() ? -ENOSPC : bcon_open(s, LT_BCON_REASON_CMD, NULL);
+ 
+ 		if (err) {
+ 			LOG_WRN("blecon: command, no window (%d)", err);
+@@ -3661,6 +3712,7 @@ static void apply_command(const lt_command_t *c)
+ 	}
+ 	planned_due_ms = 0; /* a new mode or interval: the next wake-up is computed afresh */
+ 	last_cmd_seq = c->seq;
++	last_cmd_fp = c->fp;
+ 	pending_ack = true;
+ 	cmd_ack_left = 3; /* R4 */
+ 	save_mode();
+@@ -3745,7 +3797,7 @@ static void look_now(void)
+ /* a command taken from the mesh (direct: it arrived on a DIRECT route) or the phone's advert */
+ static void take_command(const lt_command_t *c, bool direct, bool retry, uint16_t k, bool ble)
+ {
+-	bool dup = c->seq == last_cmd_seq && last_cmd_seq != 0;
++	bool dup = c->seq == last_cmd_seq && c->fp == last_cmd_fp && last_cmd_seq != 0;
+ 	bool lt = c->op == LT_OP_SET_MODE && (c->args[0] == LT_MODE_TRACK || c->args[0] == LT_MODE_LOST);
+ 
+ 	lc.taken = true;
+@@ -4067,7 +4119,7 @@ static void blecmd_handle(void)
+ }
+ 
+ #if BCON
+-/* 0.9.5: a 0x26 advert from the scan: a salt not taken in this boot, then one HMAC with usb_key.
++/* 0.9.5, LT3: a 0x36 advert from the scan: a salt not taken in this boot, then one HMAC with usb_key.
+  * Ours opens the console window for LT_BCON_WINDOW_S as a BLE_CONSOLE command would: paired, above
+  * the transmit floor, not closed after LT_BCON_FAILS failed handshakes. The boot switch and the
+  * reset count do not apply (the owner asked). No report, no n, no acknowledgement. */
+@@ -4085,27 +4137,31 @@ static void bconwake_handle(void)
+ 		return; /* unpaired, the window is already open, or too many this scan */
+ 	}
+ 	for (uint8_t i = 0; i < bconwake_nsalts; i++) {
+-		if (!memcmp(bconwake_salts[i], a + 1, 6)) {
++		if (!memcmp(bconwake_salts[i], a + 2, 6)) {
+ 			return; /* taken before in this boot: a replay */
+ 		}
+ 	}
+ 	bconwake_hmacs++;
+-	if (!lt_bcon_wake_match(keys.k.usb_key, a, sizeof(a))) {
++	uint8_t op;
++
++	if (!lt_bcon_wake_match(keys.k.usb_key, a, sizeof(a), &op)) {
+ 		return; /* another owner's phone, or a forgery */
+ 	}
+-	int err = !tx_ok_now() ? -ENOSPC : bcon_open(LT_BCON_WINDOW_S);
++	/* both ops (console, "here") open the window; its adverts carry reason WAKE and are bound to the
++	 * phone's wake_salt, so the phone knows the advert answers its own request (PROTOCOL.md 6.2) */
++	int err = !tx_ok_now() ? -ENOSPC : bcon_open(LT_BCON_WINDOW_S, LT_BCON_REASON_WAKE, a + 2);
+ 
+ 	if (err) {
+ 		LOG_WRN("blecon: wake advert, no window (%d)", err);
+ 		return;
+ 	}
+-	memcpy(bconwake_salts[bconwake_next], a + 1, 6);
++	memcpy(bconwake_salts[bconwake_next], a + 2, 6);
+ 	bconwake_next = (uint8_t)((bconwake_next + 1) % BCONWAKE_SALTS);
+ 	if (bconwake_nsalts < BCONWAKE_SALTS) {
+ 		bconwake_nsalts++;
+ 	}
+ 	bconwake_taken++;
+-	LOG_INF("blecon: opened by the phone's wake advert for %u s", LT_BCON_WINDOW_S);
++	LOG_INF("blecon: opened by the phone's wake advert (op %u) for %u s", op, LT_BCON_WINDOW_S);
+ }
+ #endif
+ #endif
+@@ -5259,6 +5315,8 @@ static int64_t bcon_until_ms;       /* advertising ends; a session keeps the win
+ static int64_t bcon_adv_ms;         /* next refresh of `left` */
+ static int64_t bcon_conn_ms, bcon_rx_ms, bcon_sess_ms, bcon_flush_ms;
+ static uint8_t bcon_salt[6];
++static uint8_t bcon_adv_reason;     /* LT3: LT_BCON_REASON_* of this window, in the advert */
++static uint8_t bcon_wake_salt[LT_BCON_SALT_LEN]; /* with reason WAKE: the phone's salt, bound into the advert */
+ static uint8_t bcon_mfg[2 + LT_BCON_ADV_LEN];
+ static uint8_t bcon_tn[LT_BCON_NONCE_LEN];
+ static lt_bcon_t bcon_s;
+@@ -5434,7 +5492,7 @@ static void bcon_adv_fill(void)
+ {
+ 	bcon_mfg[0] = 0xFF; /* company 0xFFFF, little endian */
+ 	bcon_mfg[1] = 0xFF;
+-	lt_bcon_adv(keys.k.usb_key, bcon_salt, bcon_left_s(), bcon_mfg + 2);
++	lt_bcon_adv(keys.k.usb_key, bcon_salt, bcon_left_s(), bcon_adv_reason, bcon_wake_salt, bcon_mfg + 2);
+ 	bcon_adv_ms = k_uptime_get() + 10000;
+ }
+ 
+@@ -5574,7 +5632,7 @@ static void bcon_wipe(void)
+ 	}
+ }
+ 
+-static int bcon_open(uint32_t sec)
++static int bcon_open(uint32_t sec, uint8_t reason, const uint8_t *wake_salt)
+ {
+ 	if (!keys.locked) {
+ 		return -EPERM; /* first activation is cable only: an unpaired tag never listens */
+@@ -5594,6 +5652,12 @@ static int bcon_open(uint32_t sec)
+ 		ble_ready = true;
+ 	}
+ 	bcon_until_ms = k_uptime_get() + (int64_t)sec * 1000;
++	bcon_adv_reason = reason & 0x03;
++	if (bcon_adv_reason == LT_BCON_REASON_WAKE && wake_salt) {
++		memcpy(bcon_wake_salt, wake_salt, LT_BCON_SALT_LEN);
++	} else if (bcon_adv_reason == LT_BCON_REASON_WAKE) {
++		bcon_adv_reason = LT_BCON_REASON_LOCAL;
++	}
+ 	if (bcon_on) {
+ 		if (bcon_advertising) {
+ 			bcon_adv_fill();
+@@ -6694,7 +6758,7 @@ static void fl_summary(void)
+ 	r[21] = (uint8_t)(rp.link_before | (lk.link << 4));
+ 	r[22] = rp.flood_sent ? rp.lvl : 0xFF;
+ 	r[23] = (rp.r.has_fix ? 1 : 0) | (rp.acked ? 2 : 0) | (rp.ack_routed ? 4 : 0) | (rp.early ? 8 : 0) |
+-		(rp.r.sync ? 16 : 0) | (rp.answer ? 32 : 0) | (rp.o.parked ? 64 : 0) | (rp.o.budget_hit ? 128 : 0);
++		(rp.r.anchor_delta == 1 ? 16 : 0) | (rp.answer ? 32 : 0) | (rp.o.parked ? 64 : 0) | (rp.o.budget_hit ? 128 : 0);
+ 	sys_put_le16(rp.search_s, r + 24);
+ 	r[26] = rp.r.hacc_m;
+ 	r[27] = rp.copies;
+@@ -8038,7 +8102,7 @@ static void cli_exec(char *l)
+ 		} else if (argc >= 2 && !strcmp(argv[1], "open")) {
+ 			int s = argc >= 3 ? CLAMP(atoi(argv[2]), 30, 600) : LT_BCON_WINDOW_S;
+ 			bool tx = tx_ok_now();
+-			int err = !tx ? -ENOSPC : bcon_open((uint32_t)s);
++			int err = !tx ? -ENOSPC : bcon_open((uint32_t)s, LT_BCON_REASON_LOCAL, NULL);
+ 
+ 			if (err == -EPERM) {
+ 				out("ERR blecon: not paired\r\n");
+@@ -8170,6 +8234,8 @@ static void cli_exec(char *l)
+ 		cfg.has_owner = 0;
+ 		cfg.last_cmd_seq = 0;
+ 		last_cmd_seq = 0;
++		cfg.last_cmd_fp = 0;
++		last_cmd_fp = 0;
+ 		save_cfg();
+ 		usb_session = false;
+ 		print_status();
+@@ -8802,7 +8868,7 @@ int main(void)
+ 	/* 0.8.0: a paired tag listens on Bluetooth for 3 minutes after a boot (not switched off, above
+ 	 * the transmit floor, not in a reset loop) */
+ 	if (lt_bcon_window_ok(keys.locked, cfg.bcon_off, tx_ok_now(), cfg.boot_resets)) {
+-		int err = bcon_open(LT_BCON_WINDOW_S);
++		int err = bcon_open(LT_BCON_WINDOW_S, LT_BCON_REASON_BOOT, NULL);
+ 
+ 		if (err) {
+ 			LOG_WRN("blecon: no window (%d)", err);

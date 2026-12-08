@@ -55,7 +55,7 @@ class Lt2TimedTest {
         val r = FakeRelays()
         val clock = { t0 + testScheduler.currentTime }
         m.clock = clock
-        return Rig(Bridge(this, m, r, cfg.legacyTiming(), emptyList(), clock = clock, random = Random(7), newKey = keySource()), m, r, clock)
+        return Rig(Bridge(this, m, r, cfg.noAnchorLead(), emptyList(), clock = clock, random = Random(7), newKey = keySource()), m, r, clock)
     }
 
     private fun Rig.nowS() = clock() / 1000

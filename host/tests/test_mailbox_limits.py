@@ -27,13 +27,13 @@ def pow_event(pc, tags, bits=0, sk=None, created_at=T0, target=None):
 
 
 def timed_tags(xc_, at, via, g=None, created_at=T0):
-    t = [["v", "2"], ["y", xc_.hex()], ["route", "flood"], ["expiration", str(created_at + 48 * 3600)],
+    t = [["v", "3"], ["y", xc_.hex()], ["route", "flood"], ["expiration", str(created_at + 48 * 3600)],
          ["at", str(at)], ["via", via.hex()]]
     return t + ([["g", g]] if g else [])
 
 
 def plain_tags(ys, g=None, created_at=T0):
-    t = [["v", "2"]] + [["y", y.hex()] for y in ys] + [["route", "flood"], ["expiration", str(created_at + 48 * 3600)]]
+    t = [["v", "3"]] + [["y", y.hex()] for y in ys] + [["route", "flood"], ["expiration", str(created_at + 48 * 3600)]]
     return t + ([["g", g]] if g else [])
 
 
@@ -462,9 +462,13 @@ def test_group_not_closed_by_copies_of_report_via():
 
 def test_done_claim_needs_own_evidence():
     p_n, p_n1 = report(1030), report(1031)
+    peer_sk = k(701)
+    peer_pk = secp.pubkey(peer_sk).hex()
 
-    async def go(evidence):
+    async def go(evidence, as_peer=True, use_via=False):
         br = make(timed_claim_lead_s=0.05)
+        if as_peer:
+            br.lt2.peers.add(peer_pk)
         await br.start()
         await br.on_datagram(heard(p_n, 3))
         await br.drain()
@@ -476,8 +480,9 @@ def test_done_claim_needs_own_evidence():
             rep = sign_event(k(700), now + 940, lt2.NOSTR_REPORT_KIND, [["y", p_n1[:4].hex()]],
                              base64.b64encode(p_n1).decode())
             await br.on_relay_event(rep.to_dict(), "wss://b")
-        done = sign_event(k(701), now + 950, lt2.NOSTR_CLAIM_KIND,
-                          [["g", G], ["done", p_n1[:4].hex()], ["at", str(now + 900)]], "")
+        done_x = p_n[:4].hex() if use_via else p_n1[:4].hex()
+        done = sign_event(peer_sk, now + 950, lt2.NOSTR_CLAIM_KIND,
+                          [["g", G], ["done", done_x], ["at", str(now + 900)]], "")
         await br.on_relay_event(done.to_dict(), "wss://b")
         for i in (2, 3):
             br.clock_ref["t"] = now + 900 * i - 0.05
@@ -486,10 +491,17 @@ def test_done_claim_needs_own_evidence():
         await br.stop()
         return br
 
-    br = run(go(False))
+    br = run(go(False, as_peer=True))
     assert not br.ledger.group_done(G) and br.stats.c["lt_group_done_claim_ignored"] == 1
     assert len(br.radio.sent) == 2
-    br = run(go(True))
+    # Stranger (not peer / not known) is rejected even with report evidence
+    br = run(go(True, as_peer=False))
+    assert not br.ledger.group_done(G) and br.stats.c["lt_group_done_claim_ignored"] == 1
+    # Anchor via named as done x is rejected
+    br = run(go(True, as_peer=True, use_via=True))
+    assert not br.ledger.group_done(G) and br.stats.c["lt_group_done_claim_ignored"] == 1
+    # Configured peer with post-command evidence closes the group
+    br = run(go(True, as_peer=True))
     assert br.ledger.group_done(G) and br.stats.c["lt_group_closed_by_claim"] == 1 and br.radio.sent == []
 
 
@@ -857,3 +869,108 @@ def test_nip42_auth_then_publish():
     res, url = run(go())
     assert list(res.values()) == [(True, "")]
     assert ["relay", url] in seen["auth"].tags and seen["auth"].pubkey == secp.pubkey(sk).hex()
+
+
+def test_unicode_superscript_digit_does_not_crash_bridge():
+    """Audit 2.3: Unicode digits like '²' pass str.isdigit() but raise ValueError in int()."""
+    async def go():
+        br = make()
+        await br.start()
+        now = int(br.clock_ref["t"])
+        # Superscript in expiration, at, and claim hops must not raise
+        ev1 = sign_event(k(730), now, lt2.NOSTR_COMMAND_KIND,
+                         [["v", "3"], ["y", "11223344"], ["expiration", "²"], ["at", "²"], ["via", "11223344"]],
+                         base64.b64encode(command(10)).decode())
+        ev2 = sign_event(k(731), now, lt2.NOSTR_CLAIM_KIND,
+                         [["y", "11223344"], ["hops", "²"]], "")
+        ev3 = sign_event(k(732), now, 38244,
+                         [["d", "sk"], ["k", "4244"], ["expiration", "²"], ["radio", "up", "²"]], "")
+        await br.on_relay_event(ev1.to_dict(), "wss://a")
+        await br.on_relay_event(ev2.to_dict(), "wss://a")
+        await br.on_relay_event(ev3.to_dict(), "wss://a")
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert br.stats.c["lt_mailbox_bad"] >= 1
+
+
+def test_foreign_timed_entry_does_not_close_owners_slot():
+    """Audit 2.3: a stranger's timed entry for the same slot y must not block the owner's entry."""
+    p_n = report(1090)
+
+    async def go():
+        br = make(timed_claim_lead_s=0.05)
+        await br.start()
+        # Anchor + report locks the real owner
+        now = int(br.clock_ref["t"])
+        anc = sign_event(owner_sk(p_n[:4]), now - 120, lt2.NOSTR_COMMAND_KIND,
+                         [["v", "3"], ["y", p_n[:4].hex()]], "")
+        await br.on_relay_event(anc.to_dict(), "wss://a")
+        # Stranger queues a timed entry for the same slot y BEFORE p_n is heard, at an earlier `at`
+        slot_y = "aa11bb22"
+        stranger = sign_event(k(740), now - 30, lt2.NOSTR_COMMAND_KIND,
+                              [["v", "3"], ["y", slot_y], ["via", p_n[:4].hex()], ["at", str(now + 100)]],
+                              base64.b64encode(command(740)).decode())
+        await br.on_relay_event(stranger.to_dict(), "wss://a")
+        # Now p_n arrives and locks owner (NOT stranger)
+        await br.on_datagram(heard(p_n, 0))
+        await br.drain()
+        # Owner queues a timed entry for the exact same slot y at now + 120
+        owner_cmd = sign_event(owner_sk(p_n[:4]), now, lt2.NOSTR_COMMAND_KIND,
+                               [["v", "3"], ["y", slot_y], ["via", p_n[:4].hex()], ["at", str(now + 120)]],
+                               base64.b64encode(command(741)).decode())
+        await br.on_relay_event(owner_cmd.to_dict(), "wss://a")
+        # Stranger's timed tick runs first (and fails unsigned) -> must NOT poison answered for owner
+        br.clock_ref["t"] = now + 100
+        br.lt2.timed_tick(br.clock_ref["t"])
+        await br.drain()
+        br.clock_ref["t"] = now + 120
+        br.lt2.timed_tick(br.clock_ref["t"])
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [d.payload for d in br.radio.sent] == [command(741)]
+
+
+def test_lost_claim_on_copy0_does_not_replay_on_copy10():
+    """Audit 2.3: losing a claim on copy 0 closes sibling y tags of that entry so copy 10 won't re-send."""
+    p0 = report(1095, 0)
+    p10 = report(1095, 10)
+    peer_sk = k(750)
+    peer_pk = secp.pubkey(peer_sk).hex()
+
+    async def go():
+        br = make(claim=True, claim_wait_s=0.05)
+        br.lt2.peers.add(peer_pk)
+        await br.start()
+        t_start = int(br.clock_ref["t"])
+        pc = command(755)
+        entry = sign_event(owner_sk(p0[:4]), t_start, lt2.NOSTR_COMMAND_KIND,
+                           [["v", "3"], ["y", p0[:4].hex()], ["y", p10[:4].hex()]],
+                           base64.b64encode(pc).decode())
+        await br.on_relay_event(entry.to_dict(), "wss://a")
+        # Advance clock past anchor_lead_s (60 s) so report p0 locks the owner's key
+        now = t_start + 120
+        br.clock_ref["t"] = now
+        # Closer peer claims copy 0 with 0 hops
+        rival = sign_event(peer_sk, now, lt2.NOSTR_CLAIM_KIND,
+                           [["y", p0[:4].hex()], ["hops", "0"]], "")
+        await br.on_relay_event(rival.to_dict(), "wss://b")
+        # This bridge hears copy 0 over 2 hops -> loses claim
+        await br.on_datagram(heard(p0, 2))
+        await asyncio.sleep(0.08)
+        await br.drain()
+        assert br.stats.c["lt_cmd_lost_claim"] == 1
+        # Copy 10 of the same report arrives 8 s later -> must NOT transmit!
+        br.clock_ref["t"] = now + 8
+        await br.on_datagram(heard(p10, 2))
+        await asyncio.sleep(0.08)
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert br.radio.sent == []

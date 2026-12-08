@@ -162,7 +162,7 @@ class QuietMeshTest {
         val r = FakeRelays()
         val clock = { t0 + testScheduler.currentTime }
         m.clock = clock
-        return Rig(Bridge(this, m, r, cfg.legacyTiming(), emptyList(), clock = clock, random = Random(7), newKey = keySource(),
+        return Rig(Bridge(this, m, r, cfg.noAnchorLead(), emptyList(), clock = clock, random = Random(7), newKey = keySource(),
             bridgeKey = me), m, r, clock)
     }
 
@@ -186,7 +186,7 @@ class QuietMeshTest {
         createdS: Long, y: String, content: ByteArray, route: String, via: String? = null, at: Long? = null,
         signer: String = via?.takeIf { at != null } ?: y, p: String? = null,
     ) = NostrEvent.sign(Synth.skOf(signer)!!, createdS, Lt2.KIND_COMMAND,
-        listOf(listOf("v", "2"), listOf("a", "1"), listOf("y", y), listOf("route", route),
+        listOf(listOf("v", "3"), listOf("a", "1"), listOf("y", y), listOf("route", route),
             listOf("expiration", "${(at ?: createdS) + 600}")) +
             listOfNotNull(via?.let { listOf("via", it) }, at?.let { listOf("at", "$it") }, p?.let { listOf("p", it) }),
         Base64.getEncoder().encodeToString(content))
@@ -197,7 +197,7 @@ class QuietMeshTest {
         createdS: Long, ys: List<String>, route: String, payload: ByteArray = pc, g: String? = null, at: Long? = null,
         via: String? = null, fb: Boolean = true,
     ) = NostrEvent.sign(Synth.skOf(via?.takeIf { at != null } ?: ys.first())!!, createdS, Lt2.KIND_COMMAND,
-        listOf(listOf("v", "2"), listOf("route", route), listOf("expiration", "${createdS + 6 * 3600}")) +
+        listOf(listOf("v", "3"), listOf("route", route), listOf("expiration", "${createdS + 6 * 3600}")) +
             ys.map { listOf("y", it) } + listOfNotNull(g?.let { listOf("g", it) }, at?.let { listOf("at", "$it") },
                 via?.let { listOf("via", it) }, if (fb) null else listOf("fb", "0")),
         Base64.getEncoder().encodeToString(payload))
@@ -249,7 +249,7 @@ class QuietMeshTest {
         val p = Synth.report(802)
         g.b.hear(p, flood0)
         runCurrent()
-        val stranger = NostrEvent.sign(testKey(77), g.nowS(), Lt2.KIND_COMMAND, listOf(listOf("v", "2"), listOf("a", "1"),
+        val stranger = NostrEvent.sign(testKey(77), g.nowS(), Lt2.KIND_COMMAND, listOf(listOf("v", "3"), listOf("a", "1"),
             listOf("y", Lt2.tag(p)), listOf("route", "near"), listOf("expiration", "${g.nowS() + 600}")),
             Base64.getEncoder().encodeToString(near))
         g.b.onRelayEvent(stranger.toJson())
@@ -270,7 +270,7 @@ class QuietMeshTest {
         // PROTOCOL.md 4.1, 4.3: the anchor names no bridge, yet the ACK entry needs the lock it makes
         val g = rig(BridgeConfig(acceptOpen = false))
         val p = Synth.report(828)
-        g.b.onRelayEvent(NostrEvent.sign(Synth.skOf(Lt2.tag(p))!!, g.nowS() - 70, Lt2.KIND_COMMAND, listOf(listOf("v", "2"),
+        g.b.onRelayEvent(NostrEvent.sign(Synth.skOf(Lt2.tag(p))!!, g.nowS() - 70, Lt2.KIND_COMMAND, listOf(listOf("v", "3"),
             listOf("y", Lt2.tag(p)), listOf("expiration", "${g.nowS() + 3600}")), "").toJson())
         g.b.onDatagram(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, p, flood0)
         runCurrent()
@@ -308,7 +308,7 @@ class QuietMeshTest {
         val g = rig(BridgeConfig(acceptOpen = false))
         val p = Synth.report(804)
         // its anchor names this bridge (a closed bridge stores only those); the ACK entry itself names none
-        g.b.onRelayEvent(NostrEvent.sign(Synth.skOf(Lt2.tag(p))!!, g.nowS() - 10, Lt2.KIND_COMMAND, listOf(listOf("v", "2"),
+        g.b.onRelayEvent(NostrEvent.sign(Synth.skOf(Lt2.tag(p))!!, g.nowS() - 10, Lt2.KIND_COMMAND, listOf(listOf("v", "3"),
             listOf("y", Lt2.tag(p)), listOf("p", mePub), listOf("expiration", "${g.nowS() + 3600}")), "").toJson())
         g.b.onDatagram(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, p, flood0)
         runCurrent()
@@ -398,7 +398,7 @@ class QuietMeshTest {
         val cmdEv = cmdEntry(g.nowS(), listOf("c0de6030"), "near", pcN(60), g = grp, at = atS, via = viaX)
         g.b.onRelayEvent(cmdEv.toJson())
         runCurrent()
-        // Forged/legacy done claim citing a report x that is NOT a y of any untimed entry of grp
+        // Forged done claim citing a report x that is NOT a y of any untimed entry of grp
         val bogusRep = Synth.report(8063)
         val bogusX = Lt2.tag(bogusRep)
         g.b.hear(bogusRep, direct)
@@ -835,20 +835,42 @@ class QuietMeshTest {
     @Test
     fun blindLostFloodsInTheCountryScopeWithoutVia() = runTest {
         val g = rig(BridgeConfig(regions = listOf("sk-test", "sk"), region = true))
+        // Heard report: a blind LOST signed by a stranger must NOT bypass its lock
+        val heardRep = Synth.report(840)
+        g.b.hear(heardRep, direct)
+        advanceUntilIdle()
         val n = g.nowS()
-        fun blind(i: Int) = NostrEvent.sign(testKey(900 + i), n, Lt2.KIND_COMMAND,
-            listOf(listOf("v", "2"), listOf("route", "flood"), listOf("y", "c0de02%02x".format(i)), listOf("at", "${n + 60 + i * 10}"),
-                listOf("via", "deadbeef"), listOf("blind", "1"), listOf("p", mePub), listOf("expiration", "${n + 3600}")),
+        val bypass = NostrEvent.sign(testKey(999), n, Lt2.KIND_COMMAND,
+            listOf(listOf("v", "3"), listOf("route", "flood"), listOf("y", "c0de02ff"), listOf("at", "${n + 50}"),
+                listOf("via", Lt2.tag(heardRep)), listOf("blind", "1"), listOf("p", mePub), listOf("expiration", "${n + 3600}")),
+            Base64.getEncoder().encodeToString(pcN(99)))
+        g.b.onRelayEvent(bypass.toJson())
+        assertEquals(1L, g.counter("lt_mailbox_unsigned"))
+        // Unheard via on open bridge: at most 3 per via/key AND 6 total across all vias in 24 h
+        fun blind(i: Int, via: String) = NostrEvent.sign(testKey(900 + i), n, Lt2.KIND_COMMAND,
+            listOf(listOf("v", "3"), listOf("route", "flood"), listOf("y", "c0de02%02x".format(i)), listOf("at", "${n + 60 + i * 10}"),
+                listOf("via", via), listOf("blind", "1"), listOf("p", mePub), listOf("expiration", "${n + 3600}")),
             Base64.getEncoder().encodeToString(pcN(20 + i)))
-        (0 until 4).forEach { g.b.onRelayEvent(blind(it).toJson()) }
+        (0 until 4).forEach { g.b.onRelayEvent(blind(it, "deadbeef").toJson()) }
         (0 until 4).forEach { startAt(g, n + 60 + it * 10); advanceUntilIdle() }
         assertEquals("3 per via in 24 h", 3, g.m.sent.size)
         assertTrue(g.m.sent.all { it.route == Route.Flood && it.region == "sk" })
+        // Second via (3 more -> total 6) succeeds, third via (7th overall) is blocked by global 6/24 h cap
+        (4 until 7).forEach { g.b.onRelayEvent(blind(it, "cafebabe").toJson()) }
+        (4 until 7).forEach { startAt(g, n + 60 + it * 10); advanceUntilIdle() }
+        assertEquals("6 total across 2 vias", 6, g.m.sent.size)
+        g.b.onRelayEvent(blind(7, "beefcafe").toJson())
+        startAt(g, n + 60 + 70); advanceUntilIdle()
+        assertEquals("global 6/24h cap blocks 7th blind flood", 6, g.m.sent.size)
+        // Private bridge (acceptOpen = false) refuses unverified blind LOST from strangers
+        val priv = rig(BridgeConfig(regions = listOf("sk-test", "sk"), region = true, acceptOpen = false))
+        priv.b.onRelayEvent(blind(8, "deadc0de").toJson())
+        assertEquals(1L, priv.counter("lt_mailbox_open_off"))
     }
 
     @Test
     fun replyScopeMatchesMacroRegionBetweenKrajAndCountry() {
-        val dg = ByteArray(45) { (it + 1).toByte() }
+        val dg = ByteArray(Lt2.REPORT_LEN) { (it + 1).toByte() }
         val payload = QuietMesh.channelWrap(dg, Frames.DATA_TYPE_LIBRETAG)
         val regions = listOf("sk-ba", "sk-tt", "sk-zapad", "sk")
         val codeZapad = QuietMesh.transportCode("sk-zapad", QuietMesh.PAYLOAD_GRP_DATA, payload)

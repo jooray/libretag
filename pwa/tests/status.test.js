@@ -61,7 +61,7 @@ describe('position sentences are honest about the web version', () => {
 });
 
 describe('slots of the anchor (0.10.0): two times', () => {
-  const q = (o) => pos({ n: 201, quiet: true, quietReason: 'zone', sync: true, nextInS: 28800, receivedAt: NOW - 60_000, ...o });
+  const q = (o) => pos({ n: 201, quiet: true, quietReason: 'zone', anchorDelta: 1, nextInS: 28800, receivedAt: NOW - 60_000, ...o });
   const anchor = { a: { n: 201, t0: NOW - 60_000 }, cands: [], lastN: 201, seen: {}, known: true };
   const slotOffs = (n, baseS, count) => Q.slotOffsets(Q.slotKey(chain.cmd(L.epoch(n)), n), baseS, count);
   it('computes the next slot from the anchor\'s grid and shows it before the heartbeat', () => {
@@ -93,7 +93,7 @@ describe('slots of the anchor (0.10.0): two times', () => {
     expect(inferIntervalMin([pos({ nextInS: 3600 }), q()])).toBe(60);
   });
   it('0.7.3 report every 3rd wake-up: checks between normal reports, next report at next_in', () => {
-    const p = pos({ n: 201, sync: true, nextInS: 10800, receivedAt: NOW - 60_000 });
+    const p = pos({ n: 201, anchorDelta: 1, nextInS: 10800, receivedAt: NOW - 60_000 });
     const t = tag([p], { lastN: 201, intervalMin: 60, extra: { report_every: 3 }, anchor });
     expect(reportEveryOf(t)).toBe(3);
     const offs = slotOffs(201, 3600, 12);
@@ -110,7 +110,7 @@ describe('slots of the anchor (0.10.0): two times', () => {
     expect(scheduleUnknown(noAnchor, NOW)).toBe(true);
     expect(effectText(noAnchor, statusOf(noAnchor, NOW), NOW)).toMatch(/^Listens on its check schedule/);
     // Quiet Mesh 12 h hold without a known wake-up interval prompts to set the interval below
-    const hold12h = tag([pos({ n: 201, sync: true, nextInS: 12 * 3600, receivedAt: NOW - 60_000 })], { lastN: 201, anchor });
+    const hold12h = tag([pos({ n: 201, anchorDelta: 1, nextInS: 12 * 3600, receivedAt: NOW - 60_000 })], { lastN: 201, anchor });
     expect(intervalMinOf(hold12h)).toBeNull();
     expect(effectText(hold12h, statusOf(hold12h, NOW), NOW)).toMatch(/^Set the interval below to show hourly listen times/);
     // the interval inferred from next_in is the report period: divided by report_every
@@ -120,6 +120,12 @@ describe('slots of the anchor (0.10.0): two times', () => {
     const ambig = tag([p], { lastN: 202, intervalMin: 60, anchor: { ...anchor, cands: [{ n: 202, t0: NOW - 30_000 }] } });
     expect(checkPlan(ambig, NOW)).toBeNull();
     expect(scheduleUnknown(ambig, NOW)).toBe(true);
+    // the claim runs out half an interval after the announced next report (formal model S21): "schedule not known"
+    const late = NOW + 10800_000 + 1800_000 - 60_000;
+    expect(checkPlan(t, late)).not.toBeNull();
+    expect(scheduleUnknown(t, late)).toBe(false);
+    expect(checkPlan(t, late + 1)).toBeNull();
+    expect(scheduleUnknown(t, late + 1)).toBe(true);
     // NEAR tag with live ACK waits for hold + period + 30 min before SILENT
     const nearAcked = tag([pos({ n: 205, j: 9, receivedAt: NOW - 4 * HOUR })], {
       lastN: 205, intervalMin: 60, lastAck: { n: 205, at: NOW - 4 * HOUR, hold: 4, form: 'near', live: true },
@@ -171,5 +177,25 @@ describe('battery at 10 % or below', () => {
     const s = statusOf(t, NOW);
     expect(s.kind).toBe('SILENT');
     expect(statusSub(t, s, NOW)).toMatch(/battery at 8 %\. It has probably run out\./);
+  });
+});
+
+describe('LT3: the tag states its IDLE config, the app does not guess it', () => {
+  it('interval, report_every and check_s come from the newest report that carries them', () => {
+    const t = tag([pos({ n: 1, schedIntervalMin: 30, schedReportEvery: 4, checkS: 45 })], { intervalMin: 60, extra: { report_every: 1, check_s: 20 } });
+    expect(intervalMinOf(t)).toBe(30);
+    expect(reportEveryOf(t)).toBe(4);
+    expect(checkSOf(t)).toBe(45);
+    // a report without sched_cfg (0) or check_s (unknown) leaves the app's own values
+    const old = tag([pos({ n: 1 })], { intervalMin: 60, extra: { report_every: 2, check_s: 20 } });
+    expect([intervalMinOf(old), reportEveryOf(old), checkSOf(old)]).toEqual([60, 2, 20]);
+    // newer report wins
+    const two = tag([pos({ n: 1, schedIntervalMin: 30, schedReportEvery: 4, checkS: 45 }), pos({ n: 2, schedIntervalMin: 15, schedReportEvery: 1, checkS: 0 })]);
+    expect([intervalMinOf(two), reportEveryOf(two), checkSOf(two)]).toEqual([15, 1, 0]);
+  });
+  it('a NEAR hello this browser did not ACK: silent only after the hold the tag says it has left', () => {
+    const p = pos({ n: 9, j: 9, receivedAt: NOW - 5 * HOUR, holdLeftQ: 40, schedIntervalMin: 60, schedReportEvery: 1 }); // 10 h left
+    expect(statusOf(tag([p], { lastN: 9 }), NOW).kind).not.toBe('SILENT');
+    expect(statusOf(tag([{ ...p, holdLeftQ: 0 }], { lastN: 9 }), NOW).kind).toBe('SILENT');
   });
 });

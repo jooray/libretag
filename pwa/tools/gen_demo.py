@@ -8,17 +8,21 @@ import base64
 import json
 import sys
 
-from libretag.lt2 import Keys, Mode, Report, epoch, seal_report, report_tag
+from libretag.lt2 import Keys, Mode, Report, epoch, report_tag, seal_report_keys
 
 import time
 NOW_FIX = int(time.time())  # sealed with real clock time; regenerate before use
 
 
 def rep(n, keys, ago_s, **kw):
+    # LT3: every report states the tag's IDLE config (hourly, every wake-up reports) and its 30 s check window
+    kw.setdefault("sched_interval_min", 60)
+    kw.setdefault("sched_report_every", 1)
+    kw.setdefault("check_s", 30)
     r = Report(**kw)
     if r.fix_time:
         r.fix_time = NOW_FIX - ago_s
-    p = seal_report(keys.view(epoch(n)), n, 0, r)
+    p = seal_report_keys(keys, n, 0, r)  # copy 0, a flood: 61 B with the commitment to pk_n
     return {"n": n, "ago_s": ago_s, "x": report_tag(keys.view(epoch(n)), n, 0).hex(),
             "content": base64.b64encode(p).decode()}
 
@@ -38,9 +42,9 @@ def car(keys):
         lat, lon = spots[i]
         out.append(rep(n0 + i, keys, ago, has_fix=True, fix_time=1, lat=lat + i * 0.00002, lon=lon, hacc_m=9,
                        battery_pct=84 - i // 5, mode=Mode.IDLE, next_in_s=3600, nb_total=3))
-    # the last report before the quiet stretch: zone, with checks, heartbeat 24 h
+    # the last report before the quiet stretch: zone, heartbeat 24 h
     out.append(rep(n0 + 12, keys, 95 * 60, has_fix=True, fix_time=1, lat=48.70121, lon=21.25412, hacc_m=7,
-                   battery_pct=82, mode=Mode.IDLE, quiet=True, checks=True, next_in_s=86400, nb_total=2))
+                   battery_pct=82, mode=Mode.IDLE, quiet=True, next_in_s=86400, nb_total=2))
     return out
 
 

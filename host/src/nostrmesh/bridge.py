@@ -540,7 +540,8 @@ class Bridge:
 
     async def _publish(self, ev: Event, dm: bool = False):
         d = ev.to_dict()
-        exp = next((t[1] for t in ev.tags if len(t) >= 2 and t[0] == "expiration" and str(t[1]).isdigit()), None)
+        exp = next((t[1] for t in ev.tags if len(t) >= 2 and t[0] == "expiration"
+                    and isinstance(t[1], str) and t[1].isascii() and t[1].isdigit() and len(t[1]) <= 12), None)
         jobs = [self.publish_durable(d, ev.id, "published", float(exp) if exp else None)]
         if dm and self.cfg.uplink.dm_inbox_relays and getattr(self.pool, "publish_once", None):
             rcpt = ev.tags[0][1]

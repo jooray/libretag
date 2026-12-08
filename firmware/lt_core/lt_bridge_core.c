@@ -1,5 +1,5 @@
 /*
- * Portable C bridge protocol helpers (LT2 Quiet Mesh, #nostr frames, Nostr event JSON).
+ * Portable C bridge protocol helpers (LT3 Quiet Mesh, #nostr frames, Nostr event JSON).
  */
 #include "lt_bridge_core.h"
 #include "lt_region.h"
@@ -90,12 +90,12 @@ int lt_base64_decode(const char *in, size_t in_len, uint8_t *out, size_t cap)
 bool lt_bridge_commit_check(const uint8_t pk[32], const uint8_t *P, size_t P_len)
 {
 	if (!pk || !P || P_len != LT_REPORT_P_LEN) return false;
-	/* c = SHA-256("LT2-mbc" || pk || x(4) || ct(32) || mac(6))[0:3] */
-	uint8_t buf[7 + 32 + 4 + 32 + 6];
-	memcpy(buf, "LT2-mbc", 7);
+	/* c = SHA-256("LT3-mbc" || pk || x(4) || ct(45) || mac(8))[0:4] */
+	uint8_t buf[7 + 32 + 4 + 45 + 8];
+	memcpy(buf, "LT3-mbc", 7);
 	memcpy(buf + 7, pk, 32);
 	memcpy(buf + 39, P, 4);              /* x */
-	memcpy(buf + 43, P + 7, 32 + 6);     /* ct || mac */
+	memcpy(buf + 43, P + 8, 45 + 8);     /* ct || mac */
 	uint8_t hash[32];
 	lt_sha256(buf, sizeof(buf), hash);
 	return memcmp(hash, P + LT_COMMIT_OFF, LT_COMMIT_LEN) == 0;

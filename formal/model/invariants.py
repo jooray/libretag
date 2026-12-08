@@ -1,4 +1,4 @@
-"""Formal protocol invariants for LibreTag Quiet Mesh.
+"""Formal protocol invariants for LibreTag LT3 / Quiet Mesh.
 
 Each check inspects the ground-truth World state (Tag + Bridges + Clients) and returns
 a list of structured InvariantViolation objects with exact epistemic diagnostics.
@@ -49,24 +49,38 @@ def check_invariants(w: World, *, require_zero_floods: bool = False) -> list[Inv
 
     # 2. INV_EPISTEMIC_SCHEDULE:
     # Whenever a client claims exact schedule knowledge (shows_exact_schedule != None), the displayed
-    # grid MUST match one of the tag's ACTUALLY ACTIVE listening grids (anchor or prev with slots > 0)!
-    active_ns = {g.n for g in t.active_grids()}
+    # grid (n, t0_s, interval_s, report_every) MUST match one of the tag's ACTUALLY ACTIVE listening
+    # grids (anchor or prev with slots > 0). t0 may lie up to early_s before the tag's t0 (a grid set by a
+    # flood 12 s after its hello opens 12 s early, PROTOCOL.md 2.6) and 2 s either side (guard).
+    active_grids = t.active_grids()
     for c in w.clients.values():
-        shown = c.shows_exact_schedule(w.cfg)
-        if shown is not None and active_ns and shown.n not in active_ns:
-            out.append(InvariantViolation(
-                "INV_EPISTEMIC_SCHEDULE", w.now_s,
-                f"{c.client_id} claims exact schedule on DEAD grid n={shown.n} (tag listens on {sorted(active_ns)})",
-                f"client.a={c.a.n if c.a else None} cands={[g.n for g in c.cands]} known={c.known} "
-                f"tag.anchor={t.anchor.n if t.anchor else None} prev={t.prev.n if t.prev else None}({t.prev_slots_left})",
-            ))
+        shown = c.shows_exact_schedule(w.now_s, w.cfg.claim_expiry)
+        if shown is not None:
+            matched = any(
+                ag.n == shown.n
+                and ag.t0_s - ag.early_s - 2 <= shown.t0_s <= ag.t0_s + 2
+                and ag.interval_s == shown.interval_s
+                and ag.report_every == shown.report_every
+                for ag in active_grids
+            )
+            if not matched:
+                out.append(InvariantViolation(
+                    "INV_EPISTEMIC_SCHEDULE", w.now_s,
+                    f"{c.client_id} claims exact schedule on mismatched/dead grid "
+                    f"(n={shown.n}, t0={shown.t0_s}, iv={shown.interval_s}s, re={shown.report_every}) "
+                    f"vs tag active {[(ag.n, ag.t0_s, ag.interval_s, ag.report_every) for ag in active_grids]}",
+                    f"client.a={c.a} cands={c.cands} known={c.known} "
+                    f"tag.anchor={t.anchor} prev={t.prev}({t.prev_slots_left})",
+                ))
 
     # 3. INV_EPISTEMIC_CONFIRM:
-    # Whenever a client marks a command as confirmed, the tag MUST have executed THAT EXACT cmd_id!
-    exec_ids = {cid for cid, _, _ in t.executed_cmds}
+    # Whenever a client marks a command as confirmed, the tag MUST have executed that command: the same
+    # cmd_id, or a command with byte-identical plaintext (which the tag cannot and need not tell apart).
+    exec_ids = {cid for cid, _, _, _ in t.executed_cmds}
+    exec_pts = {pt for _, _, _, pt in t.executed_cmds}
     for c in w.clients.values():
         if c.pending is not None and c.pending.confirmed:
-            if c.pending.spec.cmd_id not in exec_ids:
+            if c.pending.spec.cmd_id not in exec_ids and c.pending.spec.pt not in exec_pts:
                 out.append(InvariantViolation(
                     "INV_EPISTEMIC_CONFIRM", w.now_s,
                     f"{c.client_id} FALSELY confirmed {c.pending.spec.cmd_id} (seq={c.pending.spec.seq}) — tag never executed it!",

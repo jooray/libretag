@@ -5,7 +5,7 @@ through the Nostr mailbox (kind 4244). Design notes for this release: `../docs/d
 `https://cypherpunk.today/libretag/app/` (static files, relative paths, nothing deployed from here).
 
     npm install
-    npm test            # vitest: LT2 vectors, key backup vectors, merge, mailbox, status, i18n
+    npm test            # vitest: LT3 vectors, key backup vectors, merge, mailbox, status, i18n
     npm run build       # dist/ with sw.js and version.json
     npm run dev
 

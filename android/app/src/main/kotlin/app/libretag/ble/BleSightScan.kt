@@ -17,8 +17,8 @@ import app.libretag.proto.BleConsole
 
 /**
  * "Notice my tags over Bluetooth" (docs/design/tag-diagnosis.md 4.1): one filtered scan with a
- * PendingIntent, in the controller, low power, for manufacturer data 0xFFFF starting 0x25 (a
- * console window) or 0x27 (a "here" advert, for later firmware; 0x26 is the phone's console wake advert). The phone does not wake for other
+ * PendingIntent, in the controller, low power, for manufacturer data 0xFFFF starting 0x35 (an LT3
+ * console window; 0x36 is the phone's own wake advert). The phone does not wake for other
  * adverts. Runs while the owner has a tag with keys, Bluetooth is on and Nearby devices is
  * granted (Android 12+, neverForLocation); the switch in Settings turns it off. No location.
  */
@@ -26,7 +26,6 @@ import app.libretag.proto.BleConsole
 object BleSightScan {
     private const val TAG = "BleSight"
     private const val REQ = 4246
-    const val HERE_TYPE = 0x27
     @Volatile private var running = false
 
     private fun intent(c: Context, flags: Int): PendingIntent? = PendingIntent.getBroadcast(c, REQ,
@@ -46,7 +45,7 @@ object BleSightScan {
         }
         if (running) return
         val pi = intent(app, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE) ?: return
-        val filters = listOf(BleConsole.ADV_TYPE, HERE_TYPE).map { type ->
+        val filters = listOf(BleConsole.ADV_TYPE).map { type ->
             ScanFilter.Builder().setManufacturerData(BleConsole.COMPANY, byteArrayOf(type.toByte()), byteArrayOf(0xFF.toByte())).build()
         }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)

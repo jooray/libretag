@@ -17,33 +17,34 @@ def test_report_roundtrip_and_siv():
                neighbours=[(b"\xa5\xe1", 11.0)], nb_total=1)
     ve = KEYS.view(0)
     p = lt2.seal_report_keys(KEYS, 7, 0, r)
-    assert len(p) == 45 and p == lt2.seal_report_keys(KEYS, 7, 0, r)  # deterministic
+    assert len(p) == 61 and p == lt2.seal_report_keys(KEYS, 7, 0, r)  # deterministic
     other = lt2.seal_report_keys(KEYS, 7, 0, Report(has_fix=False, battery_pct=50))
-    assert other[7:-6] != p[7:-6]  # same (n, j), other content: other IV, no keystream reuse
+    assert other[8:-8] != p[8:-8]  # same (n, j), other content: other IV, no keystream reuse
     d = lt2.open_report(ve, 7, 0, p)
     assert d.has_fix and abs(d.lat - 48.700000) < 2e-5 and d.neighbours == [(b"\xa5\xe1", 11.0)]
     assert lt2.open_report(ve, 8, 0, p) is None
     assert lt2.open_report(KEYS.view(1), 7, 0, p) is None
     bad = bytearray(p); bad[10] ^= 1
     assert lt2.open_report(ve, 7, 0, bytes(bad)) is None
+    assert lt2.open_report(ve, 7, 0, p[:45]) is None  # an LT2 length never opens
     st = lt2.seal_report_keys(KEYS, 7, 1, r, stealth=True)
-    assert len(st) == 51 and lt2.open_report(ve, 7, 1, st).battery_pct == 50
+    assert len(st) == 67 and lt2.open_report(ve, 7, 1, st).battery_pct == 50
 
 
-def test_v2_layout_commitment_and_mac():
+def test_v3_layout_commitment_and_mac():
     r = Report(has_fix=True, fix_time=1763200000, lat=48.7, lon=21.25, battery_pct=50)
     ce = KEYS.cmd(0)
     pk = lt2.mailbox_pk(ce, 7)
     p = lt2.seal_report_keys(KEYS, 7, 0, r)
     assert p[:4] == lt2.report_tag(KEYS.view(0), 7, 0)
-    assert lt2.commit_matches(pk, p)  # c = SHA-256("LT2-mbc" || pk || x || ct || mac)[0:3]
+    assert lt2.commit_matches(pk, p)  # c = SHA-256("LT3-mbc" || pk || x || ct || mac)[0:4]
     assert not lt2.commit_matches(lt2.mailbox_pk(ce, 8), p)  # the next report's key does not fit
     # c is not under the mac: a changed c still opens, but no longer fits pk_n
-    moved = bytearray(p); moved[5] ^= 0x40
+    moved = bytearray(p); moved[7] ^= 0x40
     assert lt2.open_report(KEYS.view(0), 7, 0, bytes(moved)) is not None
     assert not lt2.commit_matches(pk, bytes(moved))
     # every byte of ct and mac is covered
-    for i in list(range(7, 45)):
+    for i in list(range(8, 61)):
         bad = bytearray(p); bad[i] ^= 1
         assert lt2.open_report(KEYS.view(0), 7, 0, bytes(bad)) is None
     # sk_n comes from the command chain: a view key alone gives another key
@@ -56,7 +57,7 @@ def test_history_records_keep_the_plain_seal():
     r = Report(has_fix=True, fix_time=1763200000, lat=48.7, lon=21.25, battery_pct=50)
     for j in (lt2.J_HIST, lt2.J_HIST_SILENT):
         p = lt2.seal_report_keys(KEYS, 9, j, r)
-        assert len(p) == 45 and lt2.open_report(KEYS.view(0), 9, j, p).battery_pct == 50
+        assert len(p) == lt2.HIST_P_LEN == 58 and lt2.open_report(KEYS.view(0), 9, j, p).battery_pct == 50
         pt = lt2._open(lt2._report_kd(KEYS.view(0), 9, j), p)
         assert pt[0] == lt2.TYPE_REPORT  # type byte and the 8 B mac stay
     try:
@@ -95,7 +96,7 @@ def test_command_roundtrip():
 
 def test_channel_sizes():
     p = lt2.seal_report_keys(KEYS, 1, 0, Report())
-    assert len(lt2.channel_wrap(p)) == 51  # 1 + 2 + 48, no padding
+    assert len(lt2.channel_wrap(p)) == 67  # 1 + 2 + 64, no padding
     assert lt2.channel_unwrap(lt2.channel_wrap(p)) == p
     c = lt2.seal_command(KEYS.cmd(0), 1, Command.buzz(1, 5))
     assert len(lt2.channel_wrap(c)) == 35
@@ -166,7 +167,7 @@ def test_wifi_second_tail():
     aps2 = [lt2.WifiAp(bytes.fromhex(b), rs, s) for b, rs, s in few["aps"]]
     f, _ = lt2.wifi_select(aps2, few["n"])
     assert Report(has_fix=False, hacc_m=255, battery_pct=77, nb_total=2, neighbours=[(bytes.fromhex("a1b2"), 6.25)],
-                  sync=True, next_in_s=3600, wifi=f).encode() == pt
+                  anchor_delta=1, next_in_s=3600, wifi=f).encode() == pt
 
 
 def test_rpa():
@@ -177,16 +178,18 @@ def test_rpa():
 
 def test_ble_scan_command():
     c = Command.ble_scan(5, 10, True, 3)
-    assert c.encode()[:6].hex() == "220505" + "0a0103"
+    assert c.encode()[:6].hex() == "320505" + "0a0103"
 
 
 def test_07_report_flags():
-    """Flags bit 7 (CHECKS in 0.7, SYNC since 0.10.0) and parked (byte 2 bit 3, mode stays in bits 0..2)."""
+    """Flags bit 7 (MUST_FLOOD in LT3), anchor_delta and parked (byte 2 bit 3, mode stays in bits 0..2)."""
     by_n = {r["n"]: Report.decode(bytes.fromhex(r["pt"])) for r in VEC["reports"]}
     parked, owner, plain = by_n[203], by_n[204], by_n[205]
     assert parked.quiet and parked.quiet_parked and not parked.quiet_owner and parked.sync
     assert parked.mode == lt2.Mode.IDLE and bytes.fromhex(VEC["reports"][-3]["pt"])[2] & 0x0F == 0x08
-    assert owner.quiet and owner.quiet_owner and not owner.quiet_parked and owner.cmd_seq == 6
+    assert owner.quiet and owner.quiet_owner and not owner.quiet_parked and owner.cmd_seq == 173
+    assert owner.cmd_fp == lt2.Command.buzz(173, 5).fp() and owner.must_flood and owner.prev_active
+    assert owner.link == lt2.LINK_ROUTED and owner.anchor_delta == 5 and plain.sched_mismatch
     assert plain.sync and not plain.quiet
     for r in VEC["reports"][:6]:
         rep = Report.decode(bytes.fromhex(r["pt"]))
@@ -296,21 +299,21 @@ def test_080_ble_console_handshake_and_frames():
 def test_095_bcon_wake_advert():
     v = VEC["bcon_wake"]
     uk = KEYS.usb_key
-    assert v["company"] == lt2.BLE_CMD_COMPANY and v["type"] == lt2.BCON_WAKE_TYPE == 0x26
+    assert v["company"] == lt2.BLE_CMD_COMPANY and v["type"] == lt2.BCON_WAKE_TYPE == 0x36
     assert len(v["valid"]) >= 2
     for c in v["valid"]:
         salt = bytes.fromhex(c["salt"])
-        p = lt2.bcon_wake(uk, salt)
-        assert p.hex() == c["payload"] and len(p) == lt2.BCON_WAKE_LEN == 13
-        assert lt2.hmac_sha256(uk, b"LT2-bcon-wake" + salt)[:6].hex() == c["tag"]
+        p = lt2.bcon_wake(uk, salt, c["op"])
+        assert p.hex() == c["payload"] and len(p) == lt2.BCON_WAKE_LEN == 14
+        assert lt2.hmac_sha256(uk, b"LT3-bcon-wake" + bytes([c["op"]]) + salt)[:6].hex() == c["tag"]
         assert lt2.bcon_wake_match(uk, p)
         assert not lt2.bcon_wake_match(KEYS.view(0), p)
         assert not lt2.bcon_adv_match(uk, p)
         ad = bytes.fromhex(c["ad"])
-        assert lt2.bcon_wake_ad(p) == ad and len(ad) == 17 and ad[:4] == bytes.fromhex("10ffffff")
+        assert lt2.bcon_wake_ad(p) == ad and len(ad) == 18 and ad[:4] == bytes.fromhex("11ffffff")
         assert lt2.bcon_wake_find(ad) == p
         assert lt2.ble_command_find(ad) is None
-        for i in range(1, 13):  # any flipped bit of salt or tag fails
+        for i in range(1, 14):  # any flipped bit of op, salt or tag fails
             bad = bytearray(p)
             bad[i] ^= 0x80
             assert not lt2.bcon_wake_match(uk, bytes(bad))
@@ -323,7 +326,7 @@ def test_095_bcon_wake_advert():
 
 def test_092_ble_console_command():
     c = lt2.Command.ble_console(14)
-    assert c.encode()[:4].hex() == "220e0600" and not any(c.encode()[4:])
+    assert c.encode()[:4].hex() == "320e0600" and not any(c.encode()[4:])
     assert lt2.Command.ble_console(1, 300).encode()[3] == 30
     assert lt2.Command.ble_console(1, 9999).encode()[3] == 255
     for arg, s in VEC["ble_console_cmd"]:

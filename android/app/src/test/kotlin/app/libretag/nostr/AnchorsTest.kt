@@ -42,11 +42,11 @@ class AnchorsTest {
         assertTrue(ev.verify())
         assertEquals(LibreTag.mailboxPk(keys.cmd(e), n).hex(), ev.pubkey)
         assertEquals("", ev.content)
-        assertEquals(listOf(listOf("v", "2")) +
+        assertEquals(listOf(listOf("v", "3")) +
             listOf(0, 1, 9, 10, 11).map { j -> listOf("y", LibreTag.bytesToHex(LibreTag.reportTag(keys.view(e), n, j))) } + listOf(
             listOf("expiration", "1763210000"), listOf("p", "ab".repeat(32)), listOf("r", "sk")), ev.tags)
         // and the report n the tag seals commits to exactly this key
-        val p = keys.sealReport(n, 0, ByteArray(33).also { it[0] = 0x21 })
+        val p = keys.sealReport(n, 0, ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = LibreTag.TYPE_REPORT.toByte() })
         assertTrue(LibreTag.commitMatches(NostrEvent.xonly(LibreTag.mailboxSk(keys.cmd(e), n)), p))
         assertTrue(!LibreTag.commitMatches(LibreTag.mailboxPk(keys.cmd(e), n + 1), p))
     }
@@ -68,7 +68,7 @@ class AnchorsTest {
     @Test fun deletionWithTheDerivedKey() {
         val n = 70L
         val sk = LibreTag.mailboxSk(keys.cmd(LibreTag.epoch(n)), n)
-        val k = MailboxKey("t", 1, "ab".repeat(32), "", 5_000, n = n)
+        val k = MailboxKey("t", 1, "ab".repeat(32), 5_000, n = n)
         val del = MailboxKeys.deletion(k, 2_000, 4244, sk)!!
         assertTrue(del.verify())
         assertEquals(NostrEvent.xonly(sk).hex(), del.pubkey)
@@ -79,14 +79,14 @@ class AnchorsTest {
     @Test fun retargetWhenAStableBridgeIsMissing() {
         val heltec = "9313"; val eph = "010e"; val other = "34ec"
         val stable = { pk: String -> pk == heltec || pk == other }
-        val out = mapOf(1L to listOf(eph), 2L to listOf(eph, heltec), 3L to emptyList(), 4L to null)
+        val out = mapOf(1L to listOf(eph), 2L to listOf(eph, heltec), 3L to emptyList())
         val wanted = listOf(1L, 2L, 3L, 4L, 5L)
         // the morning of 2026-12-06: anchors named one-off keys, the Heltec started hearing the tag
-        assertEquals(listOf(1L, 4L), AnchorPlan.retarget(wanted, out, Targets(listOf(heltec, eph), null), stable))
+        assertEquals(listOf(1L), AnchorPlan.retarget(wanted, out, Targets(listOf(heltec, eph), null), stable))
         // a new one-off key alone changes nothing
         assertEquals(emptyList<Long>(), AnchorPlan.retarget(wanted, mapOf(1L to listOf(heltec)), Targets(listOf(heltec, "0aaa"), null), stable))
-        // nobody heard any more: targeted anchors go out open; open ones and unrecorded ones stay
+        // nobody heard any more: targeted anchors go out open; open ones stay
         assertEquals(listOf(1L, 2L), AnchorPlan.retarget(wanted, out, Targets.OPEN, stable))
-        assertEquals(listOf(1L, 2L, 4L), AnchorPlan.retarget(wanted, out, Targets(listOf(other), null), stable))
+        assertEquals(listOf(1L, 2L), AnchorPlan.retarget(wanted, out, Targets(listOf(other), null), stable))
     }
 }

@@ -242,7 +242,7 @@ def parse_dump(lines: Iterable[str]) -> Iterator[bytes]:
                 yield b
 
 
-# copies and packets whose x is HMAC(V_e(n), "LT2-x" || u32(n) || u8(j))[0:4] (PROTOCOL.md 2)
+# copies and packets whose x is HMAC(V_e(n), "LT3-x" || u32(n) || u8(j))[0:4] (PROTOCOL.md 2)
 X_KINDS = ("report", "extra")
 
 

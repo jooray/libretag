@@ -1,39 +1,125 @@
-# LibreTag Formal Protocol Model & Lean 4 Proofs
+# LibreTag formal model and Lean 4 proofs
 
-This directory holds the executable multi-actor protocol model (Phase 1) and machine-checked
-Lean 4 safety proofs (Phase 2) for LibreTag LT2 / Quiet Mesh.
+This directory checks the LT3 wire format (firmware 0.11.0, app 0.17.0) in two ways:
 
-## Phase 1: Executable Model & Adversarial Model Checker (`formal/model/`)
+- `model/` is an executable multi-actor simulator. It runs adversarial scenarios and a fault matrix.
+- `lean/` holds machine-checked proofs about simplified transition functions.
 
-Models all actors with separated local epistemic state:
-- **Tag** (LT2 / Quiet Mesh 0.10.6: `NEAR/ROUTED/FAR`, `anchor` + 3-slot `prev`, `SYNC`, `QUIET_OWNER/ZONE/PARKED`, `hold`, rolling 24 h IDLE flood budget `<= 8`)
-- **MeshCore RF & Regions** (direct zero-hop, 1–2 hop paths, region scopes, packet drops, bridge overhearing)
-- **Bridges** (Python, Android standalone/in-app, Owner's own-node, and Heltec ESP32-S3 with its exact bounded RAM tables: `ANCHOR_CAP=176`, `MB_CAP=16`, `LOCK_CAP=32`, `FB_CAP=8`, `SREF_CAP=8`, `DONE_CAP=8`, `ONAIR_CAP=32`)
-- **Clients** (Android app, PWA, optional second control-share client)
+## Limits
 
-Run all 13 adversarial scenarios + 256-history exhaustive fault exploration across protocol variants:
+- The simulator runs fixed scenarios and a 512-case fault matrix. It is not an unbounded model
+  checker. Clients see only what reaches them (reports, ACK notes, their own clock); they never read
+  the tag's or a bridge's state. The app's anchor logic is the reference implementation,
+  `host/src/libretag/quietmesh.py::AppAnchor`.
+- The Lean proofs are about the functions written in `LibreTag.lean`, not about the C, Kotlin, Python
+  or JavaScript code. The implementations are tied together by their own tests and the shared vectors
+  in `docs/vectors/`.
+- Not covered: 32-bit counter wrap, large clock drift, and the time between a reboot and the BOOT
+  report.
+
+## Simulator (`model/`)
+
+Actors:
+
+- **Tag**: NEAR / ROUTED / FAR, anchor plus the previous grid for 3 slots, `anchor_delta`,
+  `SCHED_MISMATCH`, `MUST_FLOOD`, `KEEP_ANCHOR` (honoured only on a valid anchor whose grid matches the
+  current schedule, in IDLE), command dedupe on `(cmd_seq, cmd_fp)`, QUIET_OWNER / ZONE / PARKED, hold,
+  the rolling 24 h IDLE flood budget (8), reboot, and schedule edits over the USB console.
+- **Radio and regions**: zero-hop, 1 and 2 hop paths, region scopes, drops, overhearing, several ACKs
+  in one window.
+- **Bridges**: Python, Android (standalone and in-app), and the Heltec node with its RAM tables
+  (`MB_CAP = 24`, `ANCHOR_CAP = 128` and the rest).
+- **Clients**: Android app and PWA, optionally a second controller.
+
+Configurations:
+
+| Config | What it changes | Expected result |
+|---|---|---|
+| `lt3` | proposed app rules on | all scenarios pass, 0 matrix violations |
+| `lt3-apps-as-is` | the apps as shipped: no MUST_FLOOD candidate, no claim expiry | S19 and S21 fail |
+| `lt3-no-must-flood-candidate` | ablation | S19 fails |
+| `lt3-no-claim-expiry` | ablation | S21 fails |
+| `lt3-no-ack-note` | no ACK-note reconciliation | S15 fails |
+| `lt3-fifo-heltec` | FIFO eviction on the Heltec | S12 fails |
+
+The two proposed app rules:
+
+1. A report with `MUST_FLOOD` that the app does not ACK makes its `n` a candidate anchor
+   (`AppAnchor.on_report(..., live_ack=True)`).
+2. The app stops showing the exact schedule once the announced next report is more than half an
+   interval overdue.
+
+Scenarios:
+
+| ID | What it checks |
+|---|---|
+| S01 | steady NEAR tag |
+| S02 | routed through a Heltec, flood fallback cancelled |
+| S03 | ACK with KEEP_ANCHOR |
+| S04 | missed flood, gap of 2 |
+| S05 | gap of 3, second client |
+| S06 | owner nearby (QUIET_OWNER) |
+| S07 | same `cmd_seq`, different `cmd_fp` |
+| S08–S13 | bridge lifecycle, Heltec capacity and eviction |
+| S14 | hold expiry with MUST_FLOOD |
+| S15 | two clients: KEEP_ANCHOR against a re-anchoring ACK |
+| S16 | SET_IDLE 60 → 15 min |
+| S17 | missed flood, gap of 4, exact `anchor_delta` |
+| S18 | `SCHED_MISMATCH` after a USB console edit |
+| S19 | MUST_FLOOD not ACKed, flood missed |
+| S20 | reboot and BOOT report |
+| S21 | scheduled flood missed, no hello before it |
+
+Run the scenarios and the matrix for every config:
 
 ```sh
 PYTHONPATH=. uv run --project host python -m formal.model.checker
 ```
 
-Export conformance vectors (`formal/vectors/adversarial-traces.json`):
+Export the traces to `formal/vectors/adversarial-traces.json`:
 
 ```sh
 PYTHONPATH=. uv run --project host python -m formal.model.checker --export-vectors formal/vectors/adversarial-traces.json
 ```
 
-## Phase 2: Machine-Checked Proofs in Lean 4 (`formal/lean/`)
+The checker exits with 1 when a scenario fails that is not listed as expected for its config.
 
-Proves 11 theorems with zero `sorry`s and no external dependencies:
-- `tryIdleFlood_respects_budget`, `runIdleFloodAttempts_budget` (rolling 24 h IDLE flood cap `<= 8`)
-- `steady_near_zero_floods` (0 floods over arbitrary steady-state NEAR wake-ups)
-- `v0163_happy_path_epistemic_violation` (machine-checked counterexample on v0.16.3 UI schedule)
-- `honest_live_ack_preserves_soundness`, `routine_no_reanchor_keeps_exact_schedule` (epistemic soundness of honest candidate UI + explicit ACK `ANCHOR` bit)
-- `routine_report_never_closes_unsent_group` (P1.1), `failed_tx_preserves_retry` (P1.2), `forged_done_claim_rejected` (P1.3), `direct_overhear_never_cancels_tx` (P1.4)
-- `heltec_mb_cap_preserved`, `evictOnePriority_keeps_owner` (Heltec bounded RAM + spam-resilient eviction)
+## Proofs (`lean/`)
 
-Build and type-check:
+No `sorry`, no dependencies beyond Lean core, standard axioms only.
+
+1. **Rolling 24 h IDLE budget** (`stepIdleFlood_preserves_inv`, `runBudgetTrace_preserves_inv`,
+   `runBudgetTrace_windowBound`). For any monotone sequence of wake-up times, every 24 h window holds
+   at most 8 IDLE fallback floods. Event floods and command answers do not count. The counter lives
+   in RAM and restarts at boot (PROTOCOL.md 2.5).
+2. **LT3 schedule soundness** (namespace `LT3`). The app computes its anchor only from the reports it
+   receives (`anchor_delta`, `SCHED_MISMATCH`, `MUST_FLOOD`, `sched_cfg`, copy kind), its own ACKs
+   and its own clock. Traces may drop any copy, ACK or note, use any KEEP_ANCHOR policy, and change
+   the schedule by SET_IDLE or the USB console.
+   - `step_preserves_inv`: every valid step keeps the invariant.
+   - `inv_sound`: under the invariant, a claimed grid is one the tag listens on.
+   - `run_preserves_inv`, `lt3_schedule_sound`: the same over whole traces.
+   - `inv_fresh`, `inv_synced`: starting states.
+   - `first_cheap_exact`: a grid resolved from a hello or routed copy is the tag's anchor.
+   - Counterexamples, each a valid or explicitly invalid trace where the app claims a grid the tag
+     no longer uses:
+     - `apps_as_is_must_flood_counterexample`: without rule 1.
+     - `no_claim_expiry_counterexample`: without rule 2.
+     - `foreign_ack_without_own_ack_counterexample`: another controller re-anchors on a report this
+       app did not ACK. This is outside the guarantee.
+
+   Assumptions (`Step.valid`): the app ACKs only reports it received; a foreign re-anchoring ACK is
+   covered only when the app ACKed the same report and got the bridge's note; a flood the app misses
+   completely comes no earlier than the next report it was told about, and such floods are at least
+   one slot apart.
+3. **Bridge command lifecycle**: `routine_report_never_closes_unsent_group` (P1.1),
+   `failed_tx_preserves_retry` (P1.2), `done_claim_unknown_sender_rejected`,
+   `done_claim_anchor_via_rejected`, `done_claim_nonpeer_unsent_rejected`,
+   `done_claim_unheard_rejected` (P1.3), `direct_overhear_never_cancels_tx` (P1.4).
+4. **Heltec eviction (`MB_CAP = 24`)**: `heltecInsertV2_cap`, `heltecInsertV2_spam_never_evicts_owner`,
+   `heltecInsertV2_timed_never_evicts_untimed_owner`.
+
+Build:
 
 ```sh
 cd formal/lean && lake build

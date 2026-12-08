@@ -214,7 +214,8 @@ data class LedgerRow(val id: String, val at: Long, val h: Boolean = false, val p
 /** Everything that survives a restart (review point 9). */
 @Serializable
 data class BridgeState(
-    val v: Int = 1,
+    /** [VERSION] when written by this bridge; a file of another version is discarded ([StateStore]). */
+    val v: Int = 0,
     val ledger: List<LedgerRow> = emptyList(),
     val mailbox: StoredMailbox = StoredMailbox(),
     val airtime: List<List<Double>> = emptyList(),
@@ -223,7 +224,7 @@ data class BridgeState(
     val paths: List<ReportPaths.Entry> = emptyList(),
     /** #libretag downlink airtime (separate budget). */
     val ltAirtime: List<List<Double>> = emptyList(),
-    /** Events no relay accepted yet (0.3.2; older files have none). */
+    /** Events no relay accepted yet. */
     val outbox: List<OutboxEntry> = emptyList(),
     /** Airtime of timed #libretag transmissions (their share of the budget, PROTOCOL.md 4.1). */
     val ltTimedAirtime: List<List<Double>> = emptyList(),
@@ -232,7 +233,12 @@ data class BridgeState(
     /** Radio state (SPEC 3.2 "Radio health"): "up" or "down" and since when. */
     val radio: String = "up",
     val radioSince: Long = 0,
-)
+) {
+    companion object {
+        /** 3: LT3 (no `fmt`/`pow` in mailbox entries). */
+        const val VERSION = 3
+    }
+}
 
 /**
  * Port of host/src/nostrmesh/bridge.py for MeshCore Open.
@@ -692,10 +698,10 @@ class Bridge(
             "scope" to meta.scope, "transport" to meta.transportCode, "snr" to meta.snrDb, "rssi" to meta.rssiDbm,
             "rx_time" to meta.receivedAtMs?.let { it / 1000.0 }, "stale" to (now - heardAt > config.liveRxMs).takeIf { it },
             "queued" to meta.queued, "first" to first, "heard_direct" to direct)
-        if (config.libretagCommands) {
+        if (config.libretagCommands && p.size == Lt2.REPORT_LEN) { // path record of a report only (Wi-Fi/BLE packets just go up)
             val scope = if (meta.route == "tflood") QuietMesh.replyScope(meta.scope, meta.transportCode, Frames.DATA_TYPE_LIBRETAG, p, regions()) else null
             reportPaths.put(y, hops, if (meta.isDirect) null else meta.path, meta.pathHashSize ?: 1, heardAt, meta.route,
-                if (p.size == Lt2.REPORT_LEN && live && first) p else null, scope, live)
+                if (live && first) p else null, scope, live)
             persist()
         }
         val waiting = mailbox.hasUntimed(y) // before the downlink takes it: decides the publish delay
@@ -741,7 +747,7 @@ class Bridge(
             if (ok) {
                 outbox.done(ev.id)
                 published(key, "lt_published")
-                log(Activity.Direction.UP, "libretag", if (p.size == Lt2.BLE_LEN) "BLE paket $y" else "report $y")
+                log(Activity.Direction.UP, "libretag", when (p.size) { Lt2.BLE_LEN -> "BLE paket $y"; Lt2.WIFI_LEN -> "Wi-Fi paket $y"; else -> "report $y" })
             } else {
                 outbox.deferred(ev.id, clock())
                 count("publish_deferred")
@@ -1011,6 +1017,10 @@ class Bridge(
             mailbox.touchLocks(rec.x, t)
             a.vias.forEach { v -> reportPaths.touch(v, t); mailbox.touchLocks(v, t) }
             fl("path_use", "x" to rec.x, "via" to a.via, "hops" to tagPath.size, "what" to what)
+        } else if (plan.send == "zero-hop") {
+            reportPaths.touch(rec.x, t)
+            mailbox.touchLocks(rec.x, t)
+            a.vias.forEach { v -> reportPaths.touch(v, t); mailbox.touchLocks(v, t) }
         }
         mailboxChanged()
         count(if (plan.form == "near") "lt_ack_near" else "lt_ack_routed")
@@ -1082,7 +1092,7 @@ class Bridge(
     private fun afterCommandSend(cmd: Mailbox.Command, planned: Planned, rec: ReportPaths.Entry?, via: String?) {
         val t = clock()
         val plan = planned.plan
-        if (plan.send == "path" && rec != null) {
+        if ((plan.send == "path" || plan.send == "zero-hop") && rec != null) {
             reportPaths.touch(rec.x, t)
             mailbox.touchLocks(rec.x, t)
             cmd.vias.forEach { v -> reportPaths.touch(v, t); mailbox.touchLocks(v, t) }
@@ -1315,21 +1325,60 @@ class Bridge(
         scope.launch { relays.publish(ev.toJson()) }
     }
 
-    /** "Done" claim from another bridge: accepted only with this bridge's own evidence of report x. */
+    /**
+     * "Done" claim from another bridge: accepted only from a known bridge, never using an anchor
+     * `via` as `x`, with this bridge's own evidence of report `x`; non-peer announced bridges are
+     * accepted only when this bridge actually sent group `g` and `x` is a valid post-send answer.
+     * Cancels armed fallbacks for group `g` as well.
+     */
     private fun onDoneClaim(ev: NostrEvent, now: Long) {
         if (!config.groupAck) return
         val t = ev.tags.filter { it.size >= 2 }.associate { it[0] to it[1] }
         val g = t["g"]?.takeIf { isLowerHex(it, Mailbox.GROUP_BYTES) } ?: return
         val x = t["done"]?.takeIf { isLowerHex(it, Lt2.TAG_LEN) } ?: return
         if (kotlin.math.abs(now / 1000 - ev.createdAt) > 30 || mailbox.groupDone(g)) return
+        val isPeer = ev.pubkey in peerKeys
+        if (!(isPeer || isAnnounced(ev.pubkey, now))) return
         val timed = mailbox.groupTimed(g)
-        if (timed.isEmpty() || !ev.verify()) return
+        val armed = synchronized(lock) { fallbacks.values.filter { it.cmd.group == g }.toList() }
+        if ((timed.isEmpty() && armed.isEmpty()) || !ev.verify()) return
+        val timedVias = timed.flatMap { it.vias }.toSet()
+        if (x in timedVias) {
+            log(Activity.Direction.INFO, "libretag", "claim „vybavené“ pre skupinu $g menoval kotvu $x, ignorujem")
+            return
+        }
         val seenS = listOfNotNull(reportPaths.get(x, now)?.heardAtMs?.div(1000), synchronized(lock) { relayReports[x] })
-        // P1.3: accept done claim ONLY when x is a y of an untimed entry of g AND we have our own evidence of x
-        val evidence = mailbox.groupHasUntimedY(g, x) && seenS.any { it <= now / 1000 + 5 }
-        if (!evidence) {
+        val freshSeen = seenS.filter { it <= now / 1000 + 5 }
+        val hasEvidence = mailbox.groupHasUntimedY(g, x) && freshSeen.isNotEmpty()
+        if (!hasEvidence) {
             log(Activity.Direction.INFO, "libretag", "claim „vybavené“ pre skupinu $g bez dôkazu, ignorujem")
             return
+        }
+        val latestSeenMs = freshSeen.max() * 1000L
+        val refs = synchronized(lock) { sendRefs[g]?.toMap() }.orEmpty()
+        val valid = when {
+            refs.isNotEmpty() -> {
+                val e = mailbox.groupEntryOf(g, x)
+                e != null && refs.none { (r, rh) ->
+                    (mailbox.groupEntryOf(g, r) == e && (r == x || latestSeenMs < rh + QuietMesh.SIBLING_GUARD_MS)) ||
+                        latestSeenMs < rh - 5_000L
+                }
+            }
+            isPeer -> {
+                val minCreated = timed.minOfOrNull { it.createdAt } ?: 0L
+                latestSeenMs / 1000L >= minCreated - 15L
+            }
+            else -> false
+        }
+        if (!valid) {
+            log(Activity.Direction.INFO, "libretag", "claim „vybavené“ pre skupinu $g bez odoslania, ignorujem")
+            return
+        }
+        for (f in armed) {
+            if (synchronized(lock) { fallbacks.remove(f.cmd.id) } != null) {
+                f.job?.cancel()
+                count("lt_fallback_cancelled")
+            }
         }
         val n = mailbox.closeGroup(g, now)
         mailboxChanged()
@@ -1361,7 +1410,7 @@ class Bridge(
             // the via this bridge heard whose lock holds the entry's key (one via per copy of the anchor)
             val recs = cmd.vias.mapNotNull { reportPaths.get(it, now) }
             val rec = recs.firstOrNull { cmd.pubkey in mailbox.locked(it.x) } ?: recs.firstOrNull()
-            if (cmd.blind) {
+            if (cmd.blind && rec == null) {
                 startBlind(cmd, now)
                 continue
             }
@@ -1401,7 +1450,7 @@ class Bridge(
             }
             val plan = planFor(cmd, rec, now)
             if (plan.send == "none") {
-                mailbox.discard(cmd) // format 2: the route binds; not ours to send, the y stays open
+                mailbox.discard(cmd) // the route binds; not ours to send, the y stays open
                 mailboxChanged()
                 if (keys.firstMine(cmd.p) != null) missNote(cmd, "no_path")
                 log(Activity.Direction.INFO, "libretag", "timed entry for $y asks for a nearer bridge, not sending")
@@ -1533,15 +1582,22 @@ class Bridge(
         }
     }
 
-    /** Blind LOST (PROTOCOL.md 4.3): flood at `at` in the country scope without `via` heard; 3 per via in 24 h. */
+    /** Blind LOST (PROTOCOL.md 4.3): flood at `at` in the country scope without `via` heard; 3 per via/key and 6 total in 24 h. */
     private fun startBlind(cmd: Mailbox.Command, now: Long) {
         val via = cmd.via ?: return
         if (keys.firstMine(cmd.p) == null) { mailbox.discard(cmd); return }
+        if (!config.acceptOpen && cmd.pubkey !in peerKeys && !ownKey(cmd.pubkey)) {
+            mailbox.discard(cmd)
+            count("lt_mailbox_open_off")
+            return
+        }
         mailbox.take(cmd, now)
         mailboxChanged()
         val atMs = cmd.at!! * 1000
         if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS) { mailbox.release(cmd); missNote(cmd, "late"); return }
-        if (mailbox.blindTxSince(via, now - 86400_000L) >= QuietMesh.BLIND_PER_DAY) {
+        if (mailbox.blindTxSince(via, now - 86400_000L) >= QuietMesh.BLIND_PER_DAY ||
+            mailbox.blindTxSince("pk:${cmd.pubkey}", now - 86400_000L) >= QuietMesh.BLIND_PER_DAY ||
+            mailbox.blindTxTotalSince(now - 86400_000L) >= QuietMesh.BLIND_PER_24H) {
             mailbox.release(cmd)
             missNote(cmd, "blocked")
             return
@@ -1557,7 +1613,9 @@ class Bridge(
                     result != Tx.RADIO
                 }
                 if (ok && result == Tx.OK) {
-                    mailbox.addBlindTx(via, clock())
+                    val t = clock()
+                    mailbox.addBlindTx(via, t)
+                    mailbox.addBlindTx("pk:${cmd.pubkey}", t)
                     log(Activity.Direction.DOWN, "libretag", "slepý LOST pre ${cmd.ys.first()} (flood)")
                 } else if (result == Tx.BUDGET) missNote(cmd, "blocked") else if (!ok) { mailbox.release(cmd); missNote(cmd, "radio") }
             } finally { busyCount.decrementAndGet() }
@@ -1581,7 +1639,8 @@ class Bridge(
         if (config.libretagCommands) lt += filter(Lt2.KIND_CLAIM, nowS - 60)
         if (lt.isNotEmpty()) out["nm-lt"] = lt
         if (config.libretagCommands) {
-            val since = maxOf(nowS - Lt2.COMMAND_MAX_TTL_MS / 1000, lastCommandAt - 600)
+            val anchorWindowS = maxOf(Lt2.COMMAND_MAX_TTL_MS / 1000, 51 * 3600L)
+            val since = maxOf(nowS - anchorWindowS, lastCommandAt - 600)
             // every 4244, also with accept_open off (PROTOCOL.md 4.1): anchors carry no tag a filter could select,
             // and without them no key locks and no ACK entry (4.3) goes out; open commands drop on arrival
             out["nm-cmd"] = listOf(filter(Lt2.KIND_COMMAND, since))
@@ -1757,7 +1816,18 @@ class Bridge(
         }
         // signed mailbox (PROTOCOL.md 4.2): once a report was heard, only a key that locked or still may lock
         var entry = cmd
-        if (cmd.timed && !cmd.blind) {
+        if (cmd.timed && cmd.blind) {
+            val heardVia = cmd.vias.firstOrNull { reportPaths.get(it, now) != null }
+            if (heardVia != null) {
+                if (!mayLock(heardVia, ev.pubkey, now)) {
+                    count("lt_mailbox_unsigned")
+                    return drop("libretag", "blind command for $heardVia: not from the key the report committed to")
+                }
+            } else if (!c.acceptOpen && ev.pubkey !in peerKeys && !ownKey(ev.pubkey)) {
+                count("lt_mailbox_open_off")
+                return drop("libretag", "blind command refused on private bridge (acceptOpen=false)")
+            }
+        } else if (cmd.timed) {
             if (cmd.vias.none { mayLock(it, ev.pubkey, now) }) {
                 count("lt_mailbox_unsigned")
                 return drop("libretag", "timed command for ${cmd.via}: not from the key the report committed to")
@@ -1826,7 +1896,7 @@ class Bridge(
 
     /**
      * A1: a slot comes after report `via` and before its heartbeat (24 h + 1 h) from the last use of the
-     * `via` record: a standing tag keeps its anchor while ACKs at slots and path uses renew the record (R33).
+     * `via` record (R33): aligned across Python, Android, and Heltec bridges.
      */
     private fun atPlausible(atMs: Long, rec: ReportPaths.Entry) =
         atMs >= rec.heardAtMs - config.timedMaxLateMs && atMs <= rec.lastUseMs + config.timedMaxAfterReportMs
@@ -2123,6 +2193,7 @@ class Bridge(
                 .map { (id, e) -> LedgerRow(id, e.atMs, e.heard, e.published, e.sent, e.relay) }
         }
         return BridgeState(
+            v = BridgeState.VERSION,
             ledger = rows,
             mailbox = mailbox.export(),
             airtime = budget.export().map { listOf(it.first.toDouble(), it.second) },

@@ -14,26 +14,28 @@ const chain = new L.KeyChain(hexToBytes(V.k0));
 const hexOf = (b) => bytesToHex(b);
 const pkOf = (n) => L.mailboxPk(chain.cmd(L.epoch(n)), n);
 const pos = (o) => ({ n: 200, receivedAt: 1_800_000_000_000, hasFix: true, lat: 48.7, lon: 21.25, fixTime: 1, battery: 80,
-  mode: 'IDLE', cmdAck: false, cmdSeq: 0, quiet: false, sync: false, nextInS: 3600, ...o });
+  mode: 'IDLE', cmdAck: false, cmdSeq: 0, quiet: false, anchorDelta: 0, nextInS: 3600, ...o });
 const NOW = 1_800_000_000;
 
 describe('commands as the app builds them', () => {
   it('Lost, Track, Beep and Normal bodies', () => {
-    expect(hexOf(buildCommand('LOST', 1))).toBe('220101035802a005000000000000000000');
-    expect(hexOf(buildCommand('BEEP', 2))).toBe('2202040a00000000000000000000000000');
-    expect(hexOf(buildCommand('NORMAL', 3))).toBe('2203010000000000000000000000000000');
-    expect(hexOf(buildCommand('TRACK', 4))).toBe('2204010' + '12c013c00000000000000000000');
+    expect(hexOf(buildCommand('LOST', 1))).toBe('320101035802a005000000000000000000');
+    expect(hexOf(buildCommand('BEEP', 2))).toBe('3202040a00000000000000000000000000');
+    expect(hexOf(buildCommand('NORMAL', 3))).toBe('3203010000000000000000000000000000');
+    expect(hexOf(buildCommand('TRACK', 4))).toBe('3204010' + '12c013c00000000000000000000');
   });
   it('picks a sequence that is not the one the tag last executed', () => {
     const tag = { cmdSeq: 4, positions: [pos({ cmdSeq: 5 })] };
-    expect(nextSeq(tag) & 15).not.toBe(5);
-    // R6: random, unlike the tag's last executed bits and this browser's previous command
+    expect(nextSeq(tag)).not.toBe(5);
+    // R6: random, unlike the tag's last executed cmd_seq (all 8 bits, LT3) and this browser's previous command
     for (let i = 0; i < 200; i++) {
-      const s2 = nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 2 })] });
+      const s2 = nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] });
       expect(s2).toBeGreaterThanOrEqual(1); expect(s2).toBeLessThanOrEqual(255);
-      expect(s2 & 15).not.toBe(2); expect(s2 & 15).not.toBe(1);
+      expect(s2).not.toBe(0x12); expect(s2).not.toBe(0x31);
     }
-    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 2 })] }, () => 0) & 15).not.toBe(1);
+    // only the full value is avoided: 0x21 shares the low four bits with 0x31 and is allowed
+    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] }, () => 0x20)).toBe(0x21);
+    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] }, () => 0x30)).not.toBe(0x31);
   });
 });
 
@@ -51,7 +53,7 @@ describe('mailbox events (signed mailbox, PROTOCOL.md 4.2)', () => {
       expect(ev.n).toBe(n);
       const ys = ev.tags.filter((t) => t[0] === 'y').map((t) => t[1]);
       expect(ys).toEqual(L.J_ON_AIR.map((j) => hexOf(L.reportTag(chain.view(L.epoch(n)), n, j))));
-      expect(ev.tags).toContainEqual(['v', '2']);
+      expect(ev.tags).toContainEqual(['v', '3']);
       expect(ev.tags).toContainEqual(['route', 'both']); // Lost and Track ask for the fallback after a zero-hop send
       expect(ev.tags.some((t) => t[0] === 'p' || t[0] === 'r' || t[0] === 'nonce')).toBe(false);
       expect(ev.tags).toContainEqual(['expiration', String(NOW + 3600 + 48 * 3600)]);
@@ -63,7 +65,7 @@ describe('mailbox events (signed mailbox, PROTOCOL.md 4.2)', () => {
     const n = 201;
     const p = await L.sealReportChain(chain, n, 0, hexToBytes(V.reports[0].pt));
     const ev = (await mailboxEvents({ chain, lastN: 200, positions: [pos()] }, { kind: 'BEEP', body: hexOf(buildCommand('BEEP', 1)) }, NOW + 3600))[0];
-    expect(hexOf(L.reportCommit(hexToBytes(ev.pubkey), p))).toBe(hexOf(p.slice(4, 7)));
+    expect(hexOf(L.reportCommit(hexToBytes(ev.pubkey), p))).toBe(hexOf(p.slice(4, 8)));
   });
   it('adds timed entries for the next slots of the anchor, sealed from its slot key, signed by sk of the anchor', async () => {
     const t0 = 1_800_000_000_000;
@@ -147,7 +149,7 @@ describe('anchors (PROTOCOL.md 4.2)', () => {
       expect(ev.content).toBe('');
       expect(ev.pubkey).toBe(pkOf(e.n));
       expect(ev.created_at).toBe(NOW - 150);
-      expect(ev.tags).toEqual([['v', '2'], ...L.J_ON_AIR.map((j) => ['y', hexOf(L.reportTag(chain.view(L.epoch(e.n)), e.n, j))]),
+      expect(ev.tags).toEqual([['v', '3'], ...L.J_ON_AIR.map((j) => ['y', hexOf(L.reportTag(chain.view(L.epoch(e.n)), e.n, j))]),
         ['expiration', String(NOW + 16 * 3600)]]);
     }
     // the checkpoints and the next epoch start inside the 16 ahead are not doubled

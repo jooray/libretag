@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,7 +19,7 @@ class BridgeTargetsTest {
 
     private fun announce(i: Int, net: String = "sk", exp: Long = now + 7 * 86400) =
         NostrEvent.sign(key(i), now - 100, BridgeTargets.ANNOUNCE_KIND,
-            listOf(listOf("d", net), listOf("k", "4244"), listOf("signed", "60", "60"), listOf("open", "1"),
+            listOf(listOf("d", net), listOf("k", "4244"), listOf("v", "3"), listOf("signed", "60", "60"), listOf("open", "1"),
                 listOf("expiration", exp.toString())), "{}")
 
     private fun receipt(i: Int, y: String, hops: String = "1-3", at: Long = now - 600) =
@@ -53,8 +54,14 @@ class BridgeTargetsTest {
         assertNull(BridgeTargets.parseAnnouncement(announce(1, net = "SK"), now))
         assertEquals("", BridgeTargets.parseAnnouncement(announce(1, net = ""), now)!!.network)
         assertNull(BridgeTargets.parseAnnouncement(announce(1).copy(content = "x"), now))
-        val noK = NostrEvent.sign(key(1), now, 38244, listOf(listOf("d", "sk"), listOf("expiration", (now + 99).toString())), "")
+        val noK = NostrEvent.sign(key(1), now, 38244, listOf(listOf("d", "sk"), listOf("v", "3"), listOf("expiration", (now + 99).toString())), "")
         assertNull(BridgeTargets.parseAnnouncement(noK, now))
+        // LT3: an announcement counts only with ["k","4244"] and ["v","3"]
+        fun annTags(vararg extra: List<String>) = NostrEvent.sign(key(1), now, 38244,
+            listOf(listOf("d", "sk"), listOf("k", "4244")) + extra.toList() + listOf(listOf("expiration", (now + 99).toString())), "{}")
+        assertNull(BridgeTargets.parseAnnouncement(annTags(), now))
+        assertNull(BridgeTargets.parseAnnouncement(annTags(listOf("v", "2")), now))
+        assertNotNull(BridgeTargets.parseAnnouncement(annTags(listOf("v", "3")), now))
     }
 
     @Test fun onlyAnnouncedBridges() {
@@ -113,12 +120,13 @@ class BridgeTargetsTest {
     }
 
     @Test fun entryTags() {
-        assertEquals(listOf(listOf("v", "2"), listOf("route", "flood")), BridgeTargets.entryTags(Targets.OPEN))
+        assertEquals(listOf(listOf("v", "3"), listOf("route", "flood")), BridgeTargets.entryTags(Targets.OPEN))
         val tags = BridgeTargets.entryTags(Targets(listOf(pk(1), pk(2)), "sk"))
-        assertEquals(listOf(listOf("v", "2"), listOf("route", "flood"), listOf("p", pk(1)), listOf("p", pk(2)), listOf("r", "sk")), tags)
+        assertEquals(listOf(listOf("v", "3"), listOf("route", "flood"), listOf("p", pk(1)), listOf("p", pk(2)), listOf("r", "sk")), tags)
         val parsed = BridgeTargets.targeting(tags)!!
-        assertEquals(2, parsed.format); assertEquals(listOf(pk(1), pk(2)), parsed.p); assertEquals("sk", parsed.r)
+        assertEquals(3, parsed.format); assertEquals(listOf(pk(1), pk(2)), parsed.p); assertEquals("sk", parsed.r)
         assertNull(BridgeTargets.targeting(listOf(listOf("route", "flood"))))  // format 1 is gone
+        assertNull(BridgeTargets.targeting(listOf(listOf("v", "2"), listOf("route", "flood"))))  // and so is LT2's format 2
         assertEquals(listOf(listOf("p", pk(1)), listOf("p", pk(2)), listOf("r", "sk")),
             BridgeTargets.targetTags(Targets(listOf(pk(1), pk(2)), "sk")))
     }

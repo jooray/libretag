@@ -1,4 +1,4 @@
-"""Executable formal transition engine for LibreTag LT2 / Quiet Mesh.
+"""Executable formal transition engine for LibreTag LT3 / Quiet Mesh (firmware 0.11.0, app 0.17.0).
 
 Every actor (Tag, MeshCore RF, Bridges [Python/Android/OwnNode/Heltec], Relays, Clients [Android/PWA])
 acts strictly on its own local epistemic state. All mesh transmissions (direct, routed, flood) are
@@ -7,7 +7,16 @@ explicitly accounted for so the Flood Minimality invariant can be verified exact
 
 from __future__ import annotations
 
+import hashlib
+import sys
 from dataclasses import replace
+from pathlib import Path
+
+_HOST_SRC = str(Path(__file__).resolve().parents[2] / "host" / "src")
+if _HOST_SRC not in sys.path:
+    sys.path.insert(0, _HOST_SRC)
+
+from libretag.quietmesh import AppAnchor as RefAppAnchor, Grid as RefGrid  # noqa: E402
 
 from .state import (
     AckPacket,
@@ -48,6 +57,11 @@ def _ring_add(ring: list[str], item: str, cap: int) -> None:
         ring.pop(0)
 
 
+def _bridge_author_has_lock(b: BridgeState, pk: str) -> bool:
+    """Real BridgeMesh::authorHasLock(pk): true iff pk is locked on at least one active PathRecord."""
+    return any(pk in pr.locked_pks for pr in b.locks.values())
+
+
 def bridge_ingest_mailbox(w: World, b: BridgeState, ev: MailboxEvent) -> bool:
     if not b.online:
         return False
@@ -67,11 +81,11 @@ def bridge_ingest_mailbox(w: World, b: BridgeState, ev: MailboxEvent) -> bool:
     # Closed group check for timed entries
     if ev.at_s is not None and ev.group and ev.group in b.done_groups:
         return False
-    # P2.11: 25 h plausibility check if via is already known
+    # P2.11: 25 h plausibility check from max(heard_at, used_at) if via is already known
     if ev.at_s is not None and ev.vias:
         for v in ev.vias:
             pr = b.locks.get(v)
-            if pr is not None and ev.at_s > pr.heard_at_s + 25 * 3600:
+            if pr is not None and ev.at_s > max(pr.heard_at_s, pr.used_at_s) + 25 * 3600:
                 return False
 
     # Branch A: empty-content anchor
@@ -88,8 +102,13 @@ def bridge_ingest_mailbox(w: World, b: BridgeState, ev: MailboxEvent) -> bool:
                 del b.anchors[pk]
             if len(b.anchors) >= b.profile.anchor_cap:
                 if w.cfg.heltec_priority_eviction:
-                    # Candidate D: evict unreferenced/non-own-tag spam anchors (earliest expiry) first
-                    victim = min(b.anchors.items(), key=lambda kv: (kv[0].startswith("pk_"), kv[1][1]))[0]
+                    unlocked = [(pk, e) for pk, (_, e) in b.anchors.items() if not _bridge_author_has_lock(b, pk)]
+                    if unlocked:
+                        victim = min(unlocked, key=lambda kv: kv[1])[0]
+                    elif _bridge_author_has_lock(b, ev.author_pk):
+                        victim = min(b.anchors.items(), key=lambda kv: kv[1][1])[0]
+                    else:
+                        return False  # protect locally locked owners from global anchor spam
                 else:
                     victim = min(b.anchors.items(), key=lambda kv: kv[1][1])[0]
                 del b.anchors[victim]
@@ -105,9 +124,26 @@ def bridge_ingest_mailbox(w: World, b: BridgeState, ev: MailboxEvent) -> bool:
         b.mailbox = [m for m in b.mailbox if m.expires_at_s > w.now_s and m.ev_id not in b.sent_ev_ids]
         while len(b.mailbox) >= b.profile.mb_cap:
             if w.cfg.heltec_priority_eviction:
-                # Candidate D: evict oldest spam/non-locked entry before locked owner entries
-                idx = next((i for i, m in enumerate(b.mailbox) if not m.author_pk.startswith("pk_")), 0)
-                b.mailbox.pop(idx)
+                # 0.10.8 priority + furthest-timed eviction (matches BridgeMesh.cpp & Lean heltecInsertV2):
+                # 1) evict oldest unlocked spam if present
+                # 2) if all stored entries are locked owners and incoming is unlocked spam -> reject incoming!
+                # 3) for locked incoming timed -> evict furthest-in-future timed ONLY if incoming is sooner (never evict untimed!)
+                # 4) for locked incoming untimed -> evict furthest-in-future timed, else oldest.
+                spam_idx = next((i for i, m in enumerate(b.mailbox) if not _bridge_author_has_lock(b, m.author_pk)), None)
+                if spam_idx is not None:
+                    b.mailbox.pop(spam_idx)
+                elif not _bridge_author_has_lock(b, ev.author_pk):
+                    return False
+                else:
+                    timed_idxs = [i for i, m in enumerate(b.mailbox) if m.at_s is not None]
+                    furthest_idx = max(timed_idxs, key=lambda i: b.mailbox[i].at_s or 0) if timed_idxs else None
+                    if ev.at_s is not None:
+                        if furthest_idx is not None and ev.at_s < (b.mailbox[furthest_idx].at_s or 0):
+                            b.mailbox.pop(furthest_idx)
+                        else:
+                            return False
+                    else:
+                        b.mailbox.pop(furthest_idx if furthest_idx is not None else 0)
             else:
                 b.mailbox.pop(0)
             b.evictions += 1
@@ -290,6 +326,8 @@ def _bridge_tx_command(w: World, b: BridgeState, ev: MailboxEvent, pr: PathRecor
     pkt = CommandPacket(
         cmd_id=ev.cmd.cmd_id,
         seq=ev.cmd.seq,
+        fp=ev.cmd.fp,
+        pt=ev.cmd.pt,
         kind=ev.cmd.kind,
         group=ev.cmd.group,
         target_n=target_n,
@@ -353,16 +391,19 @@ def publish_anchors(w: World, client_id: str, counters: list[int]) -> None:
 
 
 def queue_command(w: World, client_id: str, kind: str, seq: int | None = None,
-                  cmd_id: str | None = None, route_pref: str = "flood") -> CommandSpec:
+                  cmd_id: str | None = None, route_pref: str = "flood",
+                  new_interval_s: int | None = None, new_report_every: int | None = None,
+                  beep_s: int = 5) -> CommandSpec:
     c = w.clients[client_id]
     if seq is None:
-        avoid = {c.cmd_seq_prev & 0x0F}
+        # R6 (pwa mailbox.js): 1..255, not the newest report's cmd_seq and not our own previous one (all 8 bits)
+        avoid = {c.cmd_seq_prev & 0xFF}
         if c.last_report is not None:
-            avoid.add(c.last_report.cmd_seq_low4 & 0x0F)
-        seq = next(s for s in range(1, 256) if (s & 0x0F) not in avoid)
+            avoid.add(c.last_report.cmd_seq & 0xFF)
+        seq = next(s for s in range(1, 256) if s not in avoid)
     c.cmd_seq_prev = seq
     cid = cmd_id or f"cmd_{client_id}_{seq}_{w.now_s}"
-    grp = f"{abs(hash(cid)) & 0xFFFFFFFFFFFFFFFF:016x}"
+    grp = hashlib.sha256(cid.encode()).hexdigest()[:16]  # deterministic across runs
     ttl = 3600 if kind == "BEEP" else (48 * 3600 if kind == "LOST" else 12 * 3600)
     spec = CommandSpec(
         cmd_id=cid,
@@ -373,9 +414,12 @@ def queue_command(w: World, client_id: str, kind: str, seq: int | None = None,
         queued_at_s=w.now_s,
         expires_at_s=w.now_s + ttl,
         route_pref=route_pref,  # type: ignore[arg-type]
+        new_interval_s=new_interval_s,
+        new_report_every=new_report_every,
+        beep_s=beep_s,
     )
     c.pending = PendingClientCmd(spec=spec, queued_at_n=c.last_n)
-    w.log(client_id, "queue_cmd", f"id={cid} kind={kind} seq={seq} (low4={seq & 0xF}) grids={[g.n for g in c.grids()]}")
+    w.log(client_id, "queue_cmd", f"id={cid} kind={kind} seq={seq} fp={spec.fp:02x} grids={[g.n for g in c.grids()]}")
 
     # Publish untimed entries for next 10 counters
     base_n = max(c.last_n, 0)
@@ -398,28 +442,36 @@ def queue_command(w: World, client_id: str, kind: str, seq: int | None = None,
         for b in w.bridges.values():
             bridge_ingest_mailbox(w, b, ev)
 
-    # Publish timed entries for every grid the client holds (up to 3 slots per grid, within 25h cap!)
+    # Publish timed entries for every grid the client holds: its next 3 slots still ahead (within the 25 h cap)
     grids = c.grids()
     lost_or_track = kind in ("LOST", "TRACK")
-    for slot_k in (1, 2, 3):
-        sends: list[tuple[Grid, int]] = []
-        for g in grids:
-            at_s = g.slot_time_s(slot_k, w.tag.interval_s) + 1
-            if at_s > w.now_s + 5 and at_s <= spec.expires_at_s and at_s <= g.t0_s + 25 * 3600 - 60:
-                sends.append((g, at_s))
+    ahead: dict[int, list[tuple[int, int]]] = {}
+    for gi, g in enumerate(grids):
+        ks: list[tuple[int, int]] = []
+        k = 1
+        while len(ks) < 3:
+            at_s = g.slot_time_s(k, g.interval_s) + 1
+            if at_s > spec.expires_at_s or at_s > g.t0_s + 25 * 3600 - 60:
+                break
+            if at_s > w.now_s + 5:
+                ks.append((k, at_s))
+            k += 1
+        ahead[gi] = ks
+    for i in range(3):
+        sends = [(grids[gi], *ks[i]) for gi, ks in ahead.items() if len(ks) > i]
         if not sends:
             continue
-        max_at = max(at for _, at in sends)
-        for g, at_s in sends:
+        max_at = max(at for _, _, at in sends)
+        for g, slot_k, at_s in sends:
             vias = g.vias if g.vias else (tag_x(g.n, CopyKind.FLOOD_HOME),)
             fb_ok = True if lost_or_track else (at_s == max_at)
             ev = MailboxEvent(
                 ev_id=w.new_ev_id("cmd_t"),
-                author_pk=tag_pk(g.n),
+                author_pk=tag_pk(g.signing_n),
                 ys=(f"slot:{g.n}:{slot_k}",),
                 is_ack=False,
                 is_anchor=False,
-                route="both" if (slot_k > 1 or lost_or_track) else "flood",
+                route="both" if (i > 0 or lost_or_track) else "flood",
                 created_at_s=w.now_s,
                 expires_at_s=min(at_s + 600, spec.expires_at_s),
                 group=grp,
@@ -435,69 +487,75 @@ def queue_command(w: World, client_id: str, kind: str, seq: int | None = None,
     return spec
 
 
-def _client_update_anchor(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
-                          live_ack: bool, still: bool, due_in_gap: bool) -> None:
-    flood = rep.j.is_flood
+def _client_update_anchor(w: World, c: ClientState, rep: ReportPacket, recv_s: int, live_ack: bool) -> None:
+    """The client's anchor rule IS the reference `libretag.quietmesh.AppAnchor.on_report` (LT3): the model
+    converts its grids in and out and adds what the reference does not keep (vias, viaN, sched_cfg).
+    A grid's interval/report_every come from the report's sched_cfg: SCHED_MISMATCH = 0 says the tag's
+    anchor grid runs exactly that schedule, and with SCHED_MISMATCH = 1 the reference drops A."""
     n = rep.n
-    if n < c.last_n:
-        return
-    if n == c.last_n:
-        # Update vias on existing grid(s) for n
-        prev_t, prev_vias = c.seen.get(n, (recv_s, ()))
-        vias = tuple(dict.fromkeys((*prev_vias, rep.x)))
-        c.seen[n] = (prev_t, vias)
-        if flood:
-            if not (c.a and c.a.n == n):
-                c.a = Grid(n, recv_s, vias=vias)
-            else:
-                c.a = replace(c.a, vias=vias)
-            c.cands, c.known = [], True
-        elif live_ack and not any(g.n == n for g in c.cands) and not (c.a and c.a.n == n):
-            if len(c.cands) >= 2:
-                c.known = False
-            else:
-                c.cands.append(Grid(n, prev_t, vias=vias))
-        return
+    first = n > c.last_n
+    prev_grids = {(g.n, g.t0_s): g for g in c.grids()}
+    prev_seen_vias = {k: vs for k, (_, vs) in c.seen.items()}
+    ref = RefAppAnchor(
+        a=RefGrid(c.a.n, c.a.t0_s * 1000) if c.a is not None else None,
+        cands=[RefGrid(g.n, g.t0_s * 1000) for g in c.cands],
+        last_n=c.last_n,
+        seen={k: t_s * 1000 for k, (t_s, _) in c.seen.items()},
+        known=c.known,
+    )
+    ref.on_report(n, int(rep.j), recv_s * 1000, rep.anchor_delta, live_ack=live_ack,
+                  sched_mismatch=rep.sched_mismatch)
+    iv, re_ = rep.sched_interval_s, rep.sched_report_every
 
-    m = c.last_n
-    if w.cfg.anchor_delta_2bit and rep.anchor_delta < 3:
-        # Candidate v3: 2-bit anchor_delta = n - n_a in {1, 2}
-        target_na = n - rep.anchor_delta
-        g = next((x for x in c.grids() if x.n == target_na), None)
-        if g is None and target_na in c.seen:
-            st, sv = c.seen[target_na]
-            g = Grid(target_na, st, vias=sv)
-        c.a, c.cands = g, []
-        c.known = g is not None
-    elif rep.sync:
-        g = next((x for x in c.grids() if x.n == n - 1), None)
-        if g is None and (n - 1) in c.seen:
-            st, sv = c.seen[n - 1]
-            g = Grid(n - 1, st, vias=sv)
-        c.a, c.cands = g, []
-        c.known = g is not None
-    elif m >= 0:
-        if n == m + 1:
-            c.cands = [g for g in c.cands if g.n != m]
-        elif n == m + 2:
-            # Current v0.16.3 keeps A & known=True; Candidate A (strict_gap2_unknown) detects that m could have
-            # flooded (if m wasn't already confirmed as A) and m+1 (which carried SYNC) was dropped!
-            if w.cfg.strict_gap2_unknown and (c.a is None or c.a.n != m):
-                c.known = False
-        elif n > m + 2:
-            if w.cfg.strict_gap_gt2_unknown or not (still and not due_in_gap):
-                c.known = False
+    def to_grid(rg: RefGrid) -> Grid:
+        t0 = rg.t0 // 1000
+        old = prev_grids.get((rg.n, t0))
+        vias = old.vias if old is not None else prev_seen_vias.get(rg.n, ())
+        if rg.n == n and rep.x not in vias:
+            vias = tuple(dict.fromkeys((*vias, rep.x)))[-5:]
+        if old is not None and not (first or rg.n == n):
+            return replace(old, vias=vias)
+        if old is not None:
+            return replace(old, vias=vias, interval_s=iv, report_every=re_)
+        return Grid(rg.n, t0, vias=vias, interval_s=iv, report_every=re_)
 
-    c.seen[n] = (recv_s, (rep.x,))
-    c.seen = {k: v for k, v in c.seen.items() if k >= n - 8}
-    c.last_n = n
-    if flood:
-        c.a, c.cands, c.known = Grid(n, recv_s, vias=(rep.x,)), [], True
-    elif live_ack:
-        if len(c.cands) >= 2:
-            c.known = False
-        else:
-            c.cands.append(Grid(n, recv_s, vias=(rep.x,)))
+    c.a = to_grid(ref.a) if ref.a is not None else None
+    c.cands = [to_grid(rg) for rg in ref.cands]
+    c.last_n = ref.last_n
+    c.known = ref.known
+    new_seen: dict[int, tuple[int, tuple[str, ...]]] = {}
+    for k, t_ms in ref.seen.items():
+        vs = prev_seen_vias.get(k, ())
+        if k == n and rep.x not in vs:
+            vs = tuple(dict.fromkeys((*vs, rep.x)))[-5:]
+        new_seen[k] = (t_ms // 1000, vs)
+    c.seen = new_seen
+
+
+def _client_should_keep_anchor(w: World, c: ClientState, rep: ReportPacket) -> bool:
+    """LT3 KEEP_ANCHOR rule (PROTOCOL.md 2.6 / 3.3; pwa acks.js shouldKeepAnchor, Android QuietPlan),
+    decided on the anchor AFTER the report was applied. Purely local: no tag or bridge state."""
+    if rep.j.is_flood or rep.must_flood or rep.sched_mismatch or rep.boot or rep.cmd_ack:
+        return False
+    if rep.mode != TagMode.IDLE:
+        return False
+    if c.a is None or not c.known or not c.a.vias:
+        return False
+    age_s = w.now_s - c.a.t0_s
+    if age_s < 0 or age_s >= 6 * 3600:
+        return False
+    next_in_s = rep.next_in_s if rep.next_in_s > 0 else c.period_s
+    return age_s + next_in_s < 20 * 3600
+
+
+def _client_on_ack_note(w: World, c: ClientState, rep: ReportPacket, ack_pkt: AckPacket) -> None:
+    """Two-client reconciliation: a bridge's 'ack sent' note naming another event than our own KEEP_ANCHOR
+    ACK for report n means another controller may have re-anchored the tag on n (pwa shouldReconcileForeignAck)."""
+    if not w.cfg.ack_note_reconcile or not c.online or c.last_ack is None or not ack_pkt.ev_id:
+        return
+    a = c.last_ack
+    if a.keep_anchor and not a.timed and a.n == rep.n and a.ev_id and ack_pkt.ev_id != a.ev_id:
+        _client_update_anchor(w, c, rep, rep.tx_time_s, True)
 
 
 def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
@@ -508,51 +566,47 @@ def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
         return None
 
     is_new = rep.n > c.last_n
-    prev_rep = c.last_report
-    prev_t = c.last_report_at_s
-    still = prev_rep is not None and not rep.moved and rep.has_fix and prev_rep.has_fix
-    gap_s = (recv_s - prev_t) if prev_t is not None else 0
-    hold_sec = w.tag.hold_s()
-    due_in_gap = gap_s >= 86400 or (hold_sec is not None and gap_s >= hold_sec)
 
-    # Settle SYNC / gaps / flood on the new report FIRST (live_ack=False), so KEEP_ANCHOR (reanchor=False)
-    # sees the post-report anchor (e.g. SYNC clearing cands reactivates KEEP_ANCHOR immediately, while a gap
-    # that marks known=False forces reanchor=True). Mirrors LibreTagApp.kt and pwa/src/lib/app.js.
-    _client_update_anchor(w, c, rep, recv_s, False, still, due_in_gap)
+    # 1. Settle the anchor on the report (live_ack=False), as pwa app.js does first
+    _client_update_anchor(w, c, rep, recv_s, False)
 
-    # Decide live ACK (age < 40 s)
+    # 2. Command confirmation: CMD_ACK with the full cmd_seq AND cmd_fp, newer than the report it was queued after
+    if c.pending is not None and not c.pending.confirmed and is_new and rep.cmd_ack:
+        p = c.pending
+        time_ok = recv_s + 15 >= p.spec.queued_at_s
+        if rep.cmd_seq == p.spec.seq and rep.cmd_fp == p.spec.fp and time_ok and rep.n > p.queued_at_n:
+            p.confirmed = True
+            p.confirmed_by_n = rep.n
+            p.confirmed_at_s = recv_s
+            w.log(c.client_id, "cmd_confirmed", f"id={p.spec.cmd_id} seq={p.spec.seq} fp={p.spec.fp:02x} by_n={rep.n}")
+    if is_new:
+        # the tag's IDLE schedule as the report states it (bytes 35-36)
+        c.interval_s = rep.sched_interval_s
+        c.report_every = rep.sched_report_every
+
+    # 3. Live ACK (age < 40 s); the PWA never ACKs copy 11
     age_s = w.now_s - rep.tx_time_s
     wants_live_ack = is_new and age_s < 40 and not (c.kind == "pwa" and rep.j == CopyKind.ROUTED)
     ack_pkt: AckPacket | None = None
     ack_sent_to_air = False
+    ack_ev_id = ""
+    keep_anchor = False
     if wants_live_ack:
         routed_offered = rep.j.is_flood and not rep.moved
         more = c.pending is not None and not c.pending.confirmed
-        # Candidate F: with explicit_ack_anchor_bit (wire KEEP_ANCHOR = 0x40 = !reanchor), only ask tag to
-        # re-anchor when: flood, no uniquely confirmed anchor yet (a is None / !known / cands non-empty),
-        # anchor age >= 12 h (well before 25 h bridge via limit), hold == 0, moved, or new bridge needs a via.
-        anchor_vias = set(c.a.vias) if c.a is not None else set()
-        new_bridge_needs_via = any(
-            b.online and rep.x in b.locks and not (anchor_vias & set(b.locks.keys()))
-            for b in w.bridges.values()
-        )
-        reanchor = True if not w.cfg.explicit_ack_anchor_bit else (
-            rep.j.is_flood or c.a is None or not c.known or bool(c.cands)
-            or (w.now_s - c.a.t0_s >= 12 * 3600)
-            or w.tag.hold == 0 or rep.moved or new_bridge_needs_via
-        )
-        # Try own-node zero-hop first if direct
+        keep_anchor = _client_should_keep_anchor(w, c, rep)
+        ack_ev_id = w.new_ev_id("ack")
         if via_direct_node and c.own_node_bridge and rep.j != CopyKind.ROUTED:
             b = w.bridges[c.own_node_bridge]
             if b.online:
-                ack_pkt = AckPacket(rep.n, 0, False, w.tag.hold, more, (), f"pa:{rep.n}:0:near", b.bridge_id, w.now_s, reanchor=reanchor)
+                ack_pkt = AckPacket(rep.n, 0, False, c.hold, more, (), f"pa:{rep.n}:0:near",
+                                    b.bridge_id, w.now_s, keep_anchor=keep_anchor, ev_id=ack_ev_id)
                 b.tx_acks += 1
                 w.mesh_direct_total += 1
                 ack_sent_to_air = True
         else:
-            # Publish live ACK mailbox entry for bridges that heard rep.x
             ev = MailboxEvent(
-                ev_id=w.new_ev_id("ack"),
+                ev_id=ack_ev_id,
                 author_pk=tag_pk(rep.n),
                 ys=(rep.x,),
                 is_ack=True,
@@ -561,7 +615,7 @@ def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
                 created_at_s=w.now_s,
                 expires_at_s=w.now_s + 600,
                 ack_n=rep.n,
-                ack_hold=w.tag.hold,
+                ack_hold=c.hold,
                 ack_more=more,
                 ack_routed_offered=routed_offered,
             )
@@ -573,23 +627,31 @@ def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
                     continue
                 how, _ = _bridge_plan(b, ev, pr)
                 if how == "zero_hop":
-                    ack_pkt = AckPacket(rep.n, 0, False, w.tag.hold, more, (), f"pa:{rep.n}:0:near", b.bridge_id, w.now_s, reanchor=reanchor)
+                    ack_pkt = AckPacket(rep.n, 0, False, c.hold, more, (), f"pa:{rep.n}:0:near",
+                                        b.bridge_id, w.now_s, keep_anchor=keep_anchor, ev_id=ack_ev_id)
+                    pr.used_at_s = w.now_s
                     b.tx_acks += 1
                     w.mesh_direct_total += 1
                     ack_sent_to_air = True
                     break
                 elif how == "path":
-                    ack_pkt = AckPacket(rep.n, 0, True, w.tag.hold, more, pr.path, f"pa:{rep.n}:0:routed", b.bridge_id, w.now_s, reanchor=reanchor)
+                    ack_pkt = AckPacket(rep.n, 0, True, c.hold, more, pr.path, f"pa:{rep.n}:0:routed",
+                                        b.bridge_id, w.now_s, keep_anchor=keep_anchor, ev_id=ack_ev_id)
+                    pr.used_at_s = w.now_s
                     b.tx_acks += 1
                     w.mesh_routed_total += 1
                     ack_sent_to_air = True
                     break
 
-    # Add candidate only if live ACK requested re-anchoring (and was sent, if require_ack_sent_for_cand)
-    reanchor_asked = (ack_pkt.reanchor if ack_pkt is not None else (not w.cfg.explicit_ack_anchor_bit))
-    live_ack_for_anchor = wants_live_ack and reanchor_asked and (ack_sent_to_air if w.cfg.require_ack_sent_for_cand else True)
-    if live_ack_for_anchor:
-        _client_update_anchor(w, c, rep, recv_s, True, still, due_in_gap)
+    # 4. A re-anchoring live ACK makes n the single candidate; so does MUST_FLOOD (the tag moves to n by the
+    #    ACK or by its flood), when the config passes it. KEEP_ANCHOR refreshes A's vias instead.
+    reanchor_ack = wants_live_ack and not keep_anchor
+    must_cand = w.cfg.must_flood_candidate and rep.must_flood and not rep.j.is_flood and is_new
+    if reanchor_ack or must_cand:
+        _client_update_anchor(w, c, rep, recv_s, True)
+    elif wants_live_ack and keep_anchor and c.a is not None:
+        next_vias = tuple(dict.fromkeys((*c.a.vias, rep.x)))[-5:] if c.a.signing_n == rep.n else (rep.x,)
+        c.a = replace(c.a, vias=next_vias, via_n=rep.n)
 
     if is_new:
         c.last_report = rep
@@ -599,72 +661,72 @@ def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
             c.last_ack = ClientAckRec(
                 n=rep.n,
                 at_s=w.now_s,
-                hold=w.tag.hold,
+                hold=c.hold,
                 timed=False,
                 routed=(ack_pkt.routed if ack_pkt else False),
                 note_received=ack_sent_to_air and not w.faults.drop_ephemeral_claims,
+                keep_anchor=keep_anchor,
+                ev_id=ack_ev_id,
             )
-
-    # Command confirmation (QuietPlan.confirms / P1.6)
-    if c.pending is not None and not c.pending.confirmed and is_new and rep.cmd_ack:
-        p = c.pending
-        want_mode = {"LOST": TagMode.LOST, "TRACK": TagMode.TRACK, "NORMAL": TagMode.IDLE}.get(p.spec.kind)
-        mode_ok = want_mode is None or want_mode == rep.mode
-        seq_ok = (rep.cmd_seq_full == p.spec.seq) if w.cfg.full_cmd_seq_8bit else ((p.spec.seq & 0x0F) == (rep.cmd_seq_low4 & 0x0F))
-        time_ok = recv_s + 15 >= p.spec.queued_at_s
-        if seq_ok and mode_ok and time_ok and rep.n > p.queued_at_n:
-            p.confirmed = True
-            p.confirmed_by_n = rep.n
-            p.confirmed_at_s = recv_s
-            w.log(c.client_id, "cmd_confirmed", f"id={p.spec.cmd_id} seq={p.spec.seq} by_n={rep.n}")
 
     return ack_pkt
 
 
 def client_is_silent(w: World, c: ClientState) -> bool:
-    """Exact mirror of Status.silentAt + QuietPlan.silentDeadline (+ Candidate B BLE owner suppression)."""
+    """Strictly epistemic mirror of Status.silentAt + QuietPlan.silentDeadline (NO reading w.tag!)."""
     rep = c.last_report
     if rep is None or c.last_report_at_s is None:
         return False
     if w.cfg.ble_owner_suppresses_silent and c.ble_sees_tag:
         return False
-    next_s = c.last_report_at_s + (rep.next_in_s if rep.next_in_s > 0 else w.tag.period_s)
+    next_s = c.last_report_at_s + (rep.next_in_s if rep.next_in_s > 0 else c.period_s)
     allowed_missed = 0 if (rep.quiet or rep.mode != TagMode.IDLE) else 1
-    base = next_s + allowed_missed * w.tag.period_s + 1800  # 30 min SILENT_MARGIN
+    base = next_s + allowed_missed * c.period_s + 1800  # 30 min SILENT_MARGIN
     # QuietPlan.silentDeadline
     if rep.mode == TagMode.IDLE:
         acked = c.last_ack is not None and c.last_ack.n == rep.n and not c.last_ack.timed
         is_near = rep.j == CopyKind.HELLO or acked
         if is_near and c.last_ack is not None:
-            hs = w.tag.hold_s()
+            hs = c.hold_s(c.last_ack.hold)
             if hs is not None:
-                base = max(base, c.last_ack.at_s + hs + w.tag.period_s + 1800)
+                base = max(base, c.last_ack.at_s + hs + c.period_s + 1800)
         elif rep.j == CopyKind.ROUTED:
-            base += w.tag.interval_s
+            base += c.interval_s
     return w.now_s > base
 
 
 # ------------------------------------------------------------------ Tag execution & mesh delivery
 
 def _tag_execute_command(w: World, pkt: CommandPacket) -> bool:
+    """main_tracker.cpp apply_command: dedupe on (cmd_seq, cmd_fp) with seq != 0, then apply the plaintext."""
+    from libretag.lt2 import Command, Mode, Op
     t = w.tag
-    # Check cmd_seq dedupe (0.10.6: already answered in this wake-up sends no new report)
-    if pkt.seq == t.last_cmd_seq:
+    if pkt.seq == t.last_cmd_seq and pkt.fp == t.last_cmd_fp and t.last_cmd_seq != 0:
+        t.cmd_ack_left = 3  # already done (a second copy): acknowledge again, do not repeat
+        w.log("tag", "cmd_dup", f"id={pkt.cmd_id} seq={pkt.seq} fp={pkt.fp:02x}")
         return False
+    cmd = Command.decode(pkt.pt)
+    if cmd.op == Op.SET_MODE:
+        m = Mode(cmd.args[0])
+        if m == Mode.TRACK:
+            t.mode, t.mode_until_s = TagMode.TRACK, w.now_s + 3600
+        elif m == Mode.LOST:
+            t.mode, t.mode_until_s = TagMode.LOST, w.now_s + 24 * 3600
+        else:
+            t.mode, t.mode_until_s = TagMode.IDLE, 0
+    elif cmd.op == Op.SET_IDLE:
+        # LT_OP_SET_IDLE updates cfg only; the anchor grid keeps its own interval/report_every until it moves
+        iv_min = int.from_bytes(cmd.args[0:2], "little")
+        every = cmd.args[5]
+        if iv_min:
+            t.interval_s = iv_min * 60
+        if every:
+            t.report_every = every
     t.last_cmd_seq = pkt.seq
+    t.last_cmd_fp = pkt.fp
     t.cmd_ack_left = 3
-    t.answered_seqs_wakeup.add(pkt.seq)
-    t.executed_cmds.append((pkt.cmd_id, pkt.seq, w.now_s))
-    if pkt.kind == "TRACK":
-        t.mode = TagMode.TRACK
-        t.mode_until_s = w.now_s + 3600
-    elif pkt.kind == "LOST":
-        t.mode = TagMode.LOST
-        t.mode_until_s = w.now_s + 24 * 3600
-    elif pkt.kind == "NORMAL":
-        t.mode = TagMode.IDLE
-        t.mode_until_s = 0
-    w.log("tag", "cmd_exec", f"id={pkt.cmd_id} kind={pkt.kind} seq={pkt.seq} via={pkt.sender_bridge} k={pkt.slot_k}")
+    t.executed_cmds.append((pkt.cmd_id, pkt.seq, w.now_s, pkt.pt))
+    w.log("tag", "cmd_exec", f"id={pkt.cmd_id} kind={pkt.kind} seq={pkt.seq} fp={pkt.fp:02x} via={pkt.sender_bridge} k={pkt.slot_k}")
     return True
 
 
@@ -676,33 +738,40 @@ def _tag_on_ack(w: World, ack: AckPacket, t_first_s: int) -> bool:
     if ack.k > 0 and ack.n in w.faults.drop_timed_ack_for_n:
         w.log("rf", "drop_timed_ack", f"n={ack.n} k={ack.k}")
         return False
+    # PROTOCOL.md 3.3: ignore any second ACK of equal or lower rank in the same window
+    if ack.k == 0 and (t.acked_near_this_window or (t.acked_routed_this_window and ack.routed)):
+        return False
     if ack.routed:
-        if t.link == LinkMode.NEAR and t.last_ack_s == w.now_s:
-            return False  # near ACK already taken in this window
         t.link = LinkMode.ROUTED
         t.path = ack.path
+        if ack.k == 0:
+            t.acked_routed_this_window = True
     else:
         t.link = LinkMode.NEAR
         t.path = ()
         t.hold = ack.hold
         t.last_ack_s = w.now_s
+        if ack.k == 0:
+            t.acked_near_this_window = True
     t.pending_moved = False
     t.ladder_level = 0
-    # PROTOCOL.md 2.6: ONLY live ACK (k == 0) with reanchor=True moves the anchor and drops prev!
-    if ack.k == 0 and ack.reanchor:
-        if t.anchor is None or t.anchor.n != ack.n:
-            t.anchor = Grid(ack.n, t_first_s, early_s=0)
+    # main_tracker.cpp: KEEP_ANCHOR keeps the anchor only when it is valid, IDLE, and its grid matches cfg
+    grid_changed = t.anchor is None or t.sched_mismatch()
+    if ack.k == 0 and (not ack.keep_anchor or grid_changed or t.mode != TagMode.IDLE):
+        if t.anchor is None or t.anchor.n != ack.n or grid_changed:
+            t.anchor = Grid(ack.n, t_first_s, early_s=0, interval_s=t.interval_s, report_every=t.report_every)
         t.prev = None
         t.prev_slots_left = 0
-    w.log("tag", "rx_ack", f"n={ack.n} k={ack.k} routed={ack.routed} link={t.link.value} anchor={t.anchor.n if t.anchor else None}")
+    w.log("tag", "rx_ack", f"n={ack.n} k={ack.k} routed={ack.routed} keep={ack.keep_anchor} link={t.link.value} "
+          f"anchor={t.anchor.n if t.anchor else None}")
     return True
 
 
-def _deliver_report_on_rf(w: World, rep: ReportPacket) -> tuple[AckPacket | None, list[CommandPacket]]:
-    """Propagate a report packet over MeshCore RF to bridges, relays, and clients; return live ACK & untimed cmds."""
+def _deliver_report_on_rf(w: World, rep: ReportPacket) -> tuple[list[AckPacket], list[CommandPacket]]:
+    """Propagate a report packet over MeshCore RF to bridges, relays, and clients; return ALL live ACKs & untimed cmds."""
     if (rep.n, rep.j) in w.faults.drop_report_copies:
         w.log("rf", "drop_report", f"n={rep.n} j={rep.j.name}")
-        return None, []
+        return [], []
 
     acks: list[AckPacket] = []
     cmds: list[CommandPacket] = []
@@ -734,12 +803,17 @@ def _deliver_report_on_rf(w: World, rep: ReportPacket) -> tuple[AckPacket | None
     # Bridges ingest report -> lock keys -> check answers (P1.1/P2.8) -> trigger untimed commands
     published_to_relay = False
     for b, heard_direct, path, hops, scope in hearing:
-        # Store PathRecord (bounded by lock_cap!)
+        # Store PathRecord (bounded by lock_cap! 0.10.8 Heltec protects locked owner vias from unlocked eviction)
         if rep.x not in b.locks and len(b.locks) >= b.profile.lock_cap:
-            oldest_x = min(b.locks.items(), key=lambda kv: kv[1].heard_at_s)[0]
+            if w.cfg.heltec_priority_eviction:
+                unlocked_xs = [(k, v) for k, v in b.locks.items() if not v.locked_pks]
+                pool = unlocked_xs if unlocked_xs else list(b.locks.items())
+                oldest_x = min(pool, key=lambda kv: max(kv[1].heard_at_s, kv[1].used_at_s))[0]
+            else:
+                oldest_x = min(b.locks.items(), key=lambda kv: kv[1].heard_at_s)[0]
             del b.locks[oldest_x]
             b.evictions += 1
-        pr = PathRecord(rep.x, heard_direct, path, hops, scope, w.now_s)
+        pr = PathRecord(rep.x, heard_direct, path, hops, scope, w.now_s, used_at_s=w.now_s)
         # Lock keys from anchors & untimed entries known before report
         for pk, (ys, exp) in b.anchors.items():
             if exp > w.now_s and rep.x in ys and pk == rep.author_pk:
@@ -790,7 +864,13 @@ def _deliver_report_on_rf(w: World, rep: ReportPacket) -> tuple[AckPacket | None
             if ack is not None:
                 acks.append(ack)
 
-    return (acks[0] if acks else None), cmds
+    # Broadcast bridge "ack sent" notes (kind 24244) to clients for two-client reconciliation (Audit 2.1 B)
+    if acks and not w.faults.drop_ephemeral_claims:
+        for ack in acks:
+            for c in w.clients.values():
+                _client_on_ack_note(w, c, rep, ack)
+
+    return acks, cmds
 
 
 def _deliver_cmd_to_tag(w: World, pkt: CommandPacket) -> bool:
@@ -814,39 +894,136 @@ def _deliver_cmd_to_tag(w: World, pkt: CommandPacket) -> bool:
     return _tag_execute_command(w, pkt)
 
 
-def _send_cmd_answer(w: World) -> None:
-    """PROTOCOL.md 3.5: quick CMD_ACK answer report within 2 s of command execution."""
+def _make_report(w: World, n: int, j: CopyKind, *, must_flood: bool, next_in_s: int,
+                 has_fix: bool, moved: bool, cmd_ack: bool) -> ReportPacket:
+    """report_lt3_fields: the schedule and link state right before report n goes on air."""
     t = w.tag
-    t.n += 1
-    n = t.n
-    sync = t.anchor is not None and t.anchor.n == n - 1
-    delta = min(3, n - t.anchor.n) if t.anchor is not None else 3
-    j = CopyKind.HELLO if t.link == LinkMode.NEAR else (CopyKind.ROUTED if t.link == LinkMode.ROUTED else CopyKind.FLOOD_HOME)
-    rep = ReportPacket(
-        n=n, j=j, x=tag_x(n, j), sync=sync, anchor_delta=delta, mode=t.mode,
-        quiet=False, quiet_reason=QuietReason.NONE, has_fix=False, moved=False,
-        cmd_ack=True, cmd_seq_low4=t.last_cmd_seq & 0x0F, cmd_seq_full=t.last_cmd_seq,
-        next_in_s=t.period_s, scope=("sk-ba" if j.is_flood else None),
+    return ReportPacket(
+        n=n, j=j, x=tag_x(n, j),
+        anchor_delta=t.anchor_delta_for(n),
+        sched_mismatch=t.sched_mismatch(),
+        must_flood=must_flood,
+        boot=t.boot_pending,
+        link=t.link,
+        prev_active=t.prev is not None and t.prev_slots_left > 0,
+        sched_interval_s=t.interval_s,
+        sched_report_every=t.report_every,
+        mode=t.mode,
+        quiet=(t.quiet_reason != QuietReason.NONE), quiet_reason=t.quiet_reason,
+        has_fix=has_fix, moved=moved, cmd_ack=cmd_ack,
+        cmd_seq=t.last_cmd_seq, cmd_fp=t.last_cmd_fp,
+        next_in_s=next_in_s, scope=("sk-ba" if j.is_flood else None),
         path=(t.path if j == CopyKind.ROUTED else ()), tx_time_s=w.now_s, author_pk=tag_pk(n),
     )
+
+
+def _tag_count_tx(w: World, j: CopyKind, idle_fallback: bool) -> None:
+    t = w.tag
     if j.is_flood:
         t.total_floods += 1
         w.mesh_floods_total += 1
+        t.last_flood_s = w.now_s
         t.all_flood_times.append(w.now_s)
-        if t.anchor is not None:
-            t.prev, t.prev_slots_left = t.anchor, 3
-        t.anchor = Grid(n, w.now_s, early_s=0)
+        if idle_fallback:
+            t.idle_flood_times.append(w.now_s)
     elif j == CopyKind.ROUTED:
         t.total_routed_tx += 1
         w.mesh_routed_total += 1
     else:
         t.total_direct_tx += 1
         w.mesh_direct_total += 1
-    w.log("tag", "tx_cmd_answer", f"n={n} j={j.name} seq={t.last_cmd_seq}")
-    ack, _ = _deliver_report_on_rf(w, rep)
-    if ack is not None:
-        if _tag_on_ack(w, ack, w.now_s):
-            t.cmd_ack_left = 0
+
+
+def _tag_flood_moves_anchor(w: World, n: int, t_flood_s: int, early_s: int) -> None:
+    """TagSchedule.on_flood_sent: the anchor moves to n (copy 1/10 of the same n do not move it again)."""
+    t = w.tag
+    if t.anchor is not None and t.anchor.n == n:
+        return
+    if t.anchor is not None:
+        t.prev, t.prev_slots_left = t.anchor, 3
+    t.anchor = Grid(n, t_flood_s, early_s=early_s, interval_s=t.interval_s, report_every=t.report_every)
+
+
+def _tag_transmit(w: World, rep: ReportPacket, *, idle_fallback: bool) -> tuple[ReportPacket, bool]:
+    """Send the first copy, take ACKs and commands in its window, and when MUST_FLOOD and no ACK came, the
+    flood copy 0 12 s later. Returns (last copy sent, a command was executed)."""
+    t = w.tag
+    t_first = w.now_s
+    t.acked_near_this_window = False
+    t.acked_routed_this_window = False
+    _tag_count_tx(w, rep.j, idle_fallback)
+    if rep.j.is_flood:
+        _tag_flood_moves_anchor(w, rep.n, w.now_s, 0)
+    t.boot_pending = False
+    w.log("tag", f"tx_{rep.j.name}", f"n={rep.n} delta={rep.anchor_delta} mismatch={rep.sched_mismatch} "
+          f"must={rep.must_flood} cmd_ack={rep.cmd_ack} quiet={t.quiet_reason.value} link={t.link.value}")
+    acks, cmds = _deliver_report_on_rf(w, rep)
+    got_ack = False
+    for ack in acks:
+        if _tag_on_ack(w, ack, t_first):
+            got_ack = True
+    executed_any = False
+    for cpkt in cmds:
+        if _deliver_cmd_to_tag(w, cpkt):
+            executed_any = True
+
+    if rep.must_flood and not got_ack:
+        w.now_s += 12
+        if t.link == LinkMode.ROUTED:
+            t.link = LinkMode.FAR
+            t.path = ()
+        f_rep = replace(rep, j=CopyKind.FLOOD_HOME, x=tag_x(rep.n, CopyKind.FLOOD_HOME),
+                        scope="sk-ba", path=(), tx_time_s=w.now_s)
+        _tag_count_tx(w, CopyKind.FLOOD_HOME, idle_fallback)
+        _tag_flood_moves_anchor(w, rep.n, w.now_s, 12)
+        w.log("tag", "tx_FLOOD_FALLBACK", f"n={rep.n} early=12 prev={t.prev.n if t.prev else None}")
+        f_acks, f_cmds = _deliver_report_on_rf(w, f_rep)
+        for f_ack in f_acks:
+            _tag_on_ack(w, f_ack, t_first)
+        for cpkt in f_cmds:
+            if _deliver_cmd_to_tag(w, cpkt):
+                executed_any = True
+        rep = f_rep
+    elif got_ack and rep.cmd_ack and not executed_any:
+        t.cmd_ack_left = 0  # R4: a report with CMD_ACK was ACKed
+    return rep, executed_any
+
+
+def _send_cmd_answer(w: World) -> None:
+    """PROTOCOL.md 3.5: the answer report n + 1 with CMD_ACK within 2 s, by the link state; a report that has
+    to arrive (MUST_FLOOD on its cheap copy). Command answers are outside the IDLE flood budget."""
+    t = w.tag
+    t.n += 1
+    n = t.n
+    j = CopyKind.HELLO if t.link == LinkMode.NEAR else (CopyKind.ROUTED if t.link == LinkMode.ROUTED and t.path
+                                                        else CopyKind.FLOOD_HOME)
+    rep = _make_report(w, n, j, must_flood=not j.is_flood, next_in_s=t.period_s,
+                       has_fix=False, moved=False, cmd_ack=True)
+    if t.cmd_ack_left > 0:
+        t.cmd_ack_left -= 1
+    _, executed = _tag_transmit(w, rep, idle_fallback=False)
+    if executed:
+        w.now_s += 2
+        _send_cmd_answer(w)
+
+
+def tag_reboot(w: World) -> None:
+    """A reboot clears the schedule (TagSchedule.on_reboot); the next report carries BOOT."""
+    t = w.tag
+    t.anchor, t.prev, t.prev_slots_left = None, None, 0
+    t.boot_pending = True
+    t.idle_flood_times = []
+    w.log("tag", "reboot", "anchor cleared")
+
+
+def tag_console_set_schedule(w: World, interval_s: int | None = None, report_every: int | None = None) -> None:
+    """An unannounced USB console edit: cfg changes, the anchor grid keeps its own schedule (SCHED_MISMATCH)."""
+    t = w.tag
+    if interval_s is not None:
+        t.interval_s = interval_s
+    if report_every is not None:
+        t.report_every = report_every
+    w.log("tag", "console_sched", f"interval_s={t.interval_s} report_every={t.report_every}")
 
 
 def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = None,
@@ -854,7 +1031,6 @@ def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = No
                is_event: bool = False) -> ReportPacket | None:
     """Simulate one reporting wake-up of the tag (lt_wake_decide + lt_link_decide + listen window)."""
     t = w.tag
-    t.answered_seqs_wakeup.clear()
     t.wakeup_idx += 1
     if moved is not None:
         t.moved = moved
@@ -871,7 +1047,7 @@ def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = No
 
     # Quiet decision (PROTOCOL.md 2.1: zone > owner > parked; owner stays silent between 8h heartbeats!)
     new_quiet = QuietReason.NONE
-    if t.mode == TagMode.IDLE and not is_event:
+    if t.mode == TagMode.IDLE and not is_event and not t.boot_pending:
         if t.in_zone and t.has_fix:
             new_quiet = QuietReason.ZONE
         elif t.owner_near:
@@ -888,32 +1064,28 @@ def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = No
         hb_due = w.now_s - t.last_quiet_report_s >= 8 * 3600
         t.quiet_reason = QuietReason.OWNER
         if not first_owner and not hb_due:
-            # Silent between 8h heartbeats! Only listens on check slot (no report TX)
             w.log("tag", "quiet_owner_silent", f"n={t.n}")
             return None
         t.last_quiet_report_s = w.now_s
     else:
         t.quiet_reason = new_quiet
 
-    # Build report n + 1
     t.n += 1
     n = t.n
-    sync = t.anchor is not None and t.anchor.n == n - 1
-    delta = min(3, n - t.anchor.n) if t.anchor is not None else 3
-    t_first = w.now_s
 
     # lt_link_decide
     if t.link == LinkMode.ROUTED and t.moved and t.has_fix:
         t.link = LinkMode.FAR
         t.path = ()
 
+    event = is_event or t.boot_pending
     hs = t.hold_s()
     hold_out = t.link == LinkMode.NEAR and (hs is None or w.now_s - t.last_ack_s >= hs)
     hb_due = t.link != LinkMode.NEAR and (w.now_s - t.last_flood_s >= 24 * 3600)
-    must = is_event or t.mode != TagMode.IDLE or hold_out or (t.link == LinkMode.FAR and t.moved) or hb_due or (
+    must = event or t.mode != TagMode.IDLE or hold_out or (t.link == LinkMode.FAR and t.moved) or hb_due or (
         t.link == LinkMode.NEAR and t.moved and t.ack_patience >= 2
     )
-    idle_fallback = t.mode == TagMode.IDLE and not is_event
+    idle_fallback = t.mode == TagMode.IDLE and not event
     flood_allowed = must and (not idle_fallback or t.idle_budget_left(w.now_s) > 0)
 
     if t.link == LinkMode.NEAR:
@@ -925,74 +1097,15 @@ def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = No
     else:
         first_j = CopyKind.HELLO
 
-    next_in = (8 * 3600 if t.quiet_reason == QuietReason.OWNER else
-               24 * 3600 if t.quiet_reason in (QuietReason.ZONE, QuietReason.PARKED) else t.period_s)
-    rep = ReportPacket(
-        n=n, j=first_j, x=tag_x(n, first_j), sync=sync, anchor_delta=delta, mode=t.mode,
-        quiet=(t.quiet_reason != QuietReason.NONE), quiet_reason=t.quiet_reason,
-        has_fix=t.has_fix, moved=t.moved, cmd_ack=(t.cmd_ack_left > 0),
-        cmd_seq_low4=t.last_cmd_seq & 0x0F, cmd_seq_full=t.last_cmd_seq,
-        next_in_s=next_in, scope=("sk-ba" if first_j.is_flood else None),
-        path=(t.path if first_j == CopyKind.ROUTED else ()), tx_time_s=t_first, author_pk=tag_pk(n),
-    )
+    # next_in (main_tracker.cpp): the next hello; only quiet-because-of-the-owner states its 8 h heartbeat.
+    # A zone or parked tag still sends its hello at every reporting wake-up (PROTOCOL.md 2.1, 0.10.0).
+    next_in = 8 * 3600 if t.quiet_reason == QuietReason.OWNER else t.period_s
+    rep = _make_report(w, n, first_j, must_flood=(not first_j.is_flood and must and flood_allowed),
+                       next_in_s=next_in, has_fix=t.has_fix, moved=t.moved, cmd_ack=(t.cmd_ack_left > 0))
     if t.cmd_ack_left > 0:
         t.cmd_ack_left -= 1
 
-    # Transmit first copy
-    if first_j.is_flood:
-        t.total_floods += 1
-        w.mesh_floods_total += 1
-        t.last_flood_s = w.now_s
-        t.all_flood_times.append(w.now_s)
-        if idle_fallback:
-            t.idle_flood_times.append(w.now_s)
-        if t.anchor is not None:
-            t.prev, t.prev_slots_left = t.anchor, 3
-        t.anchor = Grid(n, w.now_s, early_s=0)
-    elif first_j == CopyKind.ROUTED:
-        t.total_routed_tx += 1
-        w.mesh_routed_total += 1
-    else:
-        t.total_direct_tx += 1
-        w.mesh_direct_total += 1
-
-    w.log("tag", f"tx_{first_j.name}", f"n={n} sync={sync} quiet={t.quiet_reason.value} link={t.link.value}")
-    ack, cmds = _deliver_report_on_rf(w, rep)
-    got_ack = ack is not None and _tag_on_ack(w, ack, t_first)
-    if got_ack:
-        t.cmd_ack_left = 0
-
-    executed_any = False
-    for cpkt in cmds:
-        if _deliver_cmd_to_tag(w, cpkt):
-            executed_any = True
-
-    # Decision point (12 s): unconfirmed cheap copy -> fallback flood copy 0!
-    if not got_ack and not first_j.is_flood and must and flood_allowed:
-        w.now_s += 12
-        if t.link == LinkMode.ROUTED:
-            t.link = LinkMode.FAR
-            t.path = ()
-        f_rep = replace(rep, j=CopyKind.FLOOD_HOME, x=tag_x(n, CopyKind.FLOOD_HOME),
-                        scope="sk-ba", path=(), tx_time_s=w.now_s)
-        t.total_floods += 1
-        w.mesh_floods_total += 1
-        t.last_flood_s = w.now_s
-        t.all_flood_times.append(w.now_s)
-        if idle_fallback:
-            t.idle_flood_times.append(w.now_s)
-        # Anchor moves to n with early_s = 12, prev kept for 3 slots!
-        if t.anchor is not None and t.anchor.n != n:
-            t.prev, t.prev_slots_left = t.anchor, 3
-        t.anchor = Grid(n, w.now_s, early_s=12)
-        w.log("tag", "tx_FLOOD_FALLBACK", f"n={n} early=12 prev={t.prev.n if t.prev else None}")
-        f_ack, f_cmds = _deliver_report_on_rf(w, f_rep)
-        if f_ack is not None:
-            _tag_on_ack(w, f_ack, t_first)
-        for cpkt in f_cmds:
-            if _deliver_cmd_to_tag(w, cpkt):
-                executed_any = True
-        rep = f_rep
+    rep, executed_any = _tag_transmit(w, rep, idle_fallback=idle_fallback)
 
     if executed_any:
         w.now_s += 2
@@ -1006,12 +1119,14 @@ def tag_wakeup(w: World, *, moved: bool | None = None, has_fix: bool | None = No
 def tag_check_slot(w: World, slot_k: int) -> bool:
     """Simulate a listening slot k on the tag's active grids (and bridges firing due timed entries)."""
     t = w.tag
-    t.answered_seqs_wakeup.clear()
     if t.anchor is None:
         return False
 
-    # Advance clock to t_k + 1 s of anchor (or check any due timed entries within active windows)
-    tk_send = t.anchor.slot_time_s(slot_k, t.interval_s) + 1
+    # The next slot k >= slot_k of the anchor grid that is still ahead (a KEEP_ANCHOR grid keeps counting
+    # its slots across reports), then advance the clock to t_k + 1 s
+    while t.anchor.slot_time_s(slot_k, t.anchor.interval_s) + 1 < w.now_s:
+        slot_k += 1
+    tk_send = t.anchor.slot_time_s(slot_k, t.anchor.interval_s) + 1  # the grid runs its own schedule
     if tk_send > w.now_s:
         w.now_s = tk_send
 
@@ -1035,7 +1150,7 @@ def tag_check_slot(w: World, slot_k: int) -> bool:
                 # Check if ev.at_s lands inside ANY of the tag's currently active listening windows
                 in_window = False
                 for g in t.active_grids():
-                    lo, hi = g.window_s(ev.slot_k, t.interval_s, t.check_s)
+                    lo, hi = g.window_s(ev.slot_k, g.interval_s, t.check_s)
                     if lo <= ev.at_s <= hi:
                         in_window = True
                         break
@@ -1047,8 +1162,10 @@ def tag_check_slot(w: World, slot_k: int) -> bool:
                     continue
                 target_n = int(ev.ys[0].split(":")[1]) if ev.ys[0].startswith("slot:") else t.anchor.n
                 cpkt = _bridge_tx_command(w, b, ev, pr, target_n, ev.slot_k)
-                if cpkt is not None and in_window:
-                    if _deliver_cmd_to_tag(w, cpkt):
+                if cpkt is not None:
+                    if pr is not None:
+                        pr.used_at_s = w.now_s
+                    if in_window and _deliver_cmd_to_tag(w, cpkt):
                         executed_any = True
         if executed_any:
             break

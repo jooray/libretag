@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Mon, 7 Dec 2026 20:09:40 +0100
+Subject: [PATCH 71/72] tracker: ignore second equal-rank ACK in window/slot
+ and gate KEEP_ANCHOR on IDLE/grid changes
+
+---
+ zephcore/src/main_tracker.cpp | 25 +++++++++++++++++++++----
+ 1 file changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index f8c5f83..a9dadae 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -483,6 +483,7 @@ static int64_t search_deadline_ms;
+ static bool fix_in_suspend;       /* a fix came during the answer */
+ static bool mode_report_now;      /* after the quick answer to Lost or Track: the mode's first report now */
+ static bool check_acked;          /* an ACK for (n, k) came at this wake-up's slot */
++static bool check_ack_routed;     /* ... and was routed (near upgrades routed, equal/lower ignored) */
+ static bool check_more;           /* ... with MORE */
+ static bool check_ack_tail;       /* a listen-only slot took an ACK without MORE: the receiver closes soon */
+ #define CHECK_ACK_TAIL_MS 1000    /* receiver after that ACK: a command 300 ms behind it still lands */
+@@ -1802,7 +1803,9 @@ static void sched_flood(uint32_t n, int64_t t_flood)
+ /* an ACK for (n, 0) in the listen window of report n: the app has n, the previous grid goes */
+ static void sched_window_ack(uint32_t n, int64_t t_first)
+ {
+-	bool moves = !sched.anchor.valid || sched.anchor.n != n;
++	bool moves = !sched.anchor.valid || sched.anchor.n != n ||
++		     gx[0].base_s != (uint32_t)cfg.interval_min * 60U ||
++		     gx[0].every != report_every();
+ 
+ 	lt_sched_on_window_ack(&sched, n, t_first);
+ 	if (moves) {
+@@ -1993,6 +1996,7 @@ static void go_to_sleep(void)
+ 	check_wait = false;
+ 	check_cmd = false;
+ 	check_acked = false;
++	check_ack_routed = false;
+ 	check_more = false;
+ 	check_ack_tail = false;
+ 	check_disc = false;
+@@ -3315,6 +3319,7 @@ static void start_report(void)
+ 	owner_seen = false;
+ 	check_cmd = false;
+ 	check_acked = false;
++	check_ack_routed = false;
+ 	wake_disc = false;
+ 	lost_disc_wait = false;
+ 	k_timer_start(&phase_tmr, K_SECONDS(5), K_SECONDS(5));
+@@ -3789,11 +3794,18 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 		return true; /* a routed ACK is taken only from the last hop of its path */
+ 	}
+ 	bool win = k == 0 && rp.on && rp.n == n_report;
++	if (win && rp.acked && (!rp.ack_routed || a.routed)) {
++		return true; /* PROTOCOL.md 3.3: a second ACK of equal or lower rank in the same window changes nothing */
++	}
++	if (!win && check_acked && (!check_ack_routed || a.routed)) {
++		return true; /* same rank rule on a timed check slot */
++	}
+ 	lt_link_in_t in = win ? rp.in : link_in(last_sent.has_fix, last_sent.lat_e7, last_sent.lon_e7, false);
+ 	uint8_t was = lk.link;
+ 
+ 	in.now_s = uptime_s();
+-	if (!lt_link_on_ack(&lk, &in, &a, win && rp.acked && !rp.ack_routed)) {
++	bool near_taken = (win && rp.acked && !rp.ack_routed) || (!win && check_acked && !check_ack_routed);
++	if (!lt_link_on_ack(&lk, &in, &a, near_taken)) {
+ 		return true;
+ 	}
+ 	ev_link_changed(was);
+@@ -3817,6 +3829,7 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	lk_save();
+ 	if (!win) {
+ 		check_acked = true;
++		check_ack_routed = a.routed;
+ 		check_more = a.more; /* MORE: a command follows, the slot's window stays open */
+ 		return true;
+ 	}
+@@ -3831,8 +3844,12 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	rp.dm_due = false; /* R27: the low-battery report was ACKed: no DM */
+ 	k_timer_stop(&decide_tmr);
+ 	k_timer_stop(&retx_timer);
+-	/* 0.10.7: KEEP_ANCHOR (0x40) confirms link & resets hold without moving an already valid anchor */
+-	if (!a.keep_anchor || !sched.anchor.valid) {
++	/* 0.10.7 / 0.10.8: KEEP_ANCHOR (0x40) confirms link & resets hold without moving an already valid anchor,
++	 * unless IDLE schedule parameters changed (SET_IDLE / console) or the tag is not in IDLE. */
++	bool grid_changed = !sched.anchor.valid ||
++			    gx[0].base_s != (uint32_t)cfg.interval_min * 60U ||
++			    gx[0].every != report_every();
++	if (!a.keep_anchor || grid_changed || mode != LT_MODE_IDLE) {
+ 		sched_window_ack(n_report, rp.t_first);
+ 	}
+ 	if (rp.extras || rp.wifi_pkt) {

@@ -111,7 +111,7 @@ void lt_mailbox_sk(const uint8_t cmd_e[32], uint32_t n, uint8_t sk[32])
 	uint8_t e[4];
 	bool zero = true;
 	put_u32(e, n);
-	hlabel(cmd_e, "LT2-mb", e, 4, sk);
+	hlabel(cmd_e, "LT3-mb", e, 4, sk);
 	mod_n(sk);
 	for (int i = 0; i < 32; i++) {
 		zero = zero && sk[i] == 0;
@@ -208,30 +208,40 @@ uint8_t lt_rssi_q(int rssi)
 	return (uint8_t)(q < 0 ? 0 : q > 31 ? 31 : q);
 }
 
+void lt_report_init(lt_report_t *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->hacc_m = 255;
+	r->battery = 255;
+	r->hold_left_q = LT_HOLD_LEFT_NONE;
+	r->check_s = LT_CHECK_S_UNKNOWN;
+	r->idle_floods_left = 8;
+}
+
 void lt_report_encode(const lt_report_t *r, uint8_t pt[LT_REPORT_PT_LEN])
 {
 	bool ble = r->has_ble && !r->has_wifi;
 	uint8_t max_nb = r->has_wifi ? (r->wifi_has_tail2 ? 0 : 1) : ble ? 4 : LT_MAX_NB;
 	uint8_t nbc = r->nb_count > max_nb ? max_nb : r->nb_count;
+	uint16_t cfg = lt_sched_cfg(r->sched_interval_min, r->sched_report_every);
 
 	memset(pt, 0, LT_REPORT_PT_LEN);
 	pt[0] = LT_TYPE_REPORT;
 	pt[1] = (uint8_t)((r->has_fix ? LT_F_HAS_FIX : 0) | (r->cmd_ack ? LT_F_CMD_ACK : 0) |
 			  (r->low_batt ? LT_F_LOW_BATT : 0) | (r->nb_discover ? LT_F_NB_DISCOVER : 0) |
 			  (r->quiet ? LT_F_QUIET : 0) | (r->quiet && r->quiet_owner ? LT_F_QUIET_OWNER : 0) |
-			  (ble ? LT_F_BLE_SUM : 0) | (r->sync ? LT_F_SYNC : 0));
+			  (ble ? LT_F_BLE_SUM : 0) | (r->must_flood ? LT_F_MUST_FLOOD : 0));
 	pt[2] = (uint8_t)((r->mode & LT_B2_MODE) | (r->boot ? LT_B2_BOOT : 0) |
 			  (r->quiet && r->quiet_parked && !r->quiet_owner ? LT_B2_PARKED : 0) |
-			  ((r->cmd_seq & 0x0F) << 4));
+			  ((r->link & 0x03) << LT_B2_LINK_SHIFT) | (r->prev_active ? LT_B2_PREV_ACTIVE : 0) |
+			  (r->sched_mismatch ? LT_B2_SCHED_MISMATCH : 0));
 	pt[3] = r->battery > 100 && r->battery != 255 ? 100 : r->battery;
 	put_u32(pt + 4, r->fix_time);
 	if (r->fix_time) {
 		put_u24(pt + 8, scale24(r->lat_e7, 900000000LL));
 		put_u24(pt + 11, scale24(r->lon_e7, 1800000000LL));
 	}
-	/* 0.9.4: a boot report without a fix carries the reset information in place of the accuracy
-	 * (the Wi-Fi seed2 layout below overwrites it: then only the bit) */
-	pt[14] = r->boot && !r->has_fix ? r->boot_info : r->hacc_m;
+	pt[14] = r->hacc_m;
 	pt[15] = (uint8_t)((r->nb_total > 15 ? 15 : r->nb_total) | (nbc << 4) | (r->has_wifi ? LT_NB_WIFI : 0));
 	for (uint8_t i = 0; i < nbc; i++) {
 		pt[16 + 3 * i] = r->nb[i].hash[0];
@@ -246,7 +256,7 @@ void lt_report_encode(const lt_report_t *r, uint8_t pt[LT_REPORT_PT_LEN])
 			pt[29] = (uint8_t)(lt_rssi_q(r->wifi_tail_rssi) | 0x80);
 		}
 		if (r->wifi_has_tail2) {
-			/* the repeater's slot: old decoders see no repeater entry and ignore byte 30 */
+			/* the repeater's slot: the report then carries no repeater entry */
 			memcpy(pt + 16, r->wifi_tail2, 3);
 			pt[30] = (uint8_t)(lt_rssi_q(r->wifi_tail2_rssi) | 0x80);
 		}
@@ -262,6 +272,17 @@ void lt_report_encode(const lt_report_t *r, uint8_t pt[LT_REPORT_PT_LEN])
 	}
 	pt[31] = r->next_in;
 	pt[32] = r->energy;
+	pt[33] = (uint8_t)r->anchor_delta;
+	pt[34] = (uint8_t)(r->anchor_delta >> 8);
+	pt[35] = (uint8_t)cfg;
+	pt[36] = (uint8_t)(cfg >> 8);
+	pt[37] = r->cmd_seq;
+	pt[38] = r->cmd_fp;
+	pt[39] = r->hold_left_q;
+	pt[40] = r->check_s;
+	pt[41] = r->boot ? r->boot_info : 0;
+	pt[42] = (uint8_t)((r->idle_floods_left > 15 ? 15 : r->idle_floods_left) | ((r->flood_lvl & 0x03) << 4));
+	pt[43] = (uint8_t)((r->hold_cfg > 15 ? 15 : r->hold_cfg) | ((r->ack_patience & 0x03) << 4));
 }
 
 void lt_report_tag(const uint8_t view_e[32], uint32_t n, uint8_t j, uint8_t tag[LT_TAG_LEN])
@@ -269,11 +290,11 @@ void lt_report_tag(const uint8_t view_e[32], uint32_t n, uint8_t j, uint8_t tag[
 	uint8_t e[5], h[32];
 	size_t el;
 	nj(n, j, e, &el);
-	hlabel(view_e, "LT2-x", e, el, h);
+	hlabel(view_e, "LT3-x", e, el, h);
 	memcpy(tag, h, LT_TAG_LEN);
 }
 
-/* commitment c = SHA-256("LT2-mbc" || pk_n || x || ct || mac)[0:3] over P without bytes 4..6 */
+/* commitment c = SHA-256("LT3-mbc" || pk_n || x || ct || mac)[0:4] over P without bytes 4..7 */
 void lt_report_commit(const uint8_t pk_n[32], const uint8_t *p, size_t len, uint8_t c[LT_COMMIT_LEN])
 {
 	uint8_t msg[7 + 32 + LT_REPORT_P_LEN_STEALTH], h[32];
@@ -282,7 +303,7 @@ void lt_report_commit(const uint8_t pk_n[32], const uint8_t *p, size_t len, uint
 		memset(c, 0, LT_COMMIT_LEN);
 		return;
 	}
-	memcpy(msg, "LT2-mbc", 7);
+	memcpy(msg, "LT3-mbc", 7);
 	l = 7;
 	memcpy(msg + l, pk_n, 32);
 	l += 32;
@@ -294,8 +315,8 @@ void lt_report_commit(const uint8_t pk_n[32], const uint8_t *p, size_t len, uint
 	memcpy(c, h, LT_COMMIT_LEN);
 }
 
-/* v2 (PROTOCOL.md 2): P = x || c || ct || mac6, plaintext without the type byte */
-static size_t seal_v2(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t n, uint8_t j, const uint8_t *pt,
+/* LT3 on air (PROTOCOL.md 2): P = x || c4 || ct || mac8, plaintext without the type byte */
+static size_t seal_v3(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t n, uint8_t j, const uint8_t *pt,
                       size_t ptl, uint8_t *out)
 {
 	uint8_t kd[32], e[5], h[32], macin[LT_TAG_LEN + LT_REPORT_PT_LEN_STEALTH];
@@ -303,7 +324,7 @@ static size_t seal_v2(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t
 	uint8_t *ct = out + LT_COMMIT_OFF + LT_COMMIT_LEN;
 
 	nj(n, j, e, &el);
-	hlabel(view_e, "LT2-r2", e, el, kd);
+	hlabel(view_e, "LT3-r", e, el, kd);
 	lt_report_tag(view_e, n, j, out);
 	memcpy(macin, out, LT_TAG_LEN);
 	memcpy(macin + LT_TAG_LEN, pt, ptl);
@@ -315,7 +336,7 @@ static size_t seal_v2(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t
 	return len;
 }
 
-bool lt_open_report_v2(const uint8_t view_e[32], uint32_t n, uint8_t j, const uint8_t *p, size_t len,
+bool lt_open_report_v3(const uint8_t view_e[32], uint32_t n, uint8_t j, const uint8_t *p, size_t len,
                        uint8_t pt[LT_REPORT_PT_LEN])
 {
 	uint8_t kd[32], e[5], h[32], tag[LT_TAG_LEN], buf[LT_REPORT_PT_LEN_STEALTH - 1],
@@ -333,7 +354,7 @@ bool lt_open_report_v2(const uint8_t view_e[32], uint32_t n, uint8_t j, const ui
 	ptl = len - LT_TAG_LEN - LT_COMMIT_LEN - LT_RMAC_LEN;
 	mac = ct + ptl;
 	nj(n, j, e, &el);
-	hlabel(view_e, "LT2-r2", e, el, kd);
+	hlabel(view_e, "LT3-r", e, el, kd);
 	memcpy(buf, ct, ptl);
 	aes_ctr_iv(kd, mac, LT_RMAC_LEN, buf, ptl);
 	memcpy(macin, p, LT_TAG_LEN);
@@ -355,12 +376,12 @@ size_t lt_seal_report(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t
 
 	lt_report_encode(r, pt);
 	if (lt_j_report_on_air(j)) {
-		/* on air (copies 0, 1, 9, 10, 11): v2 without the type byte, with the mailbox commitment */
-		return pk_n ? seal_v2(view_e, pk_n, n, j, pt + 1, ptl - 1, out) : 0;
+		/* on air (copies 0, 1, 9, 10, 11): without the type byte, with the mailbox commitment */
+		return pk_n ? seal_v3(view_e, pk_n, n, j, pt + 1, ptl - 1, out) : 0;
 	}
 	/* history records (j = 2, 3) never go on air: the plain seal with the type byte */
 	nj(n, j, e, &el);
-	hlabel(view_e, "LT2-r", e, el, kd);
+	hlabel(view_e, "LT3-r", e, el, kd);
 	lt_report_tag(view_e, n, j, tag);
 	seal(kd, tag, pt, ptl, out);
 	return LT_TAG_LEN + ptl + LT_MAC_LEN;
@@ -404,7 +425,7 @@ size_t lt_seal_extra(const uint8_t view_e[32], uint32_t n, uint8_t j, const uint
 	}
 	memcpy(buf, pt, ptl);
 	nj(n, j, e, &el);
-	hlabel(view_e, "LT2-r", e, el, kd);
+	hlabel(view_e, "LT3-r", e, el, kd);
 	lt_report_tag(view_e, n, j, tag);
 	seal(kd, tag, buf, l, out);
 	return LT_TAG_LEN + l + LT_MAC_LEN;
@@ -531,13 +552,13 @@ static bool wifi_before(const lt_wifi_ap_t *a, const lt_wifi_ap_t *b)
 }
 
 bool lt_wifi_select(const lt_wifi_ap_t *aps, size_t n, uint32_t rotation, lt_report_t *r,
-                    uint8_t pkt[LT_REPORT_PT_LEN], bool *with_pkt)
+                    uint8_t pkt[LT_WIFI_PT_LEN], bool *with_pkt)
 {
 	return lt_wifi_select_ex(aps, n, rotation, false, r, pkt, with_pkt);
 }
 
 bool lt_wifi_select_ex(const lt_wifi_ap_t *aps, size_t n, uint32_t rotation, bool seed2_in_report, lt_report_t *r,
-                       uint8_t pkt[LT_REPORT_PT_LEN], bool *with_pkt)
+                       uint8_t pkt[LT_WIFI_PT_LEN], bool *with_pkt)
 {
 	const lt_wifi_ap_t *use[32];
 	size_t nu = 0;
@@ -600,7 +621,7 @@ bool lt_wifi_select_ex(const lt_wifi_ap_t *aps, size_t n, uint32_t rotation, boo
 		memcpy(r->wifi_tail, rest[0]->bssid + 3, 3);
 		r->wifi_tail_rssi = rest[0]->rssi;
 	}
-	memset(pkt, 0, LT_REPORT_PT_LEN);
+	memset(pkt, 0, LT_WIFI_PT_LEN);
 	if (nu > 1) {
 		*with_pkt = true;
 		pkt[0] = LT_TYPE_WIFI;
@@ -1033,10 +1054,29 @@ static void cmd_kd(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t kd[3
 	uint8_t e[6], h[32];
 	size_t el = nk(n, k, e);
 	if (kd) {
-		hlabel(cmd_e, "LT2-c", e, el, kd);
+		hlabel(cmd_e, "LT3-c", e, el, kd);
 	}
-	hlabel(cmd_e, "LT2-cx", e, el, h);
+	hlabel(cmd_e, "LT3-cx", e, el, h);
 	memcpy(tag, h, LT_TAG_LEN);
+}
+
+uint8_t lt_command_fp(const uint8_t pt[LT_CMD_PT_LEN])
+{
+	uint8_t msg[7 + LT_CMD_PT_LEN], h[32];
+	memcpy(msg, "LT3-cfp", 7);
+	memcpy(msg + 7, pt, LT_CMD_PT_LEN);
+	lt_sha256(msg, sizeof(msg), h);
+	return h[0];
+}
+
+uint8_t lt_command_fp_of(const lt_command_t *c)
+{
+	uint8_t pt[LT_CMD_PT_LEN];
+	pt[0] = LT_TYPE_COMMAND;
+	pt[1] = c->seq;
+	pt[2] = c->op;
+	memcpy(pt + 3, c->args, 14);
+	return lt_command_fp(pt);
 }
 
 void lt_command_tag_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t tag[LT_TAG_LEN])
@@ -1093,6 +1133,7 @@ bool lt_open_command_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, const ui
 	c->seq = pt[1];
 	c->op = pt[2];
 	memcpy(c->args, pt + 3, 14);
+	c->fp = lt_command_fp(pt);
 	return true;
 }
 
@@ -1177,53 +1218,75 @@ bool lt_ct_eq(const uint8_t *a, const uint8_t *b, size_t n)
 	return ct_eq(a, b, n);
 }
 
-static void bcon_adv_tag(const uint8_t usb_key[32], const uint8_t salt[6], uint8_t out[6])
+/* HMAC(usb_key, "LT3-bcon-adv" || flags || left || salt [|| wake_salt])[0:6] */
+static void bcon_adv_tag(const uint8_t usb_key[32], uint8_t flags, uint8_t left, const uint8_t salt[6],
+                         const uint8_t *wake_salt, uint8_t out[6])
 {
-	uint8_t msg[12 + 6], h[32];
-	memcpy(msg, "LT2-bcon-adv", 12);
-	memcpy(msg + 12, salt, 6);
-	lt_hmac_sha256(usb_key, 32, msg, sizeof(msg), h);
+	uint8_t msg[12 + 2 + 6 + 6], h[32];
+	size_t l = 12 + 2 + 6;
+	memcpy(msg, "LT3-bcon-adv", 12);
+	msg[12] = flags;
+	msg[13] = left;
+	memcpy(msg + 14, salt, 6);
+	if ((flags & 0x03) == LT_BCON_REASON_WAKE) {
+		memcpy(msg + l, wake_salt, LT_BCON_SALT_LEN);
+		l += LT_BCON_SALT_LEN;
+	}
+	lt_hmac_sha256(usb_key, 32, msg, l, h);
 	memcpy(out, h, 6);
 }
 
-void lt_bcon_adv(const uint8_t usb_key[32], const uint8_t salt[6], uint32_t left_s, uint8_t out[LT_BCON_ADV_LEN])
+bool lt_bcon_adv(const uint8_t usb_key[32], const uint8_t salt[6], uint32_t left_s, uint8_t reason,
+                 const uint8_t *wake_salt, uint8_t out[LT_BCON_ADV_LEN])
 {
+	uint8_t flags = reason & 0x03;
+	if (flags == LT_BCON_REASON_WAKE && !wake_salt) return false;
 	out[0] = LT_BCON_ADV_TYPE;
-	out[1] = (uint8_t)(left_s > 508U ? 255U : (left_s + 1U) / 2U);
-	memcpy(out + 2, salt, 6);
-	bcon_adv_tag(usb_key, salt, out + 8);
+	out[1] = flags;
+	out[2] = (uint8_t)(left_s > 508U ? 255U : (left_s + 1U) / 2U);
+	memcpy(out + 3, salt, 6);
+	bcon_adv_tag(usb_key, flags, out[2], salt, wake_salt, out + 9);
+	return true;
 }
 
-bool lt_bcon_adv_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len)
+bool lt_bcon_adv_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len, const uint8_t *wake_salt)
 {
 	uint8_t t[6];
-	if (len != LT_BCON_ADV_LEN || payload[0] != LT_BCON_ADV_TYPE) return false;
-	bcon_adv_tag(usb_key, payload + 2, t);
-	return ct_eq(t, payload + 8, 6);
+	if (len != LT_BCON_ADV_LEN || payload[0] != LT_BCON_ADV_TYPE || (payload[1] & ~0x03)) return false;
+	if ((payload[1] & 0x03) == LT_BCON_REASON_WAKE && !wake_salt) return false;
+	bcon_adv_tag(usb_key, payload[1], payload[2], payload + 3, wake_salt, t);
+	return ct_eq(t, payload + 9, 6);
 }
 
-static void bcon_wake_tag(const uint8_t usb_key[32], const uint8_t salt[6], uint8_t out[6])
+/* HMAC(usb_key, "LT3-bcon-wake" || op || salt)[0:6] */
+static void bcon_wake_tag(const uint8_t usb_key[32], uint8_t op, const uint8_t salt[6], uint8_t out[6])
 {
-	uint8_t msg[13 + 6], h[32];
-	memcpy(msg, "LT2-bcon-wake", 13);
-	memcpy(msg + 13, salt, 6);
+	uint8_t msg[13 + 1 + 6], h[32];
+	memcpy(msg, "LT3-bcon-wake", 13);
+	msg[13] = op;
+	memcpy(msg + 14, salt, 6);
 	lt_hmac_sha256(usb_key, 32, msg, sizeof(msg), h);
 	memcpy(out, h, 6);
 }
 
-void lt_bcon_wake(const uint8_t usb_key[32], const uint8_t salt[6], uint8_t out[LT_BCON_WAKE_LEN])
+void lt_bcon_wake(const uint8_t usb_key[32], uint8_t op, const uint8_t salt[6], uint8_t out[LT_BCON_WAKE_LEN])
 {
 	out[0] = LT_BCON_WAKE_TYPE;
-	memcpy(out + 1, salt, 6);
-	bcon_wake_tag(usb_key, salt, out + 7);
+	out[1] = op;
+	memcpy(out + 2, salt, 6);
+	bcon_wake_tag(usb_key, op, salt, out + 8);
 }
 
-bool lt_bcon_wake_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len)
+bool lt_bcon_wake_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len, uint8_t *op)
 {
 	uint8_t t[6];
-	if (len != LT_BCON_WAKE_LEN || payload[0] != LT_BCON_WAKE_TYPE) return false;
-	bcon_wake_tag(usb_key, payload + 1, t);
-	return ct_eq(t, payload + 7, 6);
+	if (len != LT_BCON_WAKE_LEN || payload[0] != LT_BCON_WAKE_TYPE ||
+	    (payload[1] != LT_BCON_WAKE_OP_CONSOLE && payload[1] != LT_BCON_WAKE_OP_HERE))
+		return false;
+	bcon_wake_tag(usb_key, payload[1], payload + 2, t);
+	if (!ct_eq(t, payload + 8, 6)) return false;
+	if (op) *op = payload[1];
+	return true;
 }
 
 const uint8_t *lt_bcon_wake_find(const uint8_t *ad, size_t len)
@@ -1258,7 +1321,7 @@ void lt_bcon_proof(const uint8_t usb_key[32], char who, const uint8_t tag_nonce[
                    uint8_t out[LT_BCON_PROOF_LEN])
 {
 	uint8_t h[32];
-	bcon_h(usb_key, who == 't' ? "LT2-bcon-t" : "LT2-bcon-a", tag_nonce, app_nonce, h);
+	bcon_h(usb_key, who == 't' ? "LT3-bcon-t" : "LT3-bcon-a", tag_nonce, app_nonce, h);
 	memcpy(out, h, LT_BCON_PROOF_LEN);
 	memset(h, 0, sizeof(h));
 }
@@ -1267,9 +1330,9 @@ void lt_bcon_session(const uint8_t usb_key[32], const uint8_t tag_nonce[16], con
                      lt_bcon_t *s)
 {
 	uint8_t ks[32];
-	bcon_h(usb_key, "LT2-bcon-k", tag_nonce, app_nonce, ks);
-	lt_hmac_sha256(ks, 32, (const uint8_t *)"LT2-bcon-a2t", 12, s->kd[LT_BCON_A2T]);
-	lt_hmac_sha256(ks, 32, (const uint8_t *)"LT2-bcon-t2a", 12, s->kd[LT_BCON_T2A]);
+	bcon_h(usb_key, "LT3-bcon-k", tag_nonce, app_nonce, ks);
+	lt_hmac_sha256(ks, 32, (const uint8_t *)"LT3-bcon-a2t", 12, s->kd[LT_BCON_A2T]);
+	lt_hmac_sha256(ks, 32, (const uint8_t *)"LT3-bcon-t2a", 12, s->kd[LT_BCON_T2A]);
 	s->ctr[0] = s->ctr[1] = 0;
 	memset(ks, 0, sizeof(ks));
 }
@@ -1618,9 +1681,9 @@ static void ack_keys(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t ka
 	put_u32(e, n);
 	put_u16(e + 4, k);
 	if (ka) {
-		hlabel(cmd_e, "LT2-a", e, 6, ka);
+		hlabel(cmd_e, "LT3-a", e, 6, ka);
 	}
-	hlabel(cmd_e, "LT2-ax", e, 6, h);
+	hlabel(cmd_e, "LT3-ax", e, 6, h);
 	memcpy(xa, h, LT_TAG_LEN);
 }
 
@@ -1696,7 +1759,7 @@ void lt_slot_key(const uint8_t cmd_e[32], uint32_t n_a, uint8_t ks[32])
 	uint8_t e[4];
 
 	put_u32(e, n_a);
-	hlabel(cmd_e, "LT2-slot", e, 4, ks);
+	hlabel(cmd_e, "LT3-slot", e, 4, ks);
 }
 
 int32_t lt_slot_jitter(const uint8_t ks[32], uint16_t i, uint32_t base_s)
@@ -1706,7 +1769,7 @@ int32_t lt_slot_jitter(const uint8_t ks[32], uint16_t i, uint32_t base_s)
 
 	if (!span) return 0;
 	put_u16(e, i);
-	hlabel(ks, "LT2-w", e, 2, h);
+	hlabel(ks, "LT3-w", e, 2, h);
 	return (int32_t)((uint32_t)(h[0] | h[1] << 8) % span) - (int32_t)(span / 2);
 }
 
@@ -1726,9 +1789,9 @@ static void slot_kd(const uint8_t ks[32], uint16_t k, uint8_t kd[32], uint8_t ta
 
 	put_u16(e, k);
 	if (kd) {
-		hlabel(ks, "LT2-c", e, 2, kd);
+		hlabel(ks, "LT3-c", e, 2, kd);
 	}
-	hlabel(ks, "LT2-cx", e, 2, h);
+	hlabel(ks, "LT3-cx", e, 2, h);
 	memcpy(tag, h, LT_TAG_LEN);
 }
 
@@ -1755,6 +1818,7 @@ static bool open_kd(const uint8_t kd[32], const uint8_t tag[LT_TAG_LEN], const u
 	c->seq = pt[1];
 	c->op = pt[2];
 	memcpy(c->args, pt + 3, 14);
+	c->fp = lt_command_fp(pt);
 	return true;
 }
 

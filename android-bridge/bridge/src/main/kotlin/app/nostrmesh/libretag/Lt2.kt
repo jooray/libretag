@@ -9,11 +9,13 @@ import kotlinx.serialization.Serializable
 import java.util.Base64
 
 /**
- * What a bridge needs of LibreTag LT2 (PROTOCOL.md section 4): nothing secret. Reports and commands
+ * What a bridge needs of LibreTag LT3 (PROTOCOL.md section 4): nothing secret. Reports and commands
  * are opaque bytes found by their 4-byte tag `x` = `P[0:4]`; the bridge never holds a tracker key.
  */
 object Lt2 {
-    const val REPORT_LEN = 45
+    const val REPORT_LEN = 61
+    /** Wi-Fi packet (PROTOCOL.md 2.4, copy j = 4): published as kind 4243 like a report. */
+    const val WIFI_LEN = 45
     const val COMMAND_LEN = 29
     /** BLE packet (PROTOCOL.md 2.3, copies j = 5..8): published as kind 4243 like a report. */
     const val BLE_LEN = 141
@@ -29,23 +31,23 @@ object Lt2 {
     const val KIND_DELETION = 5
     const val MAX_DELETE_IDS = 64
 
-    /** Report sealing v2 (PROTOCOL.md 2): the 3 B commitment c to the mailbox key pk_n sits at P[4:7]. */
+    /** LT3 report sealing (PROTOCOL.md 2): the 4 B commitment c to the mailbox key pk_n sits at P[4:8]. */
     const val COMMIT_OFF = 4
-    const val COMMIT_LEN = 3
+    const val COMMIT_LEN = 4
 
     /**
      * Does the event key [pubkeyHex] fit the commitment of report [p] (PROTOCOL.md 4.2)?
-     * c = SHA-256("LT2-mbc" || pk || P[0:4] || P[7:])[0:3] == P[4:7]. One hash per stored key.
+     * c = SHA-256("LT3-mbc" || pk || P[0:4] || P[8:])[0:4] == P[4:8]. One hash per stored key.
      */
     fun commitMatches(pubkeyHex: String, p: ByteArray): Boolean {
         if (p.size != REPORT_LEN) return false
         val pk = pubkeyHex.unhex()?.takeIf { it.size == 32 } ?: return false
-        val h = sha256("LT2-mbc".toByteArray() + pk + p.copyOfRange(0, TAG_LEN) + p.copyOfRange(COMMIT_OFF + COMMIT_LEN, p.size))
+        val h = sha256("LT3-mbc".toByteArray() + pk + p.copyOfRange(0, TAG_LEN) + p.copyOfRange(COMMIT_OFF + COMMIT_LEN, p.size))
         return h.copyOf(COMMIT_LEN).contentEquals(p.copyOfRange(COMMIT_OFF, COMMIT_OFF + COMMIT_LEN))
     }
 
     /** Datagram lengths on #libretag that go up as kind 4243. */
-    fun isUplinkPacket(size: Int) = size == REPORT_LEN || size == BLE_LEN
+    fun isUplinkPacket(size: Int) = size == REPORT_LEN || size == WIFI_LEN || size == BLE_LEN
 
     fun tag(p: ByteArray): String = p.copyOf(TAG_LEN).hex()
 
@@ -65,7 +67,7 @@ object Lt2 {
     /**
      * When a kind 4243 was heard: (earliest, latest) unix s, latest null for an exact report. With
      * `["approx", v]` the time lies between v and created_at; a missing or malformed v gives an empty
-     * range at created_at that is still approximate. Order-insensitive (bridge 0.3.0 had it reversed).
+     * range at created_at that is still approximate. Order-insensitive.
      */
     fun reportTime(ev: NostrEvent): Pair<Long, Long?> {
         val t = ev.tags.firstOrNull { it.isNotEmpty() && it[0] == "approx" } ?: return ev.createdAt to null
@@ -193,12 +195,9 @@ data class StoredCommand(
     val at: Long? = null,
     val via: String? = null,
     val pubkey: String = "",
-    /** Unused since the signed mailbox (no proof of work); read from older state files. */
-    val pow: Int = 0,
     val relay: String? = null,
     val group: String? = null,
-    /** PROTOCOL.md 4.1: format (always 2 now; 1 in older files, dropped), binding route, named bridges, network. */
-    val fmt: Int = 1,
+    /** PROTOCOL.md 4.1: binding route, named bridges, network. */
     val route: String = "flood",
     val p: List<String> = emptyList(),
     val r: String? = null,
@@ -287,8 +286,6 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         val relay: String? = null,
         /** ["g"]: all entries of one command. */
         val group: String? = null,
-        /** Always 2 (PROTOCOL.md 4.1); format 1 is gone. */
-        val fmt: Int = 2,
         /** The most the entry asks for ("near", "direct", "flood"). */
         val route: String = "flood",
         /** Bridges that may send it, in order of preference; empty = open. */
@@ -311,13 +308,14 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         val anchor get() = payload.isEmpty()
 
         fun withYs(ys: List<String>) = Command(id, ys, flood, payload, knownAtMs, expiresAtMs, createdAt, at, via, pubkey,
-            relay, group, fmt, route, p, r, vias, ack, fb, blind)
+            relay, group, route, p, r, vias, ack, fb, blind)
 
         /**
-         * The `done` key of tag [y]: untimed entries are answered once per report and key, timed ones per tag;
-         * ACKs apart from commands (one live ACK per locked key and report, one per timed slot).
+         * The `done` key of tag [y]: keyed per report/slot tag AND author pubkey so a foreign
+         * timed entry with the same `y` can never close the owner's slot; ACKs stay in their own
+         * namespace (`a:`).
          */
-        fun doneKey(y: String) = (if (ack) "a:" else "") + if (timed) y else "$y:$pubkey"
+        fun doneKey(y: String) = (if (ack) "a:" else "") + "$y:$pubkey"
 
         /** The forms of an ACK entry (near, both, routed), or null. */
         val ackForms: String? get() = if (ack) QuietMesh.ackForms(payload.size, route) else null
@@ -463,12 +461,15 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     fun blindTxSince(via: String, sinceMs: Long) = blindTx.count { it.via == via && it.atMs >= sinceMs }
 
     @Synchronized
+    fun blindTxTotalSince(sinceMs: Long) = blindTx.count { !it.via.startsWith("pk:") && it.atMs >= sinceMs }
+
+    @Synchronized
     fun locked(x: String): Set<String> = locks[x]?.keys?.toSet().orEmpty()
 
     /** After report [x] locked its keys: unsent entries for it from any key not in [keep] can never go out. */
     @Synchronized
     fun dropUnlocked(x: String, keep: Set<String>): Int {
-        val drop = byId.values.filter { c -> ((!c.timed && x in c.ys) || (c.timed && x in c.vias && !c.blind)) && c.pubkey !in keep }
+        val drop = byId.values.filter { c -> ((!c.timed && x in c.ys) || (c.timed && x in c.vias)) && c.pubkey !in keep }
         drop.forEach { remove(it) }
         return drop.size
     }
@@ -575,7 +576,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     fun take(c: Command, now: Long) {
         c.ys.forEach { done[c.doneKey(it)] = now }
         // other commands under the same tags from the same key are for the same report: one downlink per x and key
-        c.ys.flatMap { byY[it].orEmpty() }.distinct().filter { it.ack == c.ack && (it.timed || it.pubkey == c.pubkey) }.forEach { remove(it) }
+        c.ys.flatMap { byY[it].orEmpty() }.distinct().filter { it.ack == c.ack && it.pubkey == c.pubkey }.forEach { remove(it) }
         remove(c)
         inFlight[c.id] = c
         while (inFlight.size > 1024) inFlight.remove(inFlight.keys.first())
@@ -667,7 +668,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     fun export(): StoredMailbox = StoredMailbox(
         (byId.values + inFlight.values).map {
             StoredCommand(it.id, it.ys, it.flood, Base64.getEncoder().encodeToString(it.payload), it.knownAtMs,
-                it.expiresAtMs, it.createdAt, it.at, it.via, it.pubkey, 0, it.relay, it.group, it.fmt, it.route, it.p, it.r,
+                it.expiresAtMs, it.createdAt, it.at, it.via, it.pubkey, it.relay, it.group, it.route, it.p, it.r,
                 it.vias, it.ack, it.fb, it.blind)
         },
         done.toMap(),
@@ -700,9 +701,8 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         for (c in s.commands) {
             val p = runCatching { Base64.getDecoder().decode(c.payload) }.getOrNull() ?: continue
             // an entry in flight when the bridge stopped has its tags closed: add() drops it (as the Python ledger does)
-            if (c.fmt != 2) continue // format 1 (before the signed mailbox) never goes out
             add(Command(c.id, c.ys, c.flood, p, c.knownAtMs, c.expiresAtMs, c.createdAt, c.at, c.via, c.pubkey, c.relay, c.group,
-                c.fmt, c.route, c.p, c.r, c.vias.ifEmpty { listOfNotNull(c.via) }, c.ack, c.fb, c.blind), now)
+                c.route, c.p, c.r, c.vias.ifEmpty { listOfNotNull(c.via) }, c.ack, c.fb, c.blind), now)
         }
     }
 
@@ -721,7 +721,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
          * A kind 4244 event as a command or an anchor (empty content, [Command.anchor]), or null (the
          * signature is checked by the caller). An entry with `at` needs a `via` tag; it is refused when
          * [timed] is off or `at` is more than [maxLateMs] past; an anchor never has `at`. A `g` tag must be
-         * 16 lowercase hex. created_at at most [futureMaxMs] ahead. No `["v", "2"]` (format 1) or
+         * 16 lowercase hex. created_at at most [futureMaxMs] ahead. No `["v", "3"]` or
          * malformed targeting ([Market.targeting]) makes the event invalid.
          */
         fun parse(
@@ -771,7 +771,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
             val blind = tag1("blind") == "1"
             if (blind && (at == null || ack || t.p.isEmpty())) return null // blind: a timed command naming bridges
             return Command(ev.id, ys, flood, payload, nowMs, expiresAt, ev.createdAt, at, vias.firstOrNull(), ev.pubkey,
-                relay?.takeIf { it.isNotEmpty() }, group, t.fmt, t.route, t.p, t.r, vias, ack, tag1("fb") != "0", blind)
+                relay?.takeIf { it.isNotEmpty() }, group, t.route, t.p, t.r, vias, ack, tag1("fb") != "0", blind)
         }
     }
 }

@@ -73,7 +73,7 @@ def owner_sk(tag: bytes) -> bytes:
 
 def anchor_event(n, created_at=T0 - 3600, exp=None, sk=None, extra=()):
     ve = KEYS.view(lt2.epoch(n))
-    tags = [["v", "2"]] + [["y", lt2.report_tag(ve, n, j).hex()] for j in lt2.J_ON_AIR] + \
+    tags = [["v", "3"]] + [["y", lt2.report_tag(ve, n, j).hex()] for j in lt2.J_ON_AIR] + \
         [["expiration", str(exp or created_at + 26 * 3600)]] + list(extra)
     return sign_event(sk or lt2.mailbox_sk(KEYS.cmd(lt2.epoch(n)), n), created_at, lt2.NOSTR_COMMAND_KIND, tags, "")
 
@@ -119,11 +119,10 @@ def run(coro):
 
 
 def mailbox_event(pc, ys, route="near", created_at=T0 - 100, exp=None, sk=None, binding=False, extra=()):
-    """Signed by the owner's sk_n (of ys[0]) unless sk is given. Format 1 ignored the route and flooded
-    when the report was not heard directly; these tests keep that behaviour, so "near" becomes "flood"
-    unless `binding` (binding routes are tested in test_bridge_market.py and test_quietmesh_bridge.py)."""
+    """Signed by the owner's sk_n (of ys[0]) unless sk is given. "near" becomes "flood" unless `binding`
+    (binding routes are tested in test_bridge_market.py and test_quietmesh_bridge.py)."""
     route = "flood" if route == "near" and not binding else route
-    tags = [["v", "2"]] + [["y", y.hex()] for y in ys] + [["route", route],
+    tags = [["v", "3"]] + [["y", y.hex()] for y in ys] + [["route", route],
                                                           ["expiration", str(exp or T0 + 48 * 3600)]] + list(extra)
     return sign_event(sk or owner_sk(ys[0]), created_at, lt2.NOSTR_COMMAND_KIND, tags, base64.b64encode(pc).decode())
 
@@ -407,8 +406,8 @@ def test_claim_election_fewest_hops_then_lowest_hash(monkeypatch):
     mine_sk = k(100)
     monkeypatch.setattr(lt2svc, "_fresh_key", lambda: mine_sk)
     mine = lt2svc.claim_score(secp.pubkey(mine_sk).hex(), x)
-    lower = next(k(i) for i in range(200, 400) if lt2svc.claim_score(secp.pubkey(k(i)).hex(), x) < mine)
-    higher = next(k(i) for i in range(200, 400) if lt2svc.claim_score(secp.pubkey(k(i)).hex(), x) > mine)
+    lower = next(k(i) for i in range(200, 2000) if lt2svc.claim_score(secp.pubkey(k(i)).hex(), x) < mine)
+    higher = next(k(i) for i in range(200, 2000) if lt2svc.claim_score(secp.pubkey(k(i)).hex(), x) > mine)
 
     async def scenario(rival, peers=True):
         # since 2026-11-18 only claims from known bridges count (PROTOCOL.md 4.1): the rivals are peers
@@ -628,7 +627,7 @@ def test_bridge_over_local_api_without_tx_path_floods():
 def timed_event(pc, xc, at, via, route="near", sk=None, created_at=T0):
     """Signed by the owner's sk_n of report `via` unless sk is given; "near" becomes "flood" (see mailbox_event)."""
     route = "flood" if route == "near" else route
-    tags = [["v", "2"], ["y", xc.hex()], ["route", route], ["expiration", str(created_at + 48 * 3600)],
+    tags = [["v", "3"], ["y", xc.hex()], ["route", route], ["expiration", str(created_at + 48 * 3600)],
             ["at", str(at)], ["via", via.hex()]]
     return sign_event(sk or owner_sk(via), created_at, lt2.NOSTR_COMMAND_KIND, tags, base64.b64encode(pc).decode())
 
@@ -871,7 +870,7 @@ def test_timed_entries_leave_06_behaviour_alone():
     # the path is kept anyway: late entries (PROTOCOL.md 4.2) use it
 
 
-def test_ledger_from_06_gains_timed_columns(tmp_path):
+def test_ledger_of_another_schema_starts_afresh(tmp_path):
     import sqlite3
     path = tmp_path / "old.sqlite"
     db = sqlite3.connect(path)
@@ -882,9 +881,10 @@ def test_ledger_from_06_gains_timed_columns(tmp_path):
     db.commit()
     db.close()
     led = Ledger(path)
-    assert [e.event_id for e in led.mailbox_match("aabbccdd", 2, 3)] == ["e"]
+    assert led.mailbox_match("aabbccdd", 2, 3) == []
     assert led.mailbox_add("f", ["11223344"], b"\x01", "near", 1, 9e9, 1, 100, at=50, via="55667788")
     assert [(e.event_id, e.at, e.via) for e in led.mailbox_timed_due(60, 10)] == [("f", 50, "55667788")]
+    assert Ledger(path).mailbox_timed_due(60, 10)  # the same schema is kept on reopen
 
 
 # ---------------------------------------------------------------- cancelling (NIP-09 kind 5)

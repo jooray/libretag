@@ -9,7 +9,6 @@ CONFIG_DIR = Path.home() / ".config" / "nostrmesh"
 DEFAULT_STATUS_PATH = str(CONFIG_DIR / "status.json")
 UPLINK_PROFILES = {"road.report": True, "road.vote": True, "dm4.ref": True, "dm4.full": True,
                    "note": False, "generic": False}
-RETIRED_PROFILES = {"libretag.public"}  # LT1 public reports; ignored if an old config still lists them
 DOWNLINK_PROFILES = {"road.report": False, "road.vote": False, "dm4.ref": False}
 MAX_AGE_S = {"road.vote": 30 * 86400, "dm4.ref": 7 * 86400, "dm4.full": 7 * 86400,
              "note": 86400, "generic": 86400}
@@ -69,13 +68,6 @@ class DownlinkCfg:
     rendezvous_max_age_s: float = 600.0  # only a recent signed frame opens a device's queue
     geofence: Geofence | None = None
     profiles: dict[str, bool] = field(default_factory=lambda: dict(DOWNLINK_PROFILES))
-
-
-# [libretag] keys of earlier bridges that no longer mean anything: proof of work and format 1 (signed
-# mailbox, 2026-11-18); max_hops (0.7.3); ack_window_s, the "heard the same way after our transmission"
-# group rule (quiet mesh, 0.6.0). Ignored with a warning so an old bridge.toml still loads.
-RETIRED_LIBRETAG = {"pow_untimed_bits", "pow_timed_tiers", "pow_timed_max_bits", "accept_legacy", "pow_route_bits",
-                    "pow_open_bits", "pow_max_bits", "max_hops", "ack_window_s"}
 
 
 @dataclass
@@ -212,29 +204,18 @@ class Config:
         d = tomllib.loads(Path(path).read_text())
         base = Path(path).parent
         c = cls()
-        rad = dict(d.get("radio", {}))
-        if "region" in rad:
-            raise ValueError("[radio] region is gone: use regions = [\"<area>\", \"<country>\"] (narrow first)")
-        c.radio = RadioCfg(**rad)
+        c.radio = RadioCfg(**d.get("radio", {}))
         rel = d.get("relays", {})
         c.publish, c.subscribe = rel.get("publish", []), rel.get("subscribe", rel.get("publish", []))
         up = dict(d.get("uplink", {}))
-        up["profiles"] = {**UPLINK_PROFILES, **{k: v for k, v in up.get("profiles", {}).items()
-                                                if k not in RETIRED_PROFILES}}
+        up["profiles"] = {**UPLINK_PROFILES, **up.get("profiles", {})}
         c.uplink = UplinkCfg(**up)
         dn = dict(d.get("downlink", {}))
         dn["profiles"] = {**DOWNLINK_PROFILES, **dn.get("profiles", {})}
         if "geofence" in dn:
             dn["geofence"] = Geofence(**dn["geofence"])
         c.downlink = DownlinkCfg(**dn)
-        retired = sorted(k for k in d.get("libretag", {}) if k in RETIRED_LIBRETAG)
-        if retired:
-            import logging
-
-            logging.getLogger("nostrmesh.config").warning("[libretag] %s no longer mean anything: remove them",
-                                                          ", ".join(retired))
-        lt = {k: v for k, v in d.get("libretag", {}).items() if k not in RETIRED_LIBRETAG}
-        c.libretag = LibreTagCfg(**lt)
+        c.libretag = LibreTagCfg(**d.get("libretag", {}))
         c.airtime = AirtimeCfg(**d.get("airtime", {}))
         c.watchdog = WatchdogCfg(**d.get("watchdog", {}))
         fl = dict(d.get("fieldlog", {}))

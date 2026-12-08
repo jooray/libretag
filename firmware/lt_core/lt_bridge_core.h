@@ -1,5 +1,5 @@
 /*
- * Portable C bridge protocol helpers (LT2 Quiet Mesh, #nostr frames, Nostr event JSON).
+ * Portable C bridge protocol helpers (LT3 quiet mesh, #nostr frames, Nostr event JSON).
  * No heap allocation, no OS dependencies. Tested on host in firmware/lt_core/test/.
  */
 #pragma once
@@ -33,8 +33,8 @@ bool lt_hex_decode(const char *hex, uint8_t *out, size_t out_len);
 /* Canonical base64 decode (returns decoded length, or -1 on error). */
 int lt_base64_decode(const char *in, size_t in_len, uint8_t *out, size_t cap);
 
-/* --- LT2 mailbox commitment check (PROTOCOL.md 2) ---
- * Checks c = SHA-256("LT2-mbc" || pk || x || ct || mac)[0:3] against P[4..6] for a 45 B report. */
+/* --- LT3 mailbox commitment check (PROTOCOL.md 2) ---
+ * Checks c = SHA-256("LT3-mbc" || pk || x || ct || mac)[0:4] against P[4..7] for a 61 B report. */
 bool lt_bridge_commit_check(const uint8_t pk[32], const uint8_t *P, size_t P_len);
 
 /* --- Signed Nostr ["EVENT",{...}] builder ---

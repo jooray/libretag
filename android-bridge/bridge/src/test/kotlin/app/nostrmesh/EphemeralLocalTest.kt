@@ -123,10 +123,10 @@ class EphemeralLocalTest {
     private fun Rig.nowS() = clock() / 1000
 
     private fun anchor(i: Int, createdS: Long) = NostrEvent.sign(Synth.sk(i), createdS, Lt2.KIND_COMMAND,
-        listOf(listOf("v", "2"), listOf("y", Lt2.tag(Synth.report(i))), listOf("expiration", "${createdS + 26 * 3600}")), "")
+        listOf(listOf("v", "3"), listOf("y", Lt2.tag(Synth.report(i))), listOf("expiration", "${createdS + 26 * 3600}")), "")
 
     private fun floodEntry(y: String, createdS: Long) = ownerEntry(createdS,
-        listOf(listOf("v", "2"), listOf("route", "flood"), listOf("y", y), listOf("expiration", "${createdS + 6 * 3600}")),
+        listOf(listOf("v", "3"), listOf("route", "flood"), listOf("y", y), listOf("expiration", "${createdS + 6 * 3600}")),
         Base64.getEncoder().encodeToString(pc))
 
     @Test
@@ -168,7 +168,7 @@ class EphemeralLocalTest {
     }
 
     private fun timedEntry(i: Int, createdS: Long, at: Long) = NostrEvent.sign(Synth.sk(i), createdS, Lt2.KIND_COMMAND,
-        listOf(listOf("v", "2"), listOf("route", "flood"), listOf("y", "c0ffee01"), listOf("at", "$at"),
+        listOf(listOf("v", "3"), listOf("route", "flood"), listOf("y", "c0ffee01"), listOf("at", "$at"),
             listOf("via", Lt2.tag(Synth.report(i))), listOf("g", "00112233445566ff"), listOf("expiration", "${createdS + 6 * 3600}")),
         Base64.getEncoder().encodeToString(pc))
 

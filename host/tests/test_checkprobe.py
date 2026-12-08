@@ -113,9 +113,11 @@ def test_expiration_capped():
 
 
 def test_ack_matches():
-    assert cp.ack_matches(Report(cmd_ack=True, cmd_seq=213 & 0x0F), 213)
-    assert not cp.ack_matches(Report(cmd_ack=False, cmd_seq=213 & 0x0F), 213)
+    assert cp.ack_matches(Report(cmd_ack=True, cmd_seq=213), 213)
+    assert not cp.ack_matches(Report(cmd_ack=False, cmd_seq=213), 213)
     assert not cp.ack_matches(Report(cmd_ack=True, cmd_seq=4), 213)
+    assert not cp.ack_matches(Report(cmd_ack=True, cmd_seq=213 & 0x0F), 213)  # LT3: no 4-bit match
+    assert not cp.ack_matches(Report(cmd_ack=True, cmd_seq=213, cmd_fp=1), 213, 2)
 
 
 def test_sub_tags_cover_next_reports_ble_and_epoch_skip():

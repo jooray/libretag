@@ -1,16 +1,16 @@
 {
-  "note": "LibreTag mailbox (PROTOCOL.md 4.1, 4.2). Only format 2 (['v','2']) is valid. proof = sha256(P || pubkey). hops class 0, 1-3, 4+, ? (unknown). lock: c = sha256('LT2-mbc' || pk || P[0:4] || P[7:45])[0:3] must equal P[4:7]; the tag keys are lt2.json's (k0 = 00..1f).",
+  "note": "LibreTag LT3 mailbox (PROTOCOL.md 4.1, 4.2). Only format 3 (['v','3']) is valid. proof = sha256(P || pubkey). hops class 0, 1-3, 4+, ? (unknown). lock: c = sha256('LT3-mbc' || pk || P[0:4] || P[8:61])[0:4] must equal P[4:8]; the tag keys are lt2.json's (k0 = 00..1f).",
   "bridge_pubkey": "e3aa930b9487eeb97765b55f31cbd43411867e7f22f8fa2eadb6e458fc994ce4",
   "proof": [
     {
-      "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c",
+      "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
       "pubkey": "e3aa930b9487eeb97765b55f31cbd43411867e7f22f8fa2eadb6e458fc994ce4",
-      "proof": "49a26adf3eeebd3d2e4f9c93be3949163bf856e2fc03e9da0a9af6a9bc13af37"
+      "proof": "fa529de0544290c0c4ee6e65fa34a90c55d0866ba6afafd0ec9de51ebd7e79a1"
     },
     {
-      "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c",
+      "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
       "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
-      "proof": "af8d7602cfdbb96180f61a412d1a514e136feeca9ba1b20934f60e506414535a"
+      "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8"
     }
   ],
   "hops_class": [
@@ -45,7 +45,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "route",
@@ -66,7 +66,7 @@
       ],
       "valid": true,
       "parsed": {
-        "format": 2,
+        "format": 3,
         "route": "flood",
         "p": [
           "e3aa930b9487eeb97765b55f31cbd43411867e7f22f8fa2eadb6e458fc994ce4",
@@ -80,7 +80,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "p",
@@ -89,7 +89,7 @@
       ],
       "valid": true,
       "parsed": {
-        "format": 2,
+        "format": 3,
         "route": "flood",
         "p": [
           "e3aa930b9487eeb97765b55f31cbd43411867e7f22f8fa2eadb6e458fc994ce4"
@@ -102,7 +102,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "route",
@@ -111,7 +111,7 @@
       ],
       "valid": true,
       "parsed": {
-        "format": 2,
+        "format": 3,
         "route": "near",
         "p": [],
         "r": null
@@ -136,11 +136,33 @@
       "valid": false
     },
     {
-      "note": "unknown route: invalid",
+      "note": "old v2 tag: invalid",
       "tags": [
         [
           "v",
           "2"
+        ],
+        [
+          "route",
+          "near"
+        ],
+        [
+          "p",
+          "e3aa930b9487eeb97765b55f31cbd43411867e7f22f8fa2eadb6e458fc994ce4"
+        ],
+        [
+          "r",
+          "sk"
+        ]
+      ],
+      "valid": false
+    },
+    {
+      "note": "unknown route: invalid",
+      "tags": [
+        [
+          "v",
+          "3"
         ],
         [
           "route",
@@ -154,7 +176,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "r",
@@ -168,7 +190,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "r",
@@ -186,7 +208,7 @@
       "tags": [
         [
           "v",
-          "2"
+          "3"
         ],
         [
           "p",
@@ -200,17 +222,17 @@
     {
       "n": 70,
       "j": 0,
-      "p": "91e0b922c4d2aabfb8be10087e766d02d635ec3868c6c95a8fe773e3b420d661a37a1ff67e15f8ddb929fc7a65",
-      "x": "91e0b922",
+      "p": "9ee6c50e63a7004ffc8582876a920266af10144239e15b31d8902fca2839541df0e2678f75182c8ce07259341835b726bc5967987540c31ae6c9d1dedf",
+      "x": "9ee6c50e",
       "keys": [
         {
           "note": "pk_n",
-          "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+          "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
           "fits": true
         },
         {
           "note": "pk of n + 1",
-          "pubkey": "9524b69dfd9575070c337059cd0fcf66f4454b2a0720160b0713c63820108034",
+          "pubkey": "9a17b654a79e44a273b9615b2246dd2830425804afe3d59825a13ccc95258bc7",
           "fits": false
         },
         {
@@ -220,7 +242,7 @@
         },
         {
           "note": "view key as a secret",
-          "pubkey": "4596aa1a771b0ab9b374aea061ec0c803c23e804b2138373f6eaaac3cf66c300",
+          "pubkey": "b4927ebfa4d4b16721b697c56d7dbf33b4f0174fbe0bee944445c4beb8754e2e",
           "fits": false
         }
       ]
@@ -228,17 +250,17 @@
     {
       "n": 70,
       "j": 1,
-      "p": "0a268cd68eb6de81f70859dc31219a05b63e8fdc741a71eeb9a857d46431b7d25e14a37616048795588e91bad8",
-      "x": "0a268cd6",
+      "p": "38b9e7f080b89afa435b93c636c4049b6448a11a7868bfbe521fd4aca48e1dc67c39903c805c1c8b03bd579798a379e7e723400b689413a42b0f683e2d",
+      "x": "38b9e7f0",
       "keys": [
         {
           "note": "pk_n",
-          "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+          "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
           "fits": true
         },
         {
           "note": "pk of n + 1",
-          "pubkey": "9524b69dfd9575070c337059cd0fcf66f4454b2a0720160b0713c63820108034",
+          "pubkey": "9a17b654a79e44a273b9615b2246dd2830425804afe3d59825a13ccc95258bc7",
           "fits": false
         },
         {
@@ -248,7 +270,7 @@
         },
         {
           "note": "view key as a secret",
-          "pubkey": "4596aa1a771b0ab9b374aea061ec0c803c23e804b2138373f6eaaac3cf66c300",
+          "pubkey": "b4927ebfa4d4b16721b697c56d7dbf33b4f0174fbe0bee944445c4beb8754e2e",
           "fits": false
         }
       ]
@@ -256,17 +278,17 @@
     {
       "n": 200,
       "j": 0,
-      "p": "f17ac003e464ee96cc8ed9c183c69b5723a87c0cdd6e5394ae36df417392c25e6e0da2c8af13052185ca12edd4",
-      "x": "f17ac003",
+      "p": "5ddb5b31757772485e191cda878a19422fed8fcdaac14debfae6503d3737616c843b47767c4ab6668c2d34e491bd852edbcbe27266b26521a606b0eceb",
+      "x": "5ddb5b31",
       "keys": [
         {
           "note": "pk_n",
-          "pubkey": "263b4d22db8a5e368a6c2de194f7c5ba42b47ae651d7be5eb9a21372ed851ef7",
+          "pubkey": "ec355e755c323f6466d0e338647c3c4a54673a098c4dac4ea4f7f9eddd8c7a1d",
           "fits": true
         },
         {
           "note": "pk of n + 1",
-          "pubkey": "84b672a002fe5b0fa824922da86c68efd1a356f447635d8969e47f768933a401",
+          "pubkey": "38e2c4a37102dfb4c778cc9b20b2e5b60d14aa9326bb31c72f2ba09cec9fbd0b",
           "fits": false
         },
         {
@@ -276,7 +298,7 @@
         },
         {
           "note": "view key as a secret",
-          "pubkey": "8f6c56dd9d6c723178e51a9590b70bc53d86e9da73b5709baf0ffa697e64d9cb",
+          "pubkey": "aa9095b43bd307e48d0ba9b905f16431a0415c6611e6a99f0f2eb3566f28ea63",
           "fits": false
         }
       ]
@@ -286,22 +308,22 @@
     {
       "note": "anchor for report 70 at the bridge",
       "event": {
-        "id": "45d31efc84c4ea53ec2bc2556fdece490126a447c5593346422a563643840a08",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "c6271be0c9fec266da9e17b55bfdda98aa18586c36def7dc4707b76b10faf287",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "v",
-            "2"
+            "3"
           ],
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "p",
@@ -313,7 +335,7 @@
           ]
         ],
         "content": "",
-        "sig": "f99f4d4d6debd33f57b1d9ea8b234aacd3e9df1acfb5ee13f109d92eb9b3111efff355456a9dd387c1b0588e933860897c5ef24977be80fb68d158a46f0cb320"
+        "sig": "f6b191e4bf20eb9832fc8bf6e6b47db6304007bb9ba00905037e356c9ff19362aaf21048f2f0b36e75322ca2aec63cbee67209fd42635de4334612fb502d6eff"
       },
       "n": 70,
       "valid": true,
@@ -323,22 +345,22 @@
     {
       "note": "untimed command, flood, at the bridge",
       "event": {
-        "id": "d919c824153dfda2fe5bac5a23148b0a4e3aa89f2190c88f0d72d25af03e4944",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "e0c1747aef969e9b853564929cf2b2e0c8235638c15b5cceb01212c758786661",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "v",
-            "2"
+            "3"
           ],
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "route",
@@ -358,7 +380,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "1effd5fd62f71e8e1257ba2d5701ddfe64bf1d1be13a51d93942603d0f0dce8df889f1bd45ac168b8d72309941712053fa26cedc3f6acbc6aef6a219ab6806bf"
+        "sig": "b6a5da5b3aa089f12e0b13f3e8c5394aca5f959399989d68c46637cc84cd1c4e4b1387f23ed34eb06a626a1c9b9546f19a8d9bf470b0151e3effea3f9ae19596"
       },
       "n": 70,
       "valid": true,
@@ -368,22 +390,22 @@
     {
       "note": "open untimed command",
       "event": {
-        "id": "f971418011d37ee718bb7879c87aa7f3be85deae7efbda9d8f238475367a0738",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "01ad70168a24ccc6237133165522ff0c20a78eb27078954a6a895f83d50b48dc",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "v",
-            "2"
+            "3"
           ],
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "route",
@@ -399,7 +421,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "8018a03737c747ecf32ba719af9058436a57e4276dd4c6acd8956460a3a8aa016439b2e38f0a3f13565fc01b9b9c34100fb18399df2cec53f4329385626a3b0c"
+        "sig": "ef459b98b273fe7383063d6dede15e8d06cfff2f517d7800c52caed60a12587765a0a92e65c33d1d9d49ceaa3f742b88c4741fc6846465b70e4176d183791399"
       },
       "n": 70,
       "valid": true,
@@ -409,22 +431,22 @@
     {
       "note": "the same tags under a stranger's key: stored, never locks",
       "event": {
-        "id": "3177318f3bdaa89f4ddebbb99e12b4d593852805d800e26cd85d976d0a0eaabc",
+        "id": "75a0d734e11dc4565bcc1e2ad0caacf59723452d76c380f9ee91b9d5a8899b8f",
         "pubkey": "4ece98cd4b32f7d5c6c4a14e38498d6384fa3432a3317f17ad4d1fb9c64b9c98",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "v",
-            "2"
+            "3"
           ],
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "route",
@@ -440,7 +462,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "5f1dc758732635e1d49b3d703bc0e14d4dbd6551b91eebaed93e6d678515a4e73472e05819774cda40fad7a4f2a858e18a30533a60ee3554be5533d1b64c2a55"
+        "sig": "7c3501b861cde0151f798b7c6c618c20fc6be41abc40f10fd771277517f91f30b78a5caba61179f71d2003b6d43fcf130ef9d1ecb7b491e7b36c08dd5e27cc44"
       },
       "n": 70,
       "valid": true,
@@ -450,22 +472,22 @@
     {
       "note": "at another bridge",
       "event": {
-        "id": "c200810607423c58d999b548a1a204379e96c785c249d00846779e7b5113a059",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "b657980141d6255c2edbe46c0e9c9213e2f5ac3e21617ca053268d653b1900aa",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "v",
-            "2"
+            "3"
           ],
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "route",
@@ -481,7 +503,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "7d38f83c149422d6c35d930b3b46bfd6c52dfc1e1d68f89618615854f17cec90d1de352c59e7505347cd96d54b4091ec4614e3f2d1c30a4fc79c2482fbccb964"
+        "sig": "8bcf4493a2fcf831e9f3ad573be6c90639df8c6059fbce89d43187c014c2e0b759ff45b136d0ce6d88a090748a1e58b99bf3d30c38ab086fc6ab872403eaa0c4"
       },
       "n": 70,
       "valid": true,
@@ -491,18 +513,18 @@
     {
       "note": "format 1 (no v): refused",
       "event": {
-        "id": "81555f0c69d908592a228da3908ca18838dc5375c106dc3a25c6d769998bedf9",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "455b3a48127c82ec2c79d49d3249077ec34105e4e3d62431be83f9d918b731cd",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
           [
             "y",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "y",
-            "0a268cd6"
+            "38b9e7f0"
           ],
           [
             "route",
@@ -514,7 +536,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "9413ef4f12bcd2bd730ee5a858d883ac41cf978882929c856d4955457f629e293bfc9a265c1bbd04c641ef6388bfb3ff180b4d407f32274790561ba46f18c8c9"
+        "sig": "fec0ef2a05338015c3ed9d495fbe9e6e97b8e87f8cc9541e15e2da77f7a1fabfaee5987e3873f5e6e25a628623aa12ebaa0350cac4f8e31ddf1821053b71d59b"
       },
       "n": 70,
       "valid": false,
@@ -522,10 +544,10 @@
       "for_bridge": false
     },
     {
-      "note": "timed entry, via report 70",
+      "note": "old format 2: refused",
       "event": {
-        "id": "8207bf9e0a68980c0e5d2c8ae80926c6107de358cdee23fbbe3b6ec4b2e8566b",
-        "pubkey": "e0581cff525980cbbaee8f179bb0749f414c44558592ec5c118988af130bb22b",
+        "id": "cd01b5bf4d65f9eb28f30e8d48751f5449a520fd3de619e3b43e1900b8722555",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
         "created_at": 1763200000,
         "kind": 4244,
         "tags": [
@@ -535,7 +557,44 @@
           ],
           [
             "y",
-            "e308085f"
+            "9ee6c50e"
+          ],
+          [
+            "y",
+            "38b9e7f0"
+          ],
+          [
+            "route",
+            "flood"
+          ],
+          [
+            "expiration",
+            "1763221600"
+          ]
+        ],
+        "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
+        "sig": "daff6364c4dc913644b5b3ed4cc1c317b6ae93471c6660ac33f5309b4de604121b643b23d58cf44d51a6d1cb8c314948f5534ad244d77f251346f376bb4f776d"
+      },
+      "n": 70,
+      "valid": false,
+      "signed_by_pk_n": true,
+      "for_bridge": false
+    },
+    {
+      "note": "timed entry, via report 70",
+      "event": {
+        "id": "802946862ab3633735966b1c02e9c19a054e8a8f969d34f64d7042bd4f66e2da",
+        "pubkey": "002cfa6560e9de5312668efa7f19ea88a5f89d671e5efda20290deaa74ab186e",
+        "created_at": 1763200000,
+        "kind": 4244,
+        "tags": [
+          [
+            "v",
+            "3"
+          ],
+          [
+            "y",
+            "c59976b1"
           ],
           [
             "route",
@@ -551,7 +610,7 @@
           ],
           [
             "via",
-            "91e0b922"
+            "9ee6c50e"
           ],
           [
             "g",
@@ -563,7 +622,7 @@
           ]
         ],
         "content": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=",
-        "sig": "08d99ea2cca5c4aec81ecc182e1cbd02ad37be2d80963b05711273d9db0e2d89fa22fe3e9943afeea2ae0ccc9addc39434034c0ca93a0984df57c20d46815991"
+        "sig": "dbfb2929957c18319d2522453a40600780a61bbd7b326722e1fa0f69d124a3e6eb137f6d5c8168527385a9244f8a3b470a3830608f070eef3360f59a0d2ca0fa"
       },
       "n": 70,
       "valid": true,

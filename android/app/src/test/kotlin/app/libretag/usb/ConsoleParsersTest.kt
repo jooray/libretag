@@ -41,7 +41,7 @@ class ConsoleParsersTest {
 
     // ------------------------------------------------------------------ history
 
-    /** LT2 report plaintext (PROTOCOL.md 2) with a fix, no neighbours. */
+    /** LT3 report plaintext (PROTOCOL.md 2, 46 B) with a fix, no neighbours. */
     private fun reportPt(lat: Double, lon: Double, t: Long, batt: Int): ByteArray {
         val b = ByteBuffer.allocate(LibreTag.REPORT_PT_LEN).order(ByteOrder.LITTLE_ENDIAN)
         fun s24(v: Int) { b.put(v.toByte()); b.put((v shr 8).toByte()); b.put((v shr 16).toByte()) }

@@ -69,7 +69,7 @@ class BleBeaconTest {
     private fun pos(n: Long, quiet: Boolean, agoS: Long) = Position(
         fixTime = 0, receivedAt = now - agoS * 1000, hasFix = false, lat = 0.0, lon = 0.0, altM = 0, battery = 80,
         mode = "IDLE", hops = 0, snrDb = 0.0, n = n, quiet = quiet, quietReason = if (quiet) "owner" else null,
-        nextInS = 8 * 3600L, sync = true)
+        nextInS = 8 * 3600L, anchorDelta = 1)
 
     private fun tag(p: Position, fw: String? = "0.9.5", known: Boolean = true, queuedAgoS: Long = 60, kind: String = "INTERVAL") = Tracker(
         name = "Car", keyHex = "00", positions = listOf(p), lastN = p.n, firmware = fw,

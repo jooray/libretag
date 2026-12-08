@@ -199,11 +199,11 @@ def decide(cfg: WakeCfg, w: WakeIn, st: WakeState) -> WakeOut:
 # ---------------------------------------------------------------- checks (0.7)
 
 def check_jitter(cmd_e: bytes, n: int, i: int, base_s: int) -> int:
-    """jit_i = (u16_le(HMAC(C_e(n), "LT2-w" || u32(n) || u16(i))[0:2]) mod span) - span/2, span = base/5."""
+    """jit_i = (u16_le(HMAC(C_e(n), "LT3-w" || u32(n) || u16(i))[0:2]) mod span) - span/2, span = base/5."""
     span = base_s // 5
     if span == 0:
         return 0
-    h = hmac_sha256(cmd_e, b"LT2-w" + struct.pack("<IH", n & 0xFFFFFFFF, i & 0xFFFF))
+    h = hmac_sha256(cmd_e, b"LT3-w" + struct.pack("<IH", n & 0xFFFFFFFF, i & 0xFFFF))
     return (h[0] | h[1] << 8) % span - span // 2
 
 

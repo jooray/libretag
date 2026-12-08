@@ -12,8 +12,8 @@ class KeyChainTest {
     private val k0 = ByteArray(32) { (it * 7 + 3).toByte() }
     private val keys = Keys(k0)
 
-    /** a minimal report plaintext (type 0x21, battery 80 %, no fix) */
-    private fun pt(): ByteArray = ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = 0x21; it[3] = 80 }
+    /** a minimal report plaintext (LT3 type 0x31, battery 80 %, no fix) */
+    private fun pt(): ByteArray = ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = LibreTag.TYPE_REPORT.toByte(); it[3] = 80 }
 
     @Test fun sharedChainMatchesOwnerFromItsEpoch() {
         val shared = SharedChain(3, keys.view(3), keys.cmd(3))

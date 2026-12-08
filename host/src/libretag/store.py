@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .lt2 import KEY_SIZE, WINDOW_BACK, Command, Report
+from .lt2 import KEY_SIZE, WINDOW_BACK, Command, Report, command_fp
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trackers (
@@ -81,10 +81,6 @@ class Store:
         if str(path) != ":memory:":
             path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
-        cols = {r[1] for r in self.db.execute("PRAGMA table_info(trackers)")}
-        if cols and "k0" not in cols:
-            raise RuntimeError(f"{path} is a LibreTag v1 database; LT2 needs re-pairing: move it away and "
-                               "pair the trackers again")
         self.db.executescript(SCHEMA)
 
     # trackers
@@ -171,15 +167,15 @@ class Store:
 
     def ack_commands(self, name: str, n: int, rep: Report) -> int:
         """A report n acknowledges a sent command only if it is LATER than the report the command
-        answered, has CMD_ACK and the command's seq & 0x0F."""
+        answered, has CMD_ACK and carries the command's seq and fingerprint (LT3: bytes 37, 38)."""
         if not rep.cmd_ack:
             return 0
         rows = self.db.execute(
-            "SELECT id, seq, sent_for_n FROM commands WHERE tracker=? AND acked_at IS NULL AND sent_for_n IS NOT NULL",
-            (name,)).fetchall()
+            "SELECT id, seq, body, sent_for_n FROM commands WHERE tracker=? AND acked_at IS NULL "
+            "AND sent_for_n IS NOT NULL", (name,)).fetchall()
         acked = 0
-        for cid, seq, sent_for_n in rows:
-            if seq & 0x0F == rep.cmd_seq & 0x0F and n > sent_for_n:
+        for cid, seq, body, sent_for_n in rows:
+            if seq & 0xFF == rep.cmd_seq and command_fp(bytes(body)) == rep.cmd_fp and n > sent_for_n:
                 self.db.execute("UPDATE commands SET acked_at=? WHERE id=?", (time.time(), cid))
                 acked += 1
         self.db.commit()

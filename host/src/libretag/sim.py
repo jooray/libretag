@@ -34,6 +34,7 @@ class TrackerState:
     track_interval_s: int = DEFAULT_TRACK_INTERVAL_S
     mode_until: float = 0.0
     last_cmd_seq: int | None = None
+    last_cmd_fp: int = 0
     pending_ack: bool = False
     buzz_s: int = 0
     last_fix: tuple[int, float, float] = (0, 0.0, 0.0)
@@ -97,7 +98,7 @@ class TrackerState:
         rep = Report(
             has_fix=fix is not None, fix_time=t, lat=lat, lon=lon,
             hacc_m=fix.get("hacc", 255) if fix else 255, battery_pct=battery_pct, mode=self.mode,
-            cmd_ack=self.pending_ack, cmd_seq=self.last_cmd_seq or 0,
+            cmd_ack=self.pending_ack, cmd_seq=self.last_cmd_seq or 0, cmd_fp=self.last_cmd_fp,
             low_batt=battery_pct is not None and battery_pct < LOW_BATT_PCT,
             nb_total=len(nbs), neighbours=nbs,
         )
@@ -123,7 +124,7 @@ class TrackerState:
         cmd = open_command(self.keys.cmd(epoch(n)), n, pc)
         if cmd is None:
             return None
-        if cmd.seq == self.last_cmd_seq:
+        if cmd.seq == self.last_cmd_seq and cmd.fp() == self.last_cmd_fp:
             self.pending_ack = True  # already applied: only acknowledge again
             return cmd
         self.apply(cmd, now)
@@ -150,6 +151,7 @@ class TrackerState:
         elif cmd.op == Op.BUZZ:
             self.buzz_s = a[0]
         self.last_cmd_seq = cmd.seq
+        self.last_cmd_fp = cmd.fp()
         self.pending_ack = True
         self.log.append(f"applied {cmd.op.name} seq={cmd.seq}")
 

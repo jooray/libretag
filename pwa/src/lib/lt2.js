@@ -1,4 +1,5 @@
-// LibreTag wire protocol v2 (PROTOCOL.md), the parts a reader and commander needs.
+// LibreTag wire protocol v3 (LT3, PROTOCOL.md), the parts a reader and commander needs. The root KDF keeps its
+// "LT2-*" labels (id, usb, dm, view, cmd, next, auth); every wire label is "LT3-*".
 // Reference: host/src/libretag/lt2.py. Checked against host/tests/vectors/lt2.json.
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -8,17 +9,22 @@ import { bytesToHex, concatBytes, equalBytes, u16, u32, utf8ToBytes } from './by
 export const EPOCH_REPORTS = 64;
 export const TAG_LEN = 4;
 export const MAC_LEN = 8; // plain seal: commands, history records, BLE and Wi-Fi packets
-export const RMAC_LEN = 6; // report sealing v2 (j = 0, 1 on air)
-export const COMMIT_LEN = 3; // commitment c to the mailbox key pk_n, at P[4..7)
+export const RMAC_LEN = 8; // LT3 report on air (j = 0, 1, 9, 10, 11): full 64-bit mac
+export const COMMIT_LEN = 4; // commitment c to the mailbox key pk_n, at P[4..8)
 export const COMMIT_OFF = 4;
-export const REPORT_PT_LEN = 33;
-export const REPORT_PT_LEN_STEALTH = 39;
-export const REPORT_P_LEN = TAG_LEN + REPORT_PT_LEN + MAC_LEN; // 45
-export const REPORT_P_LEN_STEALTH = TAG_LEN + REPORT_PT_LEN_STEALTH + MAC_LEN; // 51
+export const REPORT_PT_LEN = 46;
+export const REPORT_PT_LEN_STEALTH = 52;
+/** on air: x || c || ct (plaintext without its type byte) || mac = 4 + 4 + 45 + 8 = 61 B, 67 B stealth */
+export const REPORT_P_LEN = TAG_LEN + COMMIT_LEN + (REPORT_PT_LEN - 1) + RMAC_LEN; // 61
+export const REPORT_P_LEN_STEALTH = TAG_LEN + COMMIT_LEN + (REPORT_PT_LEN_STEALTH - 1) + RMAC_LEN; // 67
+/** history records (j = 2, 3, never on air): plain seal with the type byte, 58 B */
+export const HIST_P_LEN = TAG_LEN + REPORT_PT_LEN + MAC_LEN; // 58
+/** extra packets after a report: Wi-Fi (j = 4) 45 / 51 B, BLE (j = 5..8) 141 / 147 B; the web app does not open them */
+export const WIFI_P_LEN = 45, WIFI_P_LEN_STEALTH = 51, BLE_P_LEN = 141, BLE_P_LEN_STEALTH = 147;
 export const CMD_PT_LEN = 17;
 export const CMD_P_LEN = TAG_LEN + CMD_PT_LEN + MAC_LEN; // 29
-export const TYPE_REPORT = 0x21;
-export const TYPE_COMMAND = 0x22;
+export const TYPE_REPORT = 0x31;
+export const TYPE_COMMAND = 0x32;
 export const NOSTR_REPORT_KIND = 4243;
 export const NOSTR_COMMAND_KIND = 4244;
 export const WINDOW_BACK = 256;
@@ -26,14 +32,17 @@ export const WINDOW_AHEAD = 2048;
 export const FIRST_SYNC = 4096;
 
 export const F_HAS_FIX = 0x01, F_CMD_ACK = 0x02, F_LOW_BATT = 0x04, F_NB_DISCOVER = 0x08,
-  F_QUIET = 0x10, F_QUIET_OWNER = 0x20, F_BLE_SUM = 0x40, F_SYNC = 0x80;
+  F_QUIET = 0x10, F_QUIET_OWNER = 0x20, F_BLE_SUM = 0x40, F_MUST_FLOOD = 0x80;
 /** copies on air (0.10.0): 0, 1 floods, 9 zero-hop hello, 10 a wider flood, 11 along a path */
 export const J_ON_AIR = [0, 1, 9, 10, 11];
 export const J_FLOODS = [0, 1, 10];
-export const B2_PARKED = 0x08;
-// 0.9.4: byte 2 bits 0..1 are the mode, bit 2 BOOT (the first report since a boot)
-export const B2_MODE = 0x03, B2_BOOT = 0x04;
-// 0.9.4: byte 14 of a BOOT report without a fix (not in the Wi-Fi seed2 layout): cause | resets << 3
+// byte 2: bits 0..1 mode, bit 2 BOOT, bit 3 PARKED, bits 4..5 link, bit 6 PREV_ACTIVE, bit 7 SCHED_MISMATCH
+export const B2_MODE = 0x03, B2_BOOT = 0x04, B2_PARKED = 0x08, B2_LINK_SHIFT = 4, B2_PREV_ACTIVE = 0x40, B2_SCHED_MISMATCH = 0x80;
+export const LINK_NAMES = ['FAR', 'NEAR', 'ROUTED'];
+/** anchor_delta (bytes 33..34): 0 no anchor, 1..65534 exact n - n_a, 65535 stale */
+export const ANCHOR_DELTA_NONE = 0, ANCHOR_DELTA_STALE = 65535;
+export const HOLD_LEFT_NONE = 255, CHECK_S_UNKNOWN = 255;
+// byte 41 of a BOOT report (with or without a fix): cause | resets << 3
 export const BOOT_CAUSES = ['none', 'pin', 'power', 'soft', 'debug', 'brownout', 'watchdog', 'crash'];
 export const NB_WIFI = 0x80;
 
@@ -93,26 +102,33 @@ export class KeyChain {
 
 export const epoch = (n) => Math.floor(n / EPOCH_REPORTS);
 
-export const reportTag = (viewE, n, j) => hm(viewE, ascii('LT2-x'), u32(n), Uint8Array.of(j)).slice(0, TAG_LEN);
+export const reportTag = (viewE, n, j) => hm(viewE, ascii('LT3-x'), u32(n), Uint8Array.of(j)).slice(0, TAG_LEN);
 const ck = (n, k) => (k ? concatBytes(u32(n), u16(k)) : u32(n));
-export const commandTag = (cmdE, n, k = 0) => hm(cmdE, ascii('LT2-cx'), ck(n, k)).slice(0, TAG_LEN);
-const reportKd = (viewE, n, j) => hm(viewE, ascii('LT2-r'), u32(n), Uint8Array.of(j));
-const reportKd2 = (viewE, n, j) => hm(viewE, ascii('LT2-r2'), u32(n), Uint8Array.of(j));
+export const commandTag = (cmdE, n, k = 0) => hm(cmdE, ascii('LT3-cx'), ck(n, k)).slice(0, TAG_LEN);
+/** one key for every copy j: the on-air seal and the plain seal both use "LT3-r" */
+const reportKd = (viewE, n, j) => hm(viewE, ascii('LT3-r'), u32(n), Uint8Array.of(j));
+/** cmd_fp = SHA-256("LT3-cfp" || pt17)[0]: with cmd_seq the 16-bit identity a report confirms (byte 38) */
+export const commandFp = (pt) => sha256(concatBytes(ascii('LT3-cfp'), pt))[0];
+
+/** sched_cfg (bytes 35..36): bits 0..10 interval_min, bits 11..15 report_every */
+export const schedCfgDecode = (v) => [v & 0x07ff, (v >> 11) & 0x1f];
+export const schedCfgEncode = (intervalMin, reportEvery) =>
+  (Math.max(0, Math.min(2047, intervalMin)) & 0x07ff) | ((Math.max(0, Math.min(31, reportEvery)) & 0x1f) << 11);
 
 /** Mailbox key of report n (PROTOCOL.md 4), 32 B: every kind 4244 event for report n is signed with it.
  *  Needs the command chain C_e(n), so a view share cannot derive it. */
 export function mailboxSk(cmdE, n) {
-  const v = BigInt('0x' + bytesToHex(hm(cmdE, ascii('LT2-mb'), u32(n)))) % SECP256K1_N;
+  const v = BigInt('0x' + bytesToHex(hm(cmdE, ascii('LT3-mb'), u32(n)))) % SECP256K1_N;
   const hexv = (v === 0n ? 1n : v).toString(16).padStart(64, '0');
   return Uint8Array.from(hexv.match(/../g).map((b) => parseInt(b, 16)));
 }
 /** pk_n, x-only hex */
 export const mailboxPk = (cmdE, n) => getPublicKey(mailboxSk(cmdE, n));
 
-/** c = SHA-256("LT2-mbc" || pk_n || x || ct || mac)[0:3]; pk as 32 B */
+/** c = SHA-256("LT3-mbc" || pk_n || x || ct || mac)[0:4]; pk as 32 B */
 export const reportCommit = (pk, p) =>
-  sha256(concatBytes(ascii('LT2-mbc'), pk, p.slice(0, TAG_LEN), p.slice(COMMIT_OFF + COMMIT_LEN))).slice(0, COMMIT_LEN);
-const commandKd = (cmdE, n, k = 0) => hm(cmdE, ascii('LT2-c'), ck(n, k));
+  sha256(concatBytes(ascii('LT3-mbc'), pk, p.slice(0, TAG_LEN), p.slice(COMMIT_OFF + COMMIT_LEN))).slice(0, COMMIT_LEN);
+const commandKd = (cmdE, n, k = 0) => hm(cmdE, ascii('LT3-c'), ck(n, k));
 
 // ------------------------------------------------------------------ SIV seal / open
 
@@ -188,29 +204,45 @@ export function decodeReport(pt) {
   const parked = quiet && !owner && !!(modeB & B2_PARKED);
   const mode = modeB & B2_MODE;
   const boot = !!(modeB & B2_BOOT);
-  const bootInfo = boot && !(flags & F_HAS_FIX) && !wifi?.seed2;
+  const [schedIntervalMin, schedReportEvery] = schedCfgDecode(dv.getUint16(35, true));
   return {
     hasFix: !!(flags & F_HAS_FIX),
     fixTime: t,
     lat: t ? (s24(pt, 8) * 90) / (1 << 23) : 0,
     lon: t ? (s24(pt, 11) * 180) / (1 << 23) : 0,
     // byte 14 is the second seed's RSSI then, not an accuracy
-    // (and the reset information in a boot report without a fix)
-    haccM: wifi?.seed2 || bootInfo ? 255 : pt[14],
+    haccM: wifi?.seed2 ? 255 : pt[14],
     boot,
-    bootCause: bootInfo ? BOOT_CAUSES[pt[14] & 7] : null,
-    bootResets: bootInfo ? pt[14] >> 3 : null,
+    // byte 41, on every BOOT report (also with a fix)
+    bootCause: boot ? BOOT_CAUSES[pt[41] & 7] : null,
+    bootResets: boot ? pt[41] >> 3 : null,
     battery: batt === 255 ? null : batt,
     mode: MODE_NAMES[mode] ?? 'IDLE',
     cmdAck: !!(flags & F_CMD_ACK),
-    cmdSeq: modeB >> 4,
+    cmdSeq: pt[37],
+    cmdFp: pt[38],
     lowBatt: !!(flags & F_LOW_BATT),
     nbTotal: counts & 15,
     nbDiscover: !!(flags & F_NB_DISCOVER),
     neighbours,
     quiet,
     quietReason: !quiet ? null : owner ? 'owner' : parked ? 'parked' : 'zone',
-    sync: !!(flags & F_SYNC),
+    // the tag WILL flood if this hello or routed copy is not ACKed
+    mustFlood: !!(flags & F_MUST_FLOOD),
+    link: LINK_NAMES[(modeB >> B2_LINK_SHIFT) & 3] ?? 'FAR',
+    prevActive: !!(modeB & B2_PREV_ACTIVE),
+    schedMismatch: !!(modeB & B2_SCHED_MISMATCH),
+    anchorDelta: dv.getUint16(33, true),
+    schedIntervalMin,
+    schedReportEvery,
+    // remaining hold in 15 min units (null: guarded, no hold, not NEAR)
+    holdLeftQ: pt[39] === HOLD_LEFT_NONE ? null : pt[39],
+    checkS: pt[40] === CHECK_S_UNKNOWN ? null : pt[40],
+    idleFloodsLeft: pt[42] & 0x0f,
+    floodLvl: (pt[42] >> 4) & 3,
+    // the tag's current hold (units of 3 h) and ack_patience (0 unknown)
+    holdCfg: pt[43] & 0x0f,
+    ackPatience: (pt[43] >> 4) & 3,
     nextInS: nextInDecode(pt[31]),
     energyMah: energyDecode(pt[32]),
     bleDevices: bleLayout ? pt[28] : null,
@@ -220,26 +252,30 @@ export function decodeReport(pt) {
 }
 
 const onAir = (j) => J_ON_AIR.includes(j);
+/** Packets are told apart by length: 61 / 67 B is a report copy on air (45 / 51 Wi-Fi, 141 / 147 BLE are extra packets). */
+export const isReportLen = (len) => len === REPORT_P_LEN || len === REPORT_P_LEN_STEALTH;
 
-/** j = 0, 1, 9, 10, 11 (on air): sealing v2, needs pk = pk_n (32 B); j = 2, 3 (history): the plain seal. */
+/** j = 0, 1, 9, 10, 11 (on air): LT3 sealing, 61 B, needs pk = pk_n (32 B); j = 2, 3 (history): the plain seal, 58 B. */
 export async function sealReport(viewE, n, j, pt, stealth = false, pk = null) {
   const body = stealth ? concatBytes(pt, new Uint8Array(6)) : pt;
   if (!onAir(j)) return seal(reportKd(viewE, n, j), reportTag(viewE, n, j), body);
   if (!pk) throw new Error('a report on air needs pk_n');
-  const kd = reportKd2(viewE, n, j), x = reportTag(viewE, n, j), pt1 = body.slice(1);
+  const kd = reportKd(viewE, n, j), x = reportTag(viewE, n, j), pt1 = body.slice(1);
   const mac = hm(kd.slice(16), x, pt1).slice(0, RMAC_LEN);
   const tail = concatBytes(await ctr(kd.slice(0, 16), mac, pt1), mac);
   return concatBytes(x, reportCommit(pk, concatBytes(x, new Uint8Array(COMMIT_LEN), tail)), tail);
 }
 
+/** A report packet: 61 / 67 B for a copy on air, 58 / 64 B for a history record. Extra packets are not reports. */
 export async function openReport(viewE, n, j, p) {
-  if (p.length !== REPORT_P_LEN && p.length !== REPORT_P_LEN_STEALTH) return null;
   if (!equalBytes(p.slice(0, TAG_LEN), reportTag(viewE, n, j))) return null;
   if (!onAir(j)) {
+    if (p.length !== HIST_P_LEN && p.length !== HIST_P_LEN + 6) return null;
     const pt = await open(reportKd(viewE, n, j), p);
     return pt && decodeReport(pt);
   }
-  const kd = reportKd2(viewE, n, j), mac = p.slice(p.length - RMAC_LEN);
+  if (!isReportLen(p.length)) return null;
+  const kd = reportKd(viewE, n, j), mac = p.slice(p.length - RMAC_LEN);
   const pt1 = await ctr(kd.slice(0, 16), mac, p.slice(COMMIT_OFF + COMMIT_LEN, p.length - RMAC_LEN));
   if (!equalBytes(hm(kd.slice(16), p.slice(0, TAG_LEN), pt1).slice(0, RMAC_LEN), mac)) return null;
   return decodeReport(concatBytes(Uint8Array.of(TYPE_REPORT), pt1.slice(0, REPORT_PT_LEN - 1)));
@@ -253,7 +289,7 @@ export async function sealReportChain(chain, n, j, pt, stealth = false) {
 }
 const hexBytes = (h) => Uint8Array.from(h.match(/../g).map((b) => parseInt(b, 16)));
 
-// ------------------------------------------------------------------ command (PROTOCOL.md 3, 0.7)
+// ------------------------------------------------------------------ command (PROTOCOL.md 3)
 
 export function encodeCommand(seq, op, args = new Uint8Array(0)) {
   const out = new Uint8Array(CMD_PT_LEN);

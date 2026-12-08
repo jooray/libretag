@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Tue, 8 Dec 2026 08:33:25 +0100
+Subject: [PATCH] LT3: predict re-anchoring by the app's KEEP_ANCHOR rule;
+ stale advert type comments and console strings
+
+---
+ zephcore/src/main_tracker.cpp | 34 +++++++++++++++++++++-------------
+ 1 file changed, 21 insertions(+), 13 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 00713a6..aa15fab 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -554,12 +554,12 @@ static int64_t blecmd_arm_ms;
+ static bool blecmd_held;               /* ESP32: no light sleep during the command scan */
+ #endif
+ #if BCON
+-/* 0.9.5: console wake advert from the owner's phone (PROTOCOL.md 3.2): company 0xFFFF, type 0x26,
+- * salt, HMAC(usb_key, "LT2-bcon-wake" || salt)[0:6]. Every scan that looks for a command advert
++/* 0.9.5: console wake advert from the owner's phone (PROTOCOL.md 3.2): company 0xFFFF, type 0x36,
++ * op, salt, HMAC(usb_key, "LT3-bcon-wake" || op || salt)[0:6]. Every scan that looks for a command advert
+  * also looks for it; a match opens the console window like a BLE_CONSOLE command, without n. */
+ #define BCONWAKE_SALTS 8               /* salts taken since boot: a replay in this boot is refused */
+-#define BCONWAKE_HMACS 16              /* HMACs per scan at most (a flood of foreign 0x26 adverts) */
+-static volatile bool bconwake_armed;   /* the scan callback copies a 0x26 advert */
++#define BCONWAKE_HMACS 16              /* HMACs per scan at most (a flood of foreign 0x36 adverts) */
++static volatile bool bconwake_armed;   /* the scan callback copies a 0x36 advert */
+ static volatile bool bconwake_full;    /* bconwake_buf holds one not yet checked */
+ static uint8_t bconwake_buf[LT_BCON_WAKE_LEN];
+ static uint8_t bconwake_salts[BCONWAKE_SALTS][6];
+@@ -3025,12 +3025,20 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	} else {
+ 		uint8_t ks[32];
+ 
+-		/* LT3: a steady NEAR hello is ACKed with KEEP_ANCHOR (PROTOCOL.md 3.3), so the grid runs on.
+-		 * An ACK re-anchors on this report when the app may not keep the anchor (no grid, a changed
+-		 * interval or report_every, BOOT, CMD_ACK, MUST_FLOOD): the next report is report_every slots
+-		 * from it then */
+-		bool reanchor = !grid_valid(0) || sched_mismatch() ||
+-				(lk.link == LT_LINK_NEAR && (r.boot || r.cmd_ack || r.must_flood));
++		/* LT3: the app ACKs a hello or routed copy with KEEP_ANCHOR only under the rule of PROTOCOL.md
++		 * 3.3 bit 6: IDLE, no BOOT, CMD_ACK or MUST_FLOOD, the anchor younger than 6 h and its age plus
++		 * next_in under 20 h. Otherwise its ACK re-anchors on this report, and the next report is
++		 * report_every slots from it, so next_in is predicted on that grid. A wrong guess only shifts
++		 * next_in; the app reads the grid from anchor_delta of the next report. */
++		bool reanchor = !grid_valid(0) || sched_mismatch();
++
++		if (!reanchor) {
++			int64_t age_s = (k_uptime_get() - sched.anchor.t0_ms) / 1000;
++			uint32_t keep_in = next_report_slot_s();
++
++			reanchor = mode != LT_MODE_IDLE || r.boot || r.cmd_ack || r.must_flood ||
++				   age_s >= 6 * 3600 || age_s + (int64_t)keep_in >= 20 * 3600;
++		}
+ 
+ 		if (reanchor) {
+ 			lt_slot_key(keys.k.cmd, n_cur, ks);
+@@ -5294,7 +5302,7 @@ static void ble_cmd_done(void)
+ #if BCON
+ /* ---- console over Bluetooth (0.8.0, docs/design/ble-console.md, PROTOCOL.md 6.2).
+  * After a boot a paired tag advertises for LT_BCON_WINDOW_S from a private address: manufacturer
+- * data 0x25 with a salted tag only the owner's app recognises. One GATT service, RX (write) and
++ * data 0x35 with a salted tag only the owner's app recognises. One GATT service, RX (write) and
+  * TX (notify). No Bluetooth pairing: the app proves usb_key in a handshake, then every frame is
+  * sealed with session keys (lt_bcon_*). Before that the tag answers nothing. The Bluetooth
+  * callbacks only queue frames and post EV_BCON; lines run in the main loop like USB lines. */
+@@ -7737,7 +7745,7 @@ static bool cli_quiet(int argc, char **argv)
+ 			/* 0.9.5: a console wake advert (26 ...), checked at the next scan like one on air */
+ 			if (parse_hex(argv[2], bconwake_inject_buf, LT_BCON_WAKE_LEN) ||
+ 			    bconwake_inject_buf[0] != LT_BCON_WAKE_TYPE) {
+-				out("ERR blecmd adv <%u bytes hex, starting 26>\r\n", LT_BCON_WAKE_LEN);
++				out("ERR blecmd adv <%u bytes hex, starting 36>\r\n", LT_BCON_WAKE_LEN);
+ 				return true;
+ 			}
+ 			bconwake_inject = true;
+@@ -7747,7 +7755,7 @@ static bool cli_quiet(int argc, char **argv)
+ #endif
+ 		if (argc == 3 && !strcmp(argv[1], "adv")) {
+ 			if (parse_hex(argv[2], blecmd_inject_buf, LT_BLE_CMD_LEN) || blecmd_inject_buf[0] != LT_TYPE_COMMAND) {
+-				out("ERR blecmd adv <%u bytes hex, starting 22>\r\n", LT_BLE_CMD_LEN);
++				out("ERR blecmd adv <%u bytes hex, starting 32>\r\n", LT_BLE_CMD_LEN);
+ 				return true;
+ 			}
+ 			blecmd_inject = true;

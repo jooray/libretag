@@ -75,19 +75,4 @@ class SecretsTest {
         assertEquals(0, Secrets.migrate(listOf("aSk"), { kv[it] }, { k, v -> kv[k] = v }))
         assertEquals("44".repeat(32), kv["aSk"])
     }
-
-    @Test fun mailboxKeysFileMigrates() {
-        val f = File.createTempFile("mailbox", ".json")
-        val sk = "66".repeat(32)
-        f.writeText("""[{"tracker":"t","seq":1,"id":"${"ab".repeat(32)}","sk":"$sk","exp":9999999999}]""")
-        val m = MailboxKeys(f)
-        assertEquals(sk, m.all().single().sk)        // in memory: plain
-        assertFalse(f.readText().contains(sk))       // on disk: rewritten wrapped at first load
-        assertTrue(f.readText().contains(Secrets.PREFIX))
-        Secrets.clearCache()
-        assertEquals(sk, MailboxKeys(f).all().single().sk)
-        m.add(MailboxKey("t", 2, "cd".repeat(32), "77".repeat(32), 9999999999), 0)
-        assertFalse(f.readText().contains("77".repeat(32)))
-        f.delete()
-    }
 }

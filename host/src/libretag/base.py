@@ -74,7 +74,7 @@ class BaseStation:
                  " (late)" if late else "", rep.has_fix, rep.lat, rep.lon, rep.battery_pct, rep.mode.name,
                  len(pkt.path), age, rep.nb_total)
         if self.store.ack_commands(name, n, rep):
-            log.info("%s acknowledged command seq&0xF=%d", name, rep.cmd_seq)
+            log.info("%s acknowledged command seq=%d fp=%02x", name, rep.cmd_seq, rep.cmd_fp)
 
         if self.traccar_url and rep.has_fix and not late:
             t = self.store.get_tracker(name)

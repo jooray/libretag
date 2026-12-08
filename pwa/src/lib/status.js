@@ -1,5 +1,5 @@
 // Status of a tag: port of the Android app's Status.kt / TagText.kt / Timeline.kt, pure and tested.
-import { HOLD_DEFAULT, J_NEAR, J_ROUTED, holdS, slotKey, slotOffsets } from './quietmesh.js';
+import { HOLD_DEFAULT, J_NEAR, J_ROUTED, anchorClaimsSchedule, holdS, slotKey, slotOffsets } from './quietmesh.js';
 import { clock, ageShort, agoAt, at, heardRow, coord, distance, duration, every } from './format.js';
 import { t } from './i18n.js';
 import { distanceM, zoneOf } from './geo.js';
@@ -31,19 +31,34 @@ export function inferIntervalMin(positions) {
   return null;
 }
 
-/** 0.7.3: the tag reports at every n-th wake-up and only listens for commands at the others (backup report_every). */
+/** The newest report that states the tag's IDLE config (LT3 sched_cfg, check_s): what the tag runs, not a guess. */
+export function schedPos(tag) {
+  const ps = tag.positions ?? []; // sorted by n (reports.js mergeReport)
+  for (let i = ps.length - 1; i >= 0; i--) if (ps[i].schedIntervalMin > 0) return ps[i];
+  return null;
+}
+/** 0.7.3: the tag reports at every n-th wake-up and only listens for commands at the others: the report's sched_cfg,
+ *  else the backup's report_every. */
 export const reportEveryOf = (tag) => {
+  const p = schedPos(tag);
+  if (p?.schedReportEvery >= 1) return p.schedReportEvery;
   const r = tag.extra?.report_every;
   return Number.isInteger(r) && r >= 1 ? Math.min(r, 24) : 1;
 };
-/** minutes between wake-ups: the user's choice, else the detected one. null = unknown (then no check times). */
+/** minutes between wake-ups: the report's sched_cfg, else the user's choice, else the detected one. null = unknown
+ *  (then no check times). */
 export const intervalMinOf = (tag) => {
+  const p = schedPos(tag);
+  if (p) return p.schedIntervalMin;
   if (tag.intervalMin != null) return tag.intervalMin;
   const m = inferIntervalMin(tag.positions); // next_in of a normal report: the report period
   return m == null ? null : Math.max(1, Math.round(m / reportEveryOf(tag)));
 };
-/** The tag's listening time at checks from the backup (check_s); a backup without it means the default. */
-export const checkSOf = (tag) => Number.isFinite(tag.extra?.check_s) ? tag.extra.check_s : CHECK_S_DEFAULT;
+/** The tag's listening time at checks: the newest report's check_s, else the backup's, else the default. */
+export const checkSOf = (tag) => {
+  for (let i = (tag.positions?.length ?? 0) - 1; i >= 0; i--) if (Number.isFinite(tag.positions[i].checkS)) return tag.positions[i].checkS;
+  return Number.isFinite(tag.extra?.check_s) ? tag.extra.check_s : CHECK_S_DEFAULT;
+};
 /** The app's idea of the normal report period (min): the wake-up interval times report_every, 60 when unknown. */
 export const reportPeriodMin = (tag) => (intervalMinOf(tag) ?? 60) * reportEveryOf(tag);
 /** What gaps.js needs to tell a lost report from a restart. */
@@ -146,7 +161,7 @@ export function gridOf(tag, g) {
   tag._grids ??= new Map();
   const key = g.n + ':' + g.t0 + ':' + im;
   if (!tag._grids.has(key)) tag._grids.set(key, slotOffsets(slotKey(ce, g.n), im * 60, Math.min(400, Math.floor(50 * 60 / im) + 2)));
-  return { n: g.n, t0: g.t0, intervalMin: im, checkS: checkSOf(tag), offsetsS: tag._grids.get(key), vias: g.vias ?? [] };
+  return { n: g.n, t0: g.t0, intervalMin: im, checkS: checkSOf(tag), offsetsS: tag._grids.get(key), vias: g.vias ?? [], viaN: g.viaN };
 }
 
 /** Every grid a command is sent on (the confirmed anchor and its candidates), IDLE only. */
@@ -174,24 +189,38 @@ export function silentAt(tag, now) {
   const acked = ack && ack.n === p.n && ack.live !== false;
   if (p.j === J_ROUTED) return base + (intervalMinOf(tag) ?? 60) * 60_000;
   if (p.j === J_NEAR || acked) {
+    // not ACKed by this browser: the hold the tag says it has left (hold_left_q, 15 min units)
+    if (!acked && p.holdLeftQ != null) return Math.max(base, (p.approxUntil ?? p.receivedAt) + p.holdLeftQ * 900_000 + periodMs + SILENT_MARGIN_MS);
     if (!ack) return base;
-    const hold = ack.hold ?? (guardOf(tag) ? 0 : HOLD_DEFAULT);
+    // the hold this browser wrote, else the one the tag reports (hold_cfg)
+    const hold = ack.hold ?? p.holdCfg ?? HOLD_DEFAULT;
     const hs = holdS(hold, periodMs / 1000);
     return hs == null ? base : Math.max(base, ack.at + hs * 1000 + periodMs + SILENT_MARGIN_MS);
   }
   return base;
 }
 
-/** The tag's listening slots: the confirmed grid of its anchor, while known with no unconfirmed candidates and in IDLE (else no time is shown). */
-export function checkPlan(tag, now = Date.now()) {
+/**
+ * Whether the browser may show its confirmed grid as the tag's exact schedule: known, no candidate, and the report the
+ * newest exact one announced not overdue by more than half an interval (a missed flood may have moved the anchor).
+ */
+export function claimsSchedule(tag, now = Date.now()) {
   const a = tag.anchor;
-  if (!a?.a || a.known === false || (a.cands?.length ?? 0) > 0 || modeNow(tag, now) !== 'IDLE') return null;
-  return gridOf(tag, a.a);
+  const p = [...(tag.positions ?? [])].reverse().find((q) => q.n === a?.lastN && q.approxUntil == null) ?? lastPos(tag);
+  if (!p) return false;
+  const nextInS = p.nextInS || intervalS(tag, p, now);
+  return anchorClaimsSchedule(a, p.receivedAt, nextInS, (intervalMinOf(tag) ?? 60) * 60, now);
 }
 
-/** "schedule not known": the browser has no grid it is sure of. */
+/** The tag's listening slots: the confirmed grid of its anchor, while it claims the schedule and in IDLE (else no time is shown). */
+export function checkPlan(tag, now = Date.now()) {
+  if (modeNow(tag, now) !== 'IDLE' || !claimsSchedule(tag, now)) return null;
+  return gridOf(tag, tag.anchor.a);
+}
+
+/** "schedule not known": the browser has no grid it is sure of (or its claim ran out). */
 export const scheduleUnknown = (tag, now = Date.now()) =>
-  !!lastPos(tag) && tag.chain?.canCommand && modeNow(tag, now) === 'IDLE' && (!tag.anchor?.a || tag.anchor.known === false || (tag.anchor.cands?.length ?? 0) > 0);
+  !!lastPos(tag) && tag.chain?.canCommand && modeNow(tag, now) === 'IDLE' && !claimsSchedule(tag, now);
 
 export function nextCheck(plan, now) {
   if (!plan) return null;

@@ -34,7 +34,7 @@ data class TagHealth(
 
 /** An advert of this tag the phone heard: "console" (its console window) or "here". */
 @Serializable
-data class BleSightRec(val at: Long, val kind: String, val rssi: Int, val info: Int = 0, val salt: String = "")
+data class BleSightRec(val at: Long, val kind: String, val rssi: Int, val info: Int = 0, val salt: String = "", val unasked: Boolean = false, val firstAt: Long = at)
 
 /** A boot of the tag: from a BOOT report (cause and resets when it had no fix) or inferred from a counter gap. */
 @Serializable

@@ -5,6 +5,7 @@ import app.nostrmesh.bridge.MeshLink
 import app.nostrmesh.bridge.Publisher
 import app.nostrmesh.bridge.Route
 import app.nostrmesh.bridge.TxResult
+import app.nostrmesh.libretag.Lt2
 import app.nostrmesh.nostr.NostrEvent
 import app.nostrmesh.nostr.hex
 import app.nostrmesh.nostr.sha256
@@ -59,7 +60,7 @@ fun keySource(seed: Int = 1000): () -> ByteArray {
  * they run with anchor lead 0, their hear() helpers post the owner's anchor just before the report, and
  * their entries are signed by the owner's sk_n ([ownerEntry]). The signed mailbox has its own tests.
  */
-fun BridgeConfig.legacyTiming() = copy(anchorLeadMs = 0)
+fun BridgeConfig.noAnchorLead() = copy(anchorLeadMs = 0)
 
 /** The tag of lt2.json (k0 = 00..1f): view and command chains, report tags, mailbox keys sk_n. */
 object Owner {
@@ -84,14 +85,14 @@ object Owner {
     fun view(e: Int) = views.getOrPut(e) { chain(hmac(k0, "LT2-view".toByteArray()), e) }
     fun cmd(e: Int) = cmds.getOrPut(e) { chain(hmac(k0, "LT2-cmd".toByteArray()), e) }
 
-    fun tag(n: Int, j: Int): String = hmac(view(n / 64), "LT2-x".toByteArray(), u32(n), byteArrayOf(j.toByte())).copyOf(4).hex()
+    fun tag(n: Int, j: Int): String = hmac(view(n / 64), "LT3-x".toByteArray(), u32(n), byteArrayOf(j.toByte())).copyOf(4).hex()
 
-    /** sk_n = HMAC(C_e(n), "LT2-mb" || u32(n)) mod N, 0 -> 1. */
+    /** sk_n = HMAC(C_e(n), "LT3-mb" || u32(n)) mod N, 0 -> 1. */
     fun sk(n: Int): ByteArray = skFromChain(cmd(n / 64), n)
 
     /** The same derivation from any chain key (from the view chain: what a view share could at best make). */
     fun skFromChain(chain: ByteArray, n: Int): ByteArray {
-        var v = java.math.BigInteger(1, hmac(chain, "LT2-mb".toByteArray(), u32(n))).mod(N)
+        var v = java.math.BigInteger(1, hmac(chain, "LT3-mb".toByteArray(), u32(n))).mod(N)
         if (v.signum() == 0) v = java.math.BigInteger.ONE
         val b = v.toByteArray()
         return if (b.size >= 32) b.copyOfRange(b.size - 32, b.size) else ByteArray(32 - b.size) + b
@@ -110,44 +111,44 @@ object Owner {
     /** The owner's anchor for report n (PROTOCOL.md 4.2). */
     fun anchor(n: Int, createdS: Long, sk: ByteArray? = null, extra: List<List<String>> = emptyList()): NostrEvent =
         NostrEvent.sign(sk ?: sk(n), createdS, 4244,
-            listOf(listOf("v", "2"), listOf("y", tag(n, 0)), listOf("y", tag(n, 1)),
+            listOf(listOf("v", "3"), listOf("y", tag(n, 0)), listOf("y", tag(n, 1)),
                 listOf("expiration", (createdS + 26 * 3600).toString())) + extra, "")
 }
 
 /**
- * A mailbox entry as the owner's app signs it: ["v", "2"] added, route "near" read as "flood" (format 1
- * ignored the route; binding routes are tested in MarketTest), signed with sk_n of its `via` or first `y`
- * unless [sk] is given (a stranger).
+ * A mailbox entry as the owner's app signs it: ["v", "3"] added when [tags0] has no `v`, and then route
+ * "near" read as "flood" (binding routes are tested in MarketTest), signed with sk_n of its `via` or first
+ * `y` unless [sk] is given (a stranger).
  */
 fun ownerEntry(createdS: Long, tags0: List<List<String>>, content: String, sk: ByteArray? = null): NostrEvent {
-    val legacy = tags0.none { it.size >= 2 && it[0] == "v" }
-    val tags = if (!legacy) tags0 else listOf(listOf("v", "2")) +
+    val bare = tags0.none { it.size >= 2 && it[0] == "v" }
+    val tags = if (!bare) tags0 else listOf(listOf("v", "3")) +
         tags0.map { if (it.size >= 2 && it[0] == "route" && it[1] == "near") listOf("route", "flood") else it }
     val ref = tags.firstOrNull { it.size >= 2 && it[0] == "via" }?.get(1) ?: tags.first { it.size >= 2 && it[0] == "y" }[1]
     val key = sk ?: Owner.nOf(ref)?.let { Owner.sk(it) } ?: Synth.skOf(ref) ?: testKey(50)
     return NostrEvent.sign(key, createdS, 4244, tags, content)
 }
 
-/** Before hearing a report of [Owner]: its anchor reaches the bridge (the tests with [legacyTiming]). */
+/** Before hearing a report of [Owner]: its anchor reaches the bridge (the tests with [noAnchorLead]). */
 suspend fun app.nostrmesh.bridge.Bridge.ownerAnchor(p: ByteArray, nowS: Long) {
-    if (p.size != 45) return
+    if (p.size != Lt2.REPORT_LEN) return
     val y = p.copyOf(4).hex()
     val n = Owner.nOf(y)
     val ev = when {
         n != null -> Owner.anchor(n, nowS - 10)
         Synth.skOf(y) != null -> NostrEvent.sign(Synth.skOf(y)!!, nowS - 10, 4244,
-            listOf(listOf("v", "2"), listOf("y", y), listOf("expiration", (nowS + 26 * 3600).toString())), "")
+            listOf(listOf("v", "3"), listOf("y", y), listOf("expiration", (nowS + 26 * 3600).toString())), "")
         else -> return
     }
     onRelayEvent(ev.toJson(), "wss://anchor")
 }
 
-/** The 4-byte commitment check's other side: c = SHA-256("LT2-mbc" || pk || P[0:4] || P[7:])[0:3]. */
+/** The commitment check's other side: c = SHA-256("LT3-mbc" || pk || P[0:4] || P[8:])[0:4]. */
 fun commitOf(pk: ByteArray, p: ByteArray): ByteArray =
-    sha256("LT2-mbc".toByteArray() + pk + p.copyOfRange(0, 4) + p.copyOfRange(7, p.size)).copyOf(3)
+    sha256("LT3-mbc".toByteArray() + pk + p.copyOfRange(0, 4) + p.copyOfRange(8, p.size)).copyOf(4)
 
 /**
- * Synthetic 45 B reports whose commitment fits a test key of their own (as if a tag had sealed them), for
+ * Synthetic 61 B reports whose commitment fits a test key of their own (as if a tag had sealed them), for
  * tests that need many reports: [report] registers the key, [ownerEntry] and [ownerAnchor] sign with it.
  */
 object Synth {
@@ -157,7 +158,7 @@ object Synth {
     fun skOf(tag: String): ByteArray? = synchronized(keys) { keys[tag] }
 
     fun report(i: Int): ByteArray {
-        val p = ByteArray(45) { (it * 13 + i).toByte() }.also { it[0] = i.toByte(); it[1] = (i shr 8).toByte() }
+        val p = ByteArray(Lt2.REPORT_LEN) { (it * 13 + i).toByte() }.also { it[0] = i.toByte(); it[1] = (i shr 8).toByte() }
         commitOf(NostrEvent.xonly(sk(i)), p).copyInto(p, 4)
         synchronized(keys) { keys[p.copyOf(4).hex()] = sk(i) }
         return p

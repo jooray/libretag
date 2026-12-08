@@ -10,7 +10,10 @@ class StateStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
     fun load(): BridgeState? = try {
-        if (file.exists()) json.decodeFromString(BridgeState.serializer(), file.readText()) else null
+        if (file.exists()) {
+            json.decodeFromString(BridgeState.serializer(), file.readText()).takeIf { it.v == BridgeState.VERSION }
+                ?: null.also { Log.w(TAG, "state of another version, starting empty") }
+        } else null
     } catch (e: Exception) {
         Log.w(TAG, "state unreadable, starting empty: ${e.message}")
         null

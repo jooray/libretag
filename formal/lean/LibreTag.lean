@@ -1,196 +1,838 @@
 /-
-  LibreTag LT2 / Quiet Mesh — Formal Protocol Specification & Safety Proofs (Lean 4)
+  LibreTag LT3 / Quiet Mesh: formal protocol model and machine-checked proofs (Lean 4)
+  Target release: firmware 0.11.0, app 0.17.0.
   SPDX-License-Identifier: MIT
 
-  Machine-checked proofs of core protocol invariants:
-    1. Flood Minimality & Hard 24 h IDLE Budget (<= 8 floods in any rolling 86400 s window)
-    2. Epistemic Schedule Soundness (negative counterexample on v0.16.3 + positive soundness of
-       honest candidate UI and explicit ACK ANCHOR bit)
-    3. Bridge Command Lifecycle Safety (P1.1 group-close, P1.2 retry dedupe, P1.3 done-claim proof,
-       P1.4 direct command overhearing)
-    4. Heltec Bounded-RAM Capacity & Priority-Eviction Preservation
+  The theorems are about the transition functions written below, not directly about the C, Kotlin,
+  Python or JavaScript sources. The executable model in formal/model/ binds the app's anchor rule to
+  host/src/libretag/quietmesh.py and runs adversarial scenarios against all actors; the shared vectors in
+  docs/vectors/ tie the implementations together.
+
+  Proven (0 sorry, standard axioms only):
+    1. Rolling 24 h IDLE flood budget: for any monotone sequence of wake-up times, every 24 h window of
+       the full trace holds at most 8 IDLE fallback floods (events and command answers are outside the
+       budget; the counter is in RAM and restarts at boot, PROTOCOL.md 2.5).
+    2. LT3 schedule soundness: the app's anchor state, computed only from the reports it receives
+       (anchor_delta, SCHED_MISMATCH, MUST_FLOOD, sched_cfg, copy kind), its own ACKs and its own clock,
+       never claims a grid the tag does not listen on. An inductive invariant over arbitrary traces with
+       dropped copies, ACKs and notes, any KEEP_ANCHOR policy and schedule changes (SET_IDLE or USB
+       console), plus counterexamples showing that the MUST_FLOOD candidate rule, the time limit on the
+       claim, and the ACK-note precondition are each needed.
+    3. Bridge command lifecycle (P1.1 unsent group close, P1.2 failed TX retry, P1.3 done-claim rejection,
+       P1.4 zero-hop overhearing).
+    4. Heltec bounded-RAM eviction (MB_CAP = 24): capacity bound, spam never evicts an owner entry, timed
+       entries never evict untimed owner entries.
 -/
 
 namespace LibreTag
 
-/-! ## 1. Flood Minimality & Rolling 24 h IDLE Budget -/
+/-! ## 1. Trace-Level Rolling 24 h IDLE Flood Budget -/
 
 def DAY_S : Nat := 86400
 def IDLE_FLOOD_BUDGET : Nat := 8
 
-/-- Prune timestamps older than 24 h relative to `now`. -/
+/-- A monotone sequence of wake-up timestamps starting at or after `lo`. -/
+def MonotoneFrom (lo : Nat) : List Nat → Prop
+  | [] => True
+  | t :: rest => lo ≤ t ∧ MonotoneFrom t rest
+
+/-- Every timestamp in `ts` is ≤ `hi`. -/
+def AllLe (ts : List Nat) (hi : Nat) : Prop :=
+  ∀ t, t ∈ ts → t ≤ hi
+
+/-- Count of emitted timestamps inside the rolling 24 h window ending at arbitrary time `T`. -/
+def windowCount (T : Nat) (emitted : List Nat) : Nat :=
+  (emitted.filter (fun t => decide (t ≤ T) && decide (T - t < DAY_S))).length
+
+/-- Trace-level budget property: for EVERY arbitrary wall-clock time `T`,
+    the rolling 24 h window `[T - 86400, T]` contains at most 8 emitted IDLE floods. -/
+def TraceWindowBound (emitted : List Nat) : Prop :=
+  ∀ T : Nat, windowCount T emitted ≤ IDLE_FLOOD_BUDGET
+
+/-- Tag flood-budget state tracking BOTH the tag's pruned sliding window (`active`)
+    AND the complete unpruned history (`emitted`) of all IDLE floods ever transmitted. -/
+structure BudgetTrace where
+  lastT : Nat
+  active : List Nat
+  emitted : List Nat
+  deriving DecidableEq, Repr
+
 def pruneWindow (now : Nat) (ts : List Nat) : List Nat :=
-  ts.filter (fun t => now - t < DAY_S)
+  ts.filter (fun t => decide (now - t < DAY_S))
 
-/-- Record an IDLE fallback flood only when the rolling 24 h window has room (< 8). -/
-def tryIdleFlood (now : Nat) (ts : List Nat) : (Bool × List Nat) :=
-  let active := pruneWindow now ts
-  if active.length < IDLE_FLOOD_BUDGET then
-    (true, now :: active)
+def stepIdleFlood (s : BudgetTrace) (now : Nat) : (Bool × BudgetTrace) :=
+  let active' := pruneWindow now s.active
+  if active'.length < IDLE_FLOOD_BUDGET then
+    (true, { lastT := now, active := now :: active', emitted := now :: s.emitted })
   else
-    (false, active)
+    (false, { lastT := now, active := active', emitted := s.emitted })
 
-/-- Theorem 1a (Hard IDLE Flood Budget):
-    Every step of `tryIdleFlood` preserves the invariant `length <= 8` unconditionally,
-    for ALL timestamps `now` and ALL prior histories `ts`. -/
-theorem tryIdleFlood_respects_budget (now : Nat) (ts : List Nat)
-    (h : ts.length ≤ IDLE_FLOOD_BUDGET) :
-    (tryIdleFlood now ts).2.length ≤ IDLE_FLOOD_BUDGET := by
-  simp only [tryIdleFlood]
+def runBudgetTrace (nows : List Nat) (s : BudgetTrace) : BudgetTrace :=
+  nows.foldl (fun acc now => (stepIdleFlood acc now).2) s
+
+theorem length_filter_imp {α : Type} (p q : α → Bool) (xs : List α)
+    (h : ∀ x, x ∈ xs → p x = true → q x = true) :
+    (xs.filter p).length ≤ (xs.filter q).length := by
+  induction xs with
+  | nil => simp
+  | cons x rest ih =>
+    have hrest : ∀ y, y ∈ rest → p y = true → q y = true :=
+      fun y hy => h y (List.Mem.tail _ hy)
+    have hrec := ih hrest
+    simp only [List.filter_cons]
+    cases hp : p x with
+    | false =>
+      cases hq : q x <;> simp <;> omega
+    | true =>
+      have hq : q x = true := h x (List.Mem.head _) hp
+      simp [hq]
+      omega
+
+theorem filter_filter_eq {α : Type} (p q : α → Bool) (xs : List α) :
+    (xs.filter p).filter q = xs.filter (fun x => p x && q x) := by
+  induction xs with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.filter_cons]
+    cases hp : p x with
+    | false => simp [ih]
+    | true =>
+      cases hq : q x with
+      | false => simp [hq, ih]
+      | true => simp [hq, ih]
+
+theorem filter_congr_mem {α : Type} (p q : α → Bool) (xs : List α)
+    (h : ∀ x, x ∈ xs → p x = q x) :
+    xs.filter p = xs.filter q := by
+  induction xs with
+  | nil => simp
+  | cons x rest ih =>
+    have hx := h x (List.Mem.head _)
+    have hrest := ih (fun y hy => h y (List.Mem.tail _ hy))
+    simp only [List.filter_cons, hx, hrest]
+
+/-- Inductive invariant linking the tag's pruned `active` list to the complete unpruned `emitted` trace. -/
+structure BudgetInv (s : BudgetTrace) : Prop where
+  allLe : AllLe s.emitted s.lastT
+  sync : s.active = s.emitted.filter (fun t => decide (s.lastT - t < DAY_S))
+  bound : TraceWindowBound s.emitted
+
+/-- Theorem 1a (Single-Step Trace Window Preservation):
+    For ANY monotone step `now ≥ s.lastT`, `stepIdleFlood` preserves ALL THREE invariants:
+    timestamps stay ≤ `now`, `active` stays exact, and EVERY 24 h window `[T - 86400, T]`
+    in the unpruned trace `emitted` has length ≤ 8. -/
+theorem stepIdleFlood_preserves_inv (s : BudgetTrace) (now : Nat)
+    (hinv : BudgetInv s) (hmono : s.lastT ≤ now) :
+    BudgetInv (stepIdleFlood s now).2 := by
+  have hprune : pruneWindow now s.active = s.emitted.filter (fun t => decide (now - t < DAY_S)) := by
+    unfold pruneWindow
+    rw [hinv.sync, filter_filter_eq]
+    apply filter_congr_mem
+    intro t ht
+    have htle : t ≤ s.lastT := hinv.allLe t ht
+    by_cases hnow : now - t < DAY_S
+    · have hlast : s.lastT - t < DAY_S := by omega
+      simp [hnow, hlast]
+    · simp [hnow]
+  simp only [stepIdleFlood]
   split
   · rename_i hlt
-    simp only [List.length_cons]
-    omega
-  · rename_i hge
-    simp only []
-    have hfilt : (pruneWindow now ts).length ≤ ts.length := List.length_filter_le _ _
-    omega
+    refine ⟨?_, ?_, ?_⟩
+    · intro t ht
+      cases ht with
+      | head => exact Nat.le_refl now
+      | tail _ hmem => exact Nat.le_trans (hinv.allLe t hmem) hmono
+    · have h0 : decide (0 < DAY_S) = true := by decide
+      simp only [List.filter_cons, Nat.sub_self, h0, ↓reduceIte, hprune]
+    · intro T
+      unfold windowCount
+      simp only [List.filter_cons]
+      by_cases hT : now ≤ T ∧ T - now < DAY_S
+      · have hcond : (decide (now ≤ T) && decide (T - now < DAY_S)) = true := by
+          simp [hT.1, hT.2]
+        simp only [hcond, ↓reduceIte, List.length_cons]
+        have hsub :
+            (s.emitted.filter (fun t => decide (t ≤ T) && decide (T - t < DAY_S))).length ≤
+            (s.emitted.filter (fun t => decide (now - t < DAY_S))).length := by
+          apply length_filter_imp
+          intro t ht hpred
+          have htle : t ≤ s.lastT := hinv.allLe t ht
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hpred
+          simp only [decide_eq_true_eq]
+          omega
+        rw [hprune] at hlt
+        omega
+      · have hcond : (decide (now ≤ T) && decide (T - now < DAY_S)) = false := by
+          by_cases h1 : now ≤ T
+          · have h2 : ¬(T - now < DAY_S) := fun hh => hT ⟨h1, hh⟩
+            simp [h1, h2]
+          · simp [h1]
+        simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+        exact hinv.bound T
+  · refine ⟨?_, ?_, hinv.bound⟩
+    · intro t ht
+      exact Nat.le_trans (hinv.allLe t ht) hmono
+    · exact hprune
 
-/-- Multi-step flood budget: across ANY arbitrary sequence of wake-up timestamps,
-    the rolling 24 h IDLE flood list never exceeds 8 entries. -/
-def runIdleFloodAttempts (nows : List Nat) (ts : List Nat) : List Nat :=
-  nows.foldl (fun acc now => (tryIdleFlood now acc).2) ts
-
-theorem runIdleFloodAttempts_budget (nows : List Nat) (ts : List Nat)
-    (h : ts.length ≤ IDLE_FLOOD_BUDGET) :
-    (runIdleFloodAttempts nows ts).length ≤ IDLE_FLOOD_BUDGET := by
-  induction nows generalizing ts with
-  | nil => exact h
+theorem runBudgetTrace_preserves_inv (nows : List Nat) (s : BudgetTrace)
+    (hinv : BudgetInv s) (hmono : MonotoneFrom s.lastT nows) :
+    BudgetInv (runBudgetTrace nows s) := by
+  induction nows generalizing s with
+  | nil => exact hinv
   | cons now rest ih =>
-    simp only [runIdleFloodAttempts, List.foldl_cons]
-    exact ih (tryIdleFlood now ts).2 (tryIdleFlood_respects_budget now ts h)
+    simp only [runBudgetTrace, List.foldl_cons]
+    have hstep := stepIdleFlood_preserves_inv s now hinv hmono.1
+    have hlast : (stepIdleFlood s now).2.lastT = now := by
+      simp only [stepIdleFlood]; split <;> rfl
+    apply ih (stepIdleFlood s now).2 hstep
+    rw [hlast]
+    exact hmono.2
 
-/-- Steady-state NEAR wakeup decision: when link is NEAR, stationary (`moved = false`),
-    within hold (`holdOut = false`), and no emergency event (`isEvent = false`),
-    the tag emits copy 9 (zero-hop hello) and 0 floods. -/
-inductive LinkMode where | FAR | NEAR | ROUTED deriving DecidableEq, Repr
+/-- Theorem 1b (Multi-Step Trace-Level Rolling 24 h IDLE Flood Budget):
+    Starting from an empty budget at any time `t0`, for ANY monotone sequence of wake-up
+    timestamps `nows` and ANY arbitrary wall-clock time `T : Nat`, the number of IDLE
+    fallback floods emitted in `[T - 86400, T]` NEVER exceeds 8. -/
+theorem runBudgetTrace_windowBound (t0 : Nat) (nows : List Nat) (hmono : MonotoneFrom t0 nows) :
+    TraceWindowBound (runBudgetTrace nows { lastT := t0, active := [], emitted := [] }).emitted := by
+  have h0 : BudgetInv { lastT := t0, active := [], emitted := [] } :=
+    { allLe := fun _ h => nomatch h
+      sync := rfl
+      bound := fun _ => by simp [windowCount, IDLE_FLOOD_BUDGET] }
+  exact (runBudgetTrace_preserves_inv nows { lastT := t0, active := [], emitted := [] } h0 hmono).bound
 
-structure SteadyTag where
-  link : LinkMode
-  floods : Nat
+
+/-! ## 2. LT3 schedule soundness: an oracle-free app over arbitrary traces with drops
+
+  The app's anchor state is computed only from what it observes: the reports it receives
+  (`anchor_delta`, `SCHED_MISMATCH`, `MUST_FLOOD`, `sched_cfg`, copy kind) and its own ACKs. It never reads the
+  tag's state. The theorem says that whenever the app claims an exact schedule, the tag listens on that grid.
+
+  Abstraction: a grid is `(n, cfg)`, the anchor report and the schedule configuration (`interval_min`,
+  `report_every`) it runs. Its `t0` is the first transmission time of report `n`, which tag and app agree on up
+  to the early window `e` and the guard of PROTOCOL.md 2.6 (checked with real times by the executable model).
+  Time is counted in slots (`tick`). The app's `due` is the slot of the next report announced by `next_in` in
+  the last report it received; `since` counts slots since then. The app's own clock gives both.
+
+  The tag's ghost counter `lag` counts anchor moves the app has had no sign of: floods whose every copy it
+  missed, and which no report it received announced (`MUST_FLOOD`). It is never read by the app. -/
+
+namespace LT3
+
+def DELTA_STALE : Nat := 65535
+def SEEN_KEEP : Nat := 64
+def PREV_GRID_SLOTS : Nat := 3
+
+/-- A schedule grid: anchor report `n` and the schedule configuration `cfg` it runs. -/
+structure Grid where
+  n : Nat
+  cfg : Nat
   deriving DecidableEq, Repr
 
-def steadyNearWakeup (s : SteadyTag) (moved holdOut isEvent ackArrived : Bool) : SteadyTag :=
-  let mustFlood := isEvent || holdOut || (s.link == LinkMode.FAR && moved)
-  if s.link == LinkMode.NEAR && !mustFlood then
-    -- Copy 9 hello only; if ACK arrives, stays NEAR with 0 floods
-    { s with link := if ackArrived then LinkMode.NEAR else s.link }
-  else
-    { s with floods := s.floods + 1 }
-
-/-- Theorem 1b (Steady-State NEAR Zero Floods):
-    Over ANY number `k` of steady-state NEAR wake-ups (stationary, within hold, no emergency event),
-    total MeshCore floods remain strictly 0. -/
-def runSteadyNear (k : Nat) (s : SteadyTag) : SteadyTag :=
-  match k with
-  | 0 => s
-  | k' + 1 => runSteadyNear k' (steadyNearWakeup s false false false true)
-
-theorem steady_near_zero_floods (k : Nat) :
-    (runSteadyNear k { link := LinkMode.NEAR, floods := 0 }).floods = 0 := by
-  induction k with
-  | zero => rfl
-  | succ k' ih =>
-    simp only [runSteadyNear, steadyNearWakeup]
-    exact ih
-
-
-/-! ## 2. Epistemic Schedule Soundness (v0.16.3 Counterexample vs Improved Protocol) -/
-
-structure TagAnchorState where
-  anchor : Nat
-  prev : Option Nat
-  prevSlotsLeft : Nat
+/-- The tag (main_tracker.cpp, quietmesh.TagSchedule). `lag` is a ghost variable for the proof only. -/
+structure Tag where
+  anchor : Option Grid
+  prev : Option Grid
+  prevLeft : Nat
+  cfg : Nat
+  lastN : Nat
+  lag : Nat
   deriving DecidableEq, Repr
 
-def TagAnchorState.isActive (t : TagAnchorState) (g : Nat) : Prop :=
-  t.anchor = g ∨ (t.prev = some g ∧ t.prevSlotsLeft > 0)
+/-- The tag listens on `g`: its anchor grid, or the previous grid while its slots last. -/
+def Tag.isActive (t : Tag) (g : Grid) : Prop :=
+  t.anchor = some g ∨ (t.prev = some g ∧ 0 < t.prevLeft)
 
-structure AppAnchorState where
-  a : Option Nat
-  cands : List Nat
+instance (t : Tag) (g : Grid) : Decidable (t.isActive g) := by
+  unfold Tag.isActive; infer_instance
+
+/-- `anchor_delta` of report `n` (lt_sched_anchor_delta_for): 0 no anchor, else `n - n_a`, 65535 stale. -/
+def Tag.delta (t : Tag) (n : Nat) : Nat :=
+  match t.anchor with
+  | none => 0
+  | some a => if n ≤ a.n then 0 else min (n - a.n) DELTA_STALE
+
+/-- `SCHED_MISMATCH` (main_tracker.cpp sched_mismatch): the anchor grid runs another schedule than cfg. -/
+def Tag.mismatch (t : Tag) : Bool :=
+  match t.anchor with
+  | none => false
+  | some a => a.cfg != t.cfg
+
+/-- The app: quietmesh.AppAnchor (`a`, at most one candidate, `known`, `last_n`, `seen`) plus its clock. -/
+structure App where
+  a : Option Grid
+  cand : Option Grid
   known : Bool
+  lastN : Nat
+  seen : List Nat
+  since : Nat
+  due : Nat
   deriving DecidableEq, Repr
 
-/-- v0.16.3 UI schedule display: shows `a` whenever `known = true` (ignoring non-empty `cands`!). -/
-def AppAnchorState.showsV0163 (app : AppAnchorState) : Option Nat :=
-  if app.known then app.a else none
+def hasN (o : Option Grid) (m : Nat) : Bool :=
+  match o with
+  | some g => g.n == m
+  | none => false
 
-/-- Improved UI schedule display (`honest_candidates_ui`): only claims exact single-grid
-    knowledge when `known = true` AND there are no unconfirmed candidate grids (`cands = []`). -/
-def AppAnchorState.showsHonest (app : AppAnchorState) : Option Nat :=
-  if app.known && app.cands.isEmpty then app.a else none
+/-- `AppAnchor.on_report`, first sighting of report `n` (`n > last_n`). -/
+def App.first (app : App) (n : Nat) (flood : Bool) (delta : Nat) (mm : Bool) (cfg : Nat)
+    (live : Bool) (due : Nat) : App :=
+  let seen' := (n :: app.seen).filter (fun k => decide (n ≤ k + SEEN_KEEP))
+  if flood then
+    { a := some ⟨n, cfg⟩, cand := none, known := true, lastN := n, seen := seen', since := 0, due := due }
+  else
+    let res : Option Grid :=
+      if mm || delta == 0 || decide (DELTA_STALE ≤ delta) then none
+      else if hasN app.a (n - delta) || hasN app.cand (n - delta) || seen'.contains (n - delta) then
+        some ⟨n - delta, cfg⟩
+      else none
+    { a := res, cand := (if live && !hasN res n then some ⟨n, cfg⟩ else none), known := res.isSome,
+      lastN := n, seen := seen', since := 0, due := due }
 
-/-- Live ACK step with `reanchor` flag:
-    - In v0.16.3, `reanchor` is always `true`.
-    - In `improved-v2-anchor-bit` (PROTOCOL.md 3.3, firmware 0.10.7+), wire bit 6 (`KEEP_ANCHOR = 0x40`)
-      uses inverted polarity for backward compatibility (`1 = keep existing anchor / reanchor = false`,
-      `0 = legacy re-anchor / reanchor = true`), set to `KEEP_ANCHOR = 1` on routine hellos. -/
-def stepLiveAck (t : TagAnchorState) (app : AppAnchorState) (n : Nat)
-    (reanchor ackDelivered : Bool) : (TagAnchorState × AppAnchorState) :=
-  let t' :=
-    if reanchor && ackDelivered then
-      { anchor := n, prev := none, prevSlotsLeft := 0 }
-    else
-      t
-  let app' :=
-    if reanchor then
-      if app.cands.length ≥ 2 then
-        { app with known := false }
-      else
-        { app with cands := app.cands ++ [n] }
-    else
-      app
-  (t', app')
+/-- `AppAnchor.on_report`, a further copy of the newest report (`n = last_n`). -/
+def App.again (app : App) (n : Nat) (flood : Bool) (cfg : Nat) (live : Bool) : App :=
+  if flood then
+    { app with a := (if hasN app.a n then app.a else some ⟨n, cfg⟩), cand := none, known := true }
+  else if live && !hasN app.cand n && !hasN app.a n then
+    { app with cand := some ⟨n, cfg⟩ }
+  else app
 
-/-- Theorem 2a (Machine-Checked Counterexample on Current v0.16.3):
-    Starting from a 100% synchronized state (tag & app both on grid 10), a single NORMAL happy-path
-    live ACK for hello `n = 11` (`reanchor = true, ackDelivered = true`) produces a state where
-    v0.16.3 claims exact schedule on grid 10 (`showsV0163 = some 10`), yet grid 10 is DEAD on the tag! -/
-theorem v0163_happy_path_epistemic_violation :
-    let t0 : TagAnchorState := { anchor := 10, prev := none, prevSlotsLeft := 0 }
-    let a0 : AppAnchorState := { a := some 10, cands := [], known := true }
-    let (t1, a1) := stepLiveAck t0 a0 11 true true
-    a1.showsV0163 = some 10 ∧ ¬ t1.isActive 10 := by
-  simp [stepLiveAck, AppAnchorState.showsV0163, TagAnchorState.isActive]
+/-- `AppAnchor.on_report` (quietmesh.py, LT3): older reports are history only. -/
+def App.onReport (app : App) (n : Nat) (flood : Bool) (delta : Nat) (mm : Bool) (cfg : Nat)
+    (live : Bool) (due : Nat) : App :=
+  if n < app.lastN then app
+  else if n = app.lastN then app.again n flood cfg live
+  else app.first n flood delta mm cfg live due
 
-/-- Epistemic Schedule Soundness predicate:
-    Whenever `showsHonest = some g`, grid `g` MUST be actively listened on by the tag. -/
-def EpistemicSound (t : TagAnchorState) (app : AppAnchorState) : Prop :=
-  ∀ g, app.showsHonest = some g → t.isActive g
+/-- What the UI claims as the exact schedule: `A` while known, no candidate pending, and the announced next
+    report not yet overdue by a full slot (`since ≤ due`). -/
+def App.claims (app : App) : Option Grid :=
+  if app.known && app.cand.isNone && decide (app.since ≤ app.due) then app.a else none
 
-/-- Theorem 2b (Soundness of Honest Candidates + Explicit ACK ANCHOR Bit):
-    Starting from ANY epistemically sound state, `stepLiveAck` preserves `EpistemicSound`
-    for ALL `n`, ALL `reanchor ∈ {false, true}`, and BOTH `ackDelivered ∈ {false, true}`!
-    - When `reanchor = false` (routine hello): Tag anchor is UNCHANGED and App keeps exact known grid!
-    - When `reanchor = true` (explicit re-anchor): App adds `n` to `cands`, so `showsHonest = none`
-      until `SYNC` settles it (never displays a dead grid!). -/
-theorem honest_live_ack_preserves_soundness
-    (t : TagAnchorState) (app : AppAnchorState) (n : Nat) (reanchor ackDelivered : Bool)
-    (hsound : EpistemicSound t app) :
-    let (t', app') := stepLiveAck t app n reanchor ackDelivered
-    EpistemicSound t' app' := by
-  cases reanchor with
-  | false =>
-    simp only [stepLiveAck, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-    exact hsound
+/-- One report of the tag and what happens in its listen window. Every field is chosen by the
+    environment (radio, relays, other controllers, the app's own choices); `Rep.valid` restricts them. -/
+structure Rep where
+  n : Nat
+  floodFirst : Bool   -- the first copy is a flood (FAR tag); else a hello or routed copy
+  mf : Bool           -- MUST_FLOOD on the hello or routed copy
+  obs : Bool          -- the app received the first copy (live)
+  ackSent : Bool      -- the app sent a live ACK
+  keep : Bool         -- ... with KEEP_ANCHOR (any policy: the theorem does not depend on it)
+  ackOk : Bool        -- the ACK reached the tag
+  foreign : Bool      -- another controller's re-anchoring ACK reached the tag first; its bridge note reached the app
+  floodObs : Bool     -- the app received a flood copy of the report (when the tag flooded)
+  due : Nat           -- next_in of this report, in slots
+  deriving DecidableEq, Repr
+
+/-- The tag floods report `r.n`: its first copy is a flood, or MUST_FLOOD and no ACK in the window. -/
+def tagFloods (r : Rep) : Bool :=
+  r.floodFirst || (r.mf && !r.foreign && !r.ackOk)
+
+/-- TagSchedule.on_flood_sent: the anchor moves to `n`, the old anchor stays 3 slots as `prev`. -/
+def Tag.flood (t : Tag) (n : Nat) : Tag :=
+  match t.anchor with
+  | some a => { t with anchor := some ⟨n, t.cfg⟩, prev := some a, prevLeft := PREV_GRID_SLOTS }
+  | none => { t with anchor := some ⟨n, t.cfg⟩ }
+
+/-- An ACK in the window of report `n` that re-anchors (TagSchedule.on_window_ack): anchor `n`, no `prev`. -/
+def Tag.reanchor (t : Tag) (n : Nat) : Tag :=
+  { t with anchor := some ⟨n, t.cfg⟩, prev := none, prevLeft := 0 }
+
+/-- The tag's side of a report (main_tracker.cpp): flood, ACK with or without KEEP_ANCHOR (honoured only on
+    a valid anchor whose grid matches cfg), a foreign ACK, or nothing. -/
+def Tag.report (t : Tag) (r : Rep) : Tag :=
+  let t0 := { t with lastN := r.n }
+  if r.floodFirst then
+    let t1 := t0.flood r.n
+    if r.foreign || (r.ackOk && !r.keep) then { t1 with prev := none, prevLeft := 0 } else t1
+  else if r.foreign then t0.reanchor r.n
+  else if r.ackOk then
+    (if r.keep && t.anchor.isSome && !t.mismatch then t0 else t0.reanchor r.n)
+  else if r.mf then t0.flood r.n
+  else t0
+
+/-- The app's side of a report: the PWA/Android call sequence (on_report, then on_report again with
+    live_ack for a candidate, then the flood copy if it comes). `mfRule`: MUST_FLOOD makes `n` a candidate.
+    A note naming another controller's ACK makes `n` a candidate when our own ACK was KEEP_ANCHOR. -/
+def App.report (mfRule : Bool) (t : Tag) (app : App) (r : Rep) : App :=
+  let d := t.delta r.n
+  let mm := t.mismatch
+  let c := t.cfg
+  if r.obs then
+    let a1 := app.onReport r.n r.floodFirst d mm c false r.due
+    let live := !r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.keep))
+    let a2 := if live then a1.onReport r.n false d mm c true r.due else a1
+    if tagFloods r && !r.floodFirst && r.floodObs then a2.onReport r.n true d mm c false r.due else a2
+  else if tagFloods r && r.floodObs then app.onReport r.n true d mm c false r.due
+  else app
+
+/-- The ghost `lag`: reset by any report the app received; one more for a flood it missed entirely. -/
+def nextLag (t : Tag) (r : Rep) : Nat :=
+  if r.obs || (tagFloods r && r.floodObs) then 0
+  else if tagFloods r then t.lag + 1 else t.lag
+
+inductive Step where
+  | report (r : Rep)
+  /-- A slot passes: the previous grid loses a slot; the app's clock moves on. -/
+  | tick
+  /-- The tag's schedule configuration changes: SET_IDLE, or an unannounced USB console edit. -/
+  | cfgChange (c : Nat)
+  deriving DecidableEq, Repr
+
+def step (mfRule : Bool) (s : Tag × App) : Step → Tag × App
+  | .report r => ({ s.1.report r with lag := nextLag s.1 r }, App.report mfRule s.1 s.2 r)
+  | .tick => ({ s.1 with prevLeft := s.1.prevLeft - 1 }, { s.2 with since := s.2.since + 1 })
+  | .cfgChange c => ({ s.1 with cfg := c }, s.2)
+
+/-- What the environment may do. Report counters grow; the app ACKs only what it received; a foreign ACK is
+    covered when the app ACKed the report itself and got the bridge's note. A flood the app misses entirely is
+    no earlier than the next report the app was told of, and such floods are at least one slot apart. -/
+def Step.valid (t : Tag) (app : App) : Step → Prop
+  | .report r =>
+      t.lastN < r.n ∧ (r.ackSent = true → r.obs = true) ∧ (r.ackOk = true → r.ackSent = true) ∧
+      (r.foreign = true → r.obs = true ∧ r.ackSent = true) ∧
+      (tagFloods r = true → r.obs = false → r.floodObs = false → t.lag + app.due ≤ app.since)
+  | _ => True
+
+def run (mfRule : Bool) (s : Tag × App) (acts : List Step) : Tag × App :=
+  acts.foldl (step mfRule) s
+
+def ValidRun (mfRule : Bool) : (Tag × App) → List Step → Prop
+  | _, [] => True
+  | s, act :: rest => act.valid s.1 s.2 ∧ ValidRun mfRule (step mfRule s act) rest
+
+/-- The inductive invariant. With no unseen move the app's grid is the tag's anchor; with one, it is the
+    tag's previous grid and that grid has slots left until the app's claim expires. -/
+structure Inv (t : Tag) (app : App) : Prop where
+  lastN : app.lastN ≤ t.lastN
+  lagDue : 1 ≤ t.lag → app.due + t.lag ≤ app.since + 1
+  exact : ∀ g, app.known = true → app.cand = none → app.a = some g → t.lag = 0 → t.anchor = some g
+  prevOk : ∀ g, app.known = true → app.cand = none → app.a = some g → t.lag = 1 →
+    t.prev = some g ∧ app.due + PREV_GRID_SLOTS ≤ t.prevLeft + app.since
+
+/-! ### Lemmas about the app's report handling -/
+
+@[simp] theorem hasN_none (m : Nat) : hasN none m = false := rfl
+
+theorem onReport_first (app : App) (n : Nat) (fl : Bool) (d : Nat) (mm : Bool) (c : Nat) (lv : Bool)
+    (due : Nat) (h : app.lastN < n) :
+    app.onReport n fl d mm c lv due = app.first n fl d mm c lv due := by
+  unfold App.onReport
+  have h1 : ¬ n < app.lastN := by omega
+  have h2 : ¬ n = app.lastN := by omega
+  simp [h1, h2]
+
+theorem onReport_again (app : App) (n : Nat) (fl : Bool) (d : Nat) (mm : Bool) (c : Nat) (lv : Bool)
+    (due : Nat) (h : app.lastN = n) :
+    app.onReport n fl d mm c lv due = app.again n fl c lv := by
+  unfold App.onReport
+  subst h
+  simp
+
+@[simp] theorem first_lastN (app : App) (n : Nat) (fl : Bool) (d : Nat) (mm : Bool) (c : Nat) (lv : Bool)
+    (due : Nat) : (app.first n fl d mm c lv due).lastN = n := by
+  unfold App.first; cases fl <;> simp
+
+@[simp] theorem again_lastN (app : App) (n : Nat) (fl : Bool) (c : Nat) (lv : Bool) :
+    (app.again n fl c lv).lastN = app.lastN := by
+  unfold App.again; split <;> (try split) <;> rfl
+
+@[simp] theorem first_flood_a (app : App) (n d : Nat) (mm : Bool) (c : Nat) (lv : Bool) (due : Nat) :
+    (app.first n true d mm c lv due).a = some ⟨n, c⟩ := by simp [App.first]
+
+@[simp] theorem first_flood_cand (app : App) (n d : Nat) (mm : Bool) (c : Nat) (lv : Bool) (due : Nat) :
+    (app.first n true d mm c lv due).cand = none := by simp [App.first]
+
+@[simp] theorem first_flood_known (app : App) (n d : Nat) (mm : Bool) (c : Nat) (lv : Bool) (due : Nat) :
+    (app.first n true d mm c lv due).known = true := by simp [App.first]
+
+@[simp] theorem first_cheap_cand (app : App) (n d : Nat) (mm : Bool) (c : Nat) (due : Nat) :
+    (app.first n false d mm c false due).cand = none := by simp [App.first]
+
+@[simp] theorem again_flood_cand (app : App) (n c : Nat) (lv : Bool) :
+    (app.again n true c lv).cand = none := by simp [App.again]
+
+@[simp] theorem again_flood_known (app : App) (n c : Nat) (lv : Bool) :
+    (app.again n true c lv).known = true := by simp [App.again]
+
+theorem again_flood_a (app : App) (n c : Nat) (lv : Bool) (hno : hasN app.a n = false) :
+    (app.again n true c lv).a = some ⟨n, c⟩ := by
+  simp [App.again, hno]
+
+theorem again_live (app : App) (n c : Nat) (hno : hasN app.a n = false) (hc : app.cand = none) :
+    app.again n false c true = { app with cand := some ⟨n, c⟩ } := by
+  simp [App.again, hno, hc]
+
+/-- A hello or routed copy seen first resolves `A` only to a report before `n`. -/
+theorem first_cheap_a_lt (app : App) (n d : Nat) (mm : Bool) (c : Nat) (lv : Bool) (due : Nat) (g : Grid)
+    (hn : 0 < n) (h : (app.first n false d mm c lv due).a = some g) : g.n < n := by
+  unfold App.first at h
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · simp at h
+  · rename_i hc
+    split at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      have hd : d ≠ 0 := by
+        intro h0; apply hc; simp [h0]
+      show n - d < n
+      omega
+    · simp at h
+
+theorem first_cheap_noN (app : App) (n d : Nat) (mm : Bool) (c : Nat) (lv : Bool) (due : Nat)
+    (hn : 0 < n) : hasN (app.first n false d mm c lv due).a n = false := by
+  cases h : (app.first n false d mm c lv due).a with
+  | none => rfl
+  | some g =>
+    have := first_cheap_a_lt app n d mm c lv due g hn h
+    simp only [hasN, beq_eq_false_iff_ne, ne_eq]
+    omega
+
+/-- The heart of LT3: a resolved `A` from a hello or routed copy is exactly the tag's anchor. -/
+theorem first_cheap_exact (app : App) (t : Tag) (n : Nat) (lv : Bool) (due : Nat) (g : Grid)
+    (h : (app.first n false (t.delta n) t.mismatch t.cfg lv due).a = some g) :
+    t.anchor = some g ∧ t.mismatch = false := by
+  unfold App.first at h
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · simp at h
+  · rename_i hc
+    split at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hc
+      obtain ⟨⟨hmm, hd0⟩, hst⟩ := hc
+      unfold Tag.delta at hd0 hst ⊢
+      unfold Tag.mismatch at hmm
+      cases ha : t.anchor with
+      | none => simp [ha] at hd0
+      | some a =>
+        simp only [ha] at hd0 hst hmm ⊢
+        have hle : ¬ n ≤ a.n := by intro hh; simp [hh] at hd0
+        simp only [hle, ↓reduceIte] at hd0 hst ⊢
+        have hmin : min (n - a.n) DELTA_STALE = n - a.n := by
+          unfold DELTA_STALE at hst ⊢; omega
+        rw [hmin]
+        have hcfg : a.cfg = t.cfg := by simpa using hmm
+        refine ⟨?_, by simp [Tag.mismatch, ha, hcfg]⟩
+        have hn : n - (n - a.n) = a.n := by omega
+        rw [hn, ← hcfg]
+    · simp at h
+
+/-! ### Lemmas about the tag -/
+
+@[simp] theorem flood_anchor (t : Tag) (n : Nat) : (t.flood n).anchor = some ⟨n, t.cfg⟩ := by
+  unfold Tag.flood; cases t.anchor <;> rfl
+
+@[simp] theorem flood_lastN (t : Tag) (n : Nat) : (t.flood n).lastN = t.lastN := by
+  unfold Tag.flood; cases t.anchor <;> rfl
+
+theorem flood_prev (t : Tag) (n : Nat) (a : Grid) (h : t.anchor = some a) :
+    (t.flood n).prev = some a ∧ (t.flood n).prevLeft = PREV_GRID_SLOTS := by
+  unfold Tag.flood; rw [h]; exact ⟨rfl, rfl⟩
+
+@[simp] theorem reanchor_anchor (t : Tag) (n : Nat) : (t.reanchor n).anchor = some ⟨n, t.cfg⟩ := rfl
+
+@[simp] theorem reanchor_lastN (t : Tag) (n : Nat) : (t.reanchor n).lastN = t.lastN := rfl
+
+theorem tag_report_lastN (t : Tag) (r : Rep) : (t.report r).lastN = r.n := by
+  unfold Tag.report
+  cases r.floodFirst <;> cases r.foreign <;> cases r.ackOk <;> cases r.keep <;> cases r.mf <;>
+    simp <;> split <;> simp
+
+/-! ### Preservation -/
+
+theorem tick_preserves (t : Tag) (app : App) (h : Inv t app) :
+    Inv { t with prevLeft := t.prevLeft - 1 } { app with since := app.since + 1 } := by
+  refine ⟨h.lastN, ?_, ?_, ?_⟩
+  · intro hl; have := h.lagDue hl; simp only at this ⊢; omega
+  · intro g hk hc ha hl; exact h.exact g hk hc ha hl
+  · intro g hk hc ha hl
+    obtain ⟨hp, hs⟩ := h.prevOk g hk hc ha hl
+    refine ⟨hp, ?_⟩
+    simp only at hs ⊢
+    omega
+
+theorem cfg_preserves (t : Tag) (app : App) (c : Nat) (h : Inv t app) :
+    Inv { t with cfg := c } app :=
+  ⟨h.lastN, h.lagDue, h.exact, h.prevOk⟩
+
+/-- The app's handling of a report it received, written out: first sighting, the candidate, the flood copy. -/
+theorem report_obs_eq (mfRule : Bool) (t : Tag) (app : App) (r : Rep) (hobs : r.obs = true)
+    (hlt : app.lastN < r.n) :
+    App.report mfRule t app r =
+      (let a1 := app.first r.n r.floodFirst (t.delta r.n) t.mismatch t.cfg false r.due
+       let a2 := if (!r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.keep)))
+         then a1.again r.n false t.cfg true else a1
+       if tagFloods r && !r.floodFirst && r.floodObs then a2.again r.n true t.cfg false else a2) := by
+  unfold App.report
+  simp only [hobs, ↓reduceIte]
+  rw [onReport_first _ _ _ _ _ _ _ _ hlt]
+  split <;> split <;> simp only [onReport_again, first_lastN, again_lastN]
+
+theorem report_obs_lastN (mfRule : Bool) (t : Tag) (app : App) (r : Rep) (hobs : r.obs = true)
+    (hlt : app.lastN < r.n) : (App.report mfRule t app r).lastN = r.n := by
+  rw [report_obs_eq mfRule t app r hobs hlt]
+  simp only
+  split <;> split <;> simp
+
+/-- A report the app received: afterwards the app's claim, if any, is exactly the tag's anchor. -/
+theorem report_obs_exact (t : Tag) (app : App) (r : Rep) (hv : (Step.report r).valid t app)
+    (hlast : app.lastN ≤ t.lastN) (hobs : r.obs = true) (g : Grid)
+    (hc : (App.report true t app r).cand = none)
+    (ha : (App.report true t app r).a = some g) :
+    (t.report r).anchor = some g := by
+  obtain ⟨hn, hsent, hok, hfor, _⟩ := hv
+  have hlt : app.lastN < r.n := by omega
+  have hpos : 0 < r.n := by omega
+  rw [report_obs_eq true t app r hobs hlt] at hc ha
+  simp only at hc ha
+  cases hff : r.floodFirst with
   | true =>
-    simp only [stepLiveAck, Bool.true_and, ↓reduceIte]
-    intro g hg
-    unfold AppAnchorState.showsHonest at hg
-    split at hg
-    · simp at hg
-    · cases hc : app.cands <;> simp [hc] at hg
+    -- the first copy is a flood: A = (n, cfg); the tag's anchor is n whatever the ACK did
+    simp only [hff, tagFloods, Bool.not_true, Bool.false_and, Bool.and_false, Bool.false_eq_true,
+      ↓reduceIte, first_flood_a, Option.some.injEq] at ha
+    subst ha
+    unfold Tag.report
+    simp only [hff, ↓reduceIte]
+    split <;> simp
+  | false =>
+    have hno := first_cheap_noN app r.n (t.delta r.n) t.mismatch t.cfg false r.due hpos
+    have hc1 := first_cheap_cand app r.n (t.delta r.n) t.mismatch t.cfg r.due
+    simp only [hff, Bool.not_false, Bool.true_and, Bool.and_true, Bool.true_and] at hc ha
+    by_cases hlive : ((r.ackSent && !r.keep) || r.mf || (r.foreign && r.keep)) = true
+    · -- a candidate was added: only a flood copy of n clears it, and then A = n = the tag's anchor
+      simp only [hlive, ↓reduceIte, again_live _ _ _ hno hc1] at hc ha
+      by_cases hfl : (tagFloods r && r.floodObs) = true
+      · simp only [hfl, ↓reduceIte] at ha
+        simp only [App.again, hno, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at ha
+        subst ha
+        simp only [Bool.and_eq_true, tagFloods, hff, Bool.false_or] at hfl
+        obtain ⟨⟨⟨hmf, hnf⟩, hna⟩, _⟩ := hfl
+        simp only [Bool.not_eq_true'] at hnf hna
+        unfold Tag.report
+        simp [hff, hnf, hna, hmf]
+      · simp only [hfl, Bool.false_eq_true, ↓reduceIte] at hc
+        simp at hc
+    · simp only [hlive, Bool.false_eq_true, ↓reduceIte] at hc ha
+      simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', not_or, not_and] at hlive
+      obtain ⟨⟨hnotre, hnmf⟩, hnfk⟩ := hlive
+      have hmf : r.mf = false := by simpa using hnmf
+      have hfl : tagFloods r = false := by simp [tagFloods, hff, hmf]
+      simp only [hfl, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at ha
+      have hex := first_cheap_exact app t r.n false r.due g ha
+      have hnfor : r.foreign = false := by
+        cases hf : r.foreign
+        · rfl
+        · obtain ⟨_, hs⟩ := hfor hf
+          cases hkp : r.keep
+          · exact absurd (hnotre hs) (by simp [hkp])
+          · exact absurd (hnfk hf) (by simp [hkp])
+      unfold Tag.report
+      simp only [hff, hnfor, hmf, Bool.false_eq_true, ↓reduceIte]
+      cases hak : r.ackOk
+      · simp [hex.1]
+      · have hs := hok hak
+        have hkp : r.keep = true := by
+          cases hk' : r.keep
+          · exact absurd (hnotre hs) (by simp [hk'])
+          · rfl
+        simp [hkp, hex.1, hex.2]
 
-/-- Theorem 2c (Routine Hello with `reanchor = false` Keeps Exact Schedule Known!):
-    Unlike hiding the schedule on every hello, `reanchor = false` keeps `showsHonest = some g`
-    intact AND active on the tag with 0 candidate churn. -/
-theorem routine_no_reanchor_keeps_exact_schedule
-    (t : TagAnchorState) (app : AppAnchorState) (n g : Nat) (ackDelivered : Bool)
-    (hknown : app.showsHonest = some g) (hact : t.isActive g) :
-    let (t', app') := stepLiveAck t app n false ackDelivered
-    app'.showsHonest = some g ∧ t'.isActive g := by
-  simp [stepLiveAck, hknown, hact]
+/-- Theorem 2a (single step): every valid step preserves `Inv` (with the MUST_FLOOD candidate rule). -/
+theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
+    (h : Inv t app) (hv : act.valid t app) :
+    Inv (step true (t, app) act).1 (step true (t, app) act).2 := by
+  cases act with
+  | tick => exact tick_preserves t app h
+  | cfgChange c => exact cfg_preserves t app c h
+  | report r =>
+    simp only [step]
+    have hv' := hv
+    obtain ⟨hn, hsent, hok, hfor, hmiss⟩ := hv
+    have hlt : app.lastN < r.n := by have := h.lastN; omega
+    cases hobs : r.obs with
+    | true =>
+      have hlag : nextLag t r = 0 := by simp [nextLag, hobs]
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · simp only [tag_report_lastN, report_obs_lastN true t app r hobs hlt]; exact Nat.le_refl _
+      · intro hl; simp only [hlag] at hl; omega
+      · intro g _ hc ha _
+        exact report_obs_exact t app r hv' h.lastN hobs g hc ha
+      · intro g _ _ _ hl; simp only [hlag] at hl; omega
+    | false =>
+      have hns : r.ackSent = false := by
+        cases hs : r.ackSent
+        · rfl
+        · exact absurd (hsent hs) (by simp [hobs])
+      have hnok : r.ackOk = false := by
+        cases ho : r.ackOk
+        · rfl
+        · exact absurd (hok ho) (by simp [hns])
+      have hnfor : r.foreign = false := by
+        cases hf : r.foreign
+        · rfl
+        · exact absurd (hfor hf).1 (by simp [hobs])
+      cases hfl : tagFloods r with
+      | false =>
+        -- nothing moved: only the tag's counter grows
+        have hmf : r.mf = false ∧ r.floodFirst = false := by
+          simp [tagFloods, hnfor, hnok] at hfl; exact ⟨hfl.2, hfl.1⟩
+        have htag : t.report r = { t with lastN := r.n } := by
+          simp [Tag.report, hmf.1, hmf.2, hnfor, hnok]
+        have happ : App.report true t app r = app := by simp [App.report, hobs, hfl]
+        have hlag : nextLag t r = t.lag := by simp [nextLag, hobs, hfl]
+        rw [htag, happ, hlag]
+        exact ⟨by have := h.lastN; simp only; omega, h.lagDue, h.exact, h.prevOk⟩
+      | true =>
+        have htag : t.report r = ({ t with lastN := r.n }).flood r.n := by
+          unfold Tag.report
+          cases hff : r.floodFirst
+          · simp only [tagFloods, hff, hnfor, hnok, Bool.false_or, Bool.not_false, Bool.and_true] at hfl
+            simp [hnfor, hnok, hfl]
+          · simp [hnfor, hnok]
+        cases hfo : r.floodObs with
+        | true =>
+          -- the app got a flood copy: A = n = the tag's anchor
+          have hlag : nextLag t r = 0 := by simp [nextLag, hobs, hfl, hfo]
+          have happ : App.report true t app r =
+              app.first r.n true (t.delta r.n) t.mismatch t.cfg false r.due := by
+            simp only [App.report, hobs, hfl, hfo, Bool.and_self, ↓reduceIte, Bool.false_eq_true]
+            exact onReport_first _ _ _ _ _ _ _ _ hlt
+          rw [htag, happ, hlag]
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · simp
+          · intro hl; simp at hl
+          · intro g _ _ ha _
+            simp only [first_flood_a, Option.some.injEq] at ha
+            subst ha
+            simp
+          · intro g _ _ _ hl; simp at hl
+        | false =>
+          -- a flood the app missed entirely: the app is unchanged, the old anchor becomes prev
+          have hlag : nextLag t r = t.lag + 1 := by simp [nextLag, hobs, hfl, hfo]
+          have happ : App.report true t app r = app := by simp [App.report, hobs, hfl, hfo]
+          have hdue := hmiss hfl hobs hfo
+          rw [htag, happ, hlag]
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · have := h.lastN; simp only [flood_lastN]; omega
+          · intro _; simp only; omega
+          · intro g _ _ _ hl; simp at hl
+          · intro g hk hc ha hl
+            have hl0 : t.lag = 0 := by simp only at hl; omega
+            have hanc := h.exact g hk hc ha hl0
+            obtain ⟨hp, hpl⟩ := flood_prev { t with lastN := r.n } r.n g hanc
+            simp only [hp, hpl, PREV_GRID_SLOTS, true_and]
+            unfold PREV_GRID_SLOTS at hpl
+            omega
+
+/-- Theorem 2b: the invariant gives soundness. Whenever the app claims grid `g`, the tag listens on `g`. -/
+theorem inv_sound (t : Tag) (app : App) (h : Inv t app) (g : Grid) (hcl : app.claims = some g) :
+    t.isActive g := by
+  unfold App.claims at hcl
+  split at hcl
+  · rename_i hcond
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, decide_eq_true_eq] at hcond
+    obtain ⟨⟨hk, hc⟩, hs⟩ := hcond
+    by_cases h0 : t.lag = 0
+    · exact Or.inl (h.exact g hk hc hcl h0)
+    · by_cases h1 : t.lag = 1
+      · obtain ⟨hp, hpl⟩ := h.prevOk g hk hc hcl h1
+        refine Or.inr ⟨hp, ?_⟩
+        simp only [PREV_GRID_SLOTS] at hpl
+        omega
+      · have := h.lagDue (by omega)
+        omega
+  · simp at hcl
+
+/-- Theorem 2c (trace level): from any state satisfying `Inv`, after ANY valid trace of reports (with any
+    drops of copies, ACKs and notes, any KEEP_ANCHOR policy), slots and schedule changes, `Inv` still holds. -/
+theorem run_preserves_inv (acts : List Step) (s : Tag × App) (h : Inv s.1 s.2)
+    (hv : ValidRun true s acts) : Inv (run true s acts).1 (run true s acts).2 := by
+  induction acts generalizing s with
+  | nil => exact h
+  | cons act rest ih =>
+    simp only [run, List.foldl_cons]
+    exact ih (step true s act) (step_preserves_inv s.1 s.2 act h hv.1) hv.2
+
+/-- Theorem 2d (LT3 schedule soundness): after any valid trace, whenever the app claims an exact schedule,
+    the tag actually listens on that grid. -/
+theorem lt3_schedule_sound (acts : List Step) (s : Tag × App) (h : Inv s.1 s.2)
+    (hv : ValidRun true s acts) (g : Grid) (hcl : (run true s acts).2.claims = some g) :
+    (run true s acts).1.isActive g :=
+  inv_sound _ _ (run_preserves_inv acts s h hv) g hcl
+
+/-- A fresh app (no grid yet) and any tag with no ghost lag satisfy `Inv`. -/
+theorem inv_fresh (t : Tag) (app : App) (hl : app.lastN ≤ t.lastN) (ha : app.a = none) (hlag : t.lag = 0) :
+    Inv t app :=
+  ⟨hl, fun h => by omega, fun g _ _ h => by simp [ha] at h, fun g _ _ h => by simp [ha] at h⟩
+
+/-- An app that holds exactly the tag's anchor also satisfies `Inv`. -/
+theorem inv_synced (t : Tag) (app : App) (hl : app.lastN ≤ t.lastN) (ha : app.a = t.anchor) (hlag : t.lag = 0) :
+    Inv t app :=
+  ⟨hl, fun h => by omega, fun g _ _ h _ => by rw [← ha]; exact h, fun g _ _ _ h => by omega⟩
+
+/-! ### Counterexamples: why each rule is needed -/
+
+def g10 : Grid := ⟨10, 7⟩
+def tag0 : Tag := { anchor := some g10, prev := none, prevLeft := 0, cfg := 7, lastN := 10, lag := 0 }
+def app0 : App := { a := some g10, cand := none, known := true, lastN := 10, seen := [10], since := 0, due := 6 }
+
+/-- A hello or routed copy with MUST_FLOOD that the app receives but does not ACK (the PWA never ACKs copy 11;
+    a report that arrives after 40 s gets no live ACK), the flood missed, 3 slots: the tag no longer listens on
+    grid 10. -/
+def mfTrace : List Step :=
+  [.report { n := 11, floodFirst := false, mf := true, obs := true, ackSent := false, keep := false,
+             ackOk := false, foreign := false, floodObs := false, due := 6 }, .tick, .tick, .tick]
+
+/-- Theorem 2e: the apps as they are (MUST_FLOOD not passed to AppAnchor) claim a dead grid on a valid trace;
+    with the rule the same trace is fine. -/
+theorem apps_as_is_must_flood_counterexample :
+    ValidRun false (tag0, app0) mfTrace ∧
+    (run false (tag0, app0) mfTrace).2.claims = some g10 ∧ ¬ (run false (tag0, app0) mfTrace).1.isActive g10 ∧
+    (run true (tag0, app0) mfTrace).2.claims = none := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp (config := { decide := true }) [ValidRun, Step.valid, mfTrace]
+  all_goals decide
+
+/-- Claims without the time limit. -/
+def App.claimsNoExpiry (app : App) : Option Grid :=
+  if app.known && app.cand.isNone then app.a else none
+
+/-- The next report is due in 6 slots; it is a flood the app misses entirely (no hello warns of it). -/
+def missTrace : List Step :=
+  [.tick, .tick, .tick, .tick, .tick, .tick,
+   .report { n := 11, floodFirst := true, mf := false, obs := false, ackSent := false, keep := false,
+             ackOk := false, foreign := false, floodObs := false, due := 6 }, .tick, .tick, .tick]
+
+/-- Theorem 2f: without the time limit on the claim, a valid trace makes the app claim a dead grid. -/
+theorem no_claim_expiry_counterexample :
+    ValidRun true (tag0, app0) missTrace ∧
+    (run true (tag0, app0) missTrace).2.claimsNoExpiry = some g10 ∧
+    ¬ (run true (tag0, app0) missTrace).1.isActive g10 ∧
+    (run true (tag0, app0) missTrace).2.claims = none := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp (config := { decide := true }) [ValidRun, Step.valid, missTrace]
+  all_goals decide
+
+/-- Another controller re-anchors the tag on a report this app received but did not ACK itself (so the PWA's
+    note reconciliation does not fire): grid 10 is dead at once. This is why `Step.valid` asks for `ackSent`. -/
+def foreignRep : Rep :=
+  { n := 11, floodFirst := false, mf := false, obs := true, ackSent := false, keep := false,
+    ackOk := false, foreign := true, floodObs := false, due := 6 }
+
+def foreignTrace : List Step := [.report foreignRep]
+
+/-- Theorem 2g: the foreign-ACK residual: outside `Step.valid`, and the app claims a dead grid. -/
+theorem foreign_ack_without_own_ack_counterexample :
+    ¬ (Step.report foreignRep).valid tag0 app0 ∧
+    (run true (tag0, app0) foreignTrace).2.claims = some g10 ∧
+    ¬ (run true (tag0, app0) foreignTrace).1.isActive g10 := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp (config := { decide := true }) [Step.valid]
+  all_goals decide
+
+end LT3
 
 
 /-! ## 3. Bridge Command Lifecycle Safety (P1.1, P1.2, P1.3, P1.4) -/
@@ -199,6 +841,7 @@ structure BridgeEntry where
   evId : Nat
   group : Nat
   isTimed : Bool
+  atTs : Nat
   payloadId : Nat
   sent : Bool
   isOwner : Bool
@@ -207,10 +850,11 @@ structure BridgeEntry where
 structure BridgeCore where
   mailbox : List BridgeEntry
   onAir : List Nat
-  sendRefs : List Nat        -- groups that actually had a command transmitted
+  sendRefs : List Nat                 -- groups that actually had a command transmitted
   doneGroups : List Nat
-  locks : List Nat           -- report x tags heard on our radio
-  untimedGroupYs : List (Nat × Nat)  -- (group, y) pairs of untimed entries
+  locks : List Nat                    -- report x tags heard on our radio
+  untimedGroupYs : List (Nat × Nat)   -- (group, y) pairs of untimed entries
+  timedGroupVias : List (Nat × Nat)   -- (group, via_x) pairs of timed entries
   deriving DecidableEq, Repr
 
 /-- P1.1: Live report `x` closes group `g` ONLY if `g ∈ sendRefs` (a send actually happened). -/
@@ -232,7 +876,7 @@ theorem routine_report_never_closes_unsent_group (b : BridgeCore) (g x : Nat)
   have hfalse : decide (g ∈ b.sendRefs) = false := decide_eq_false hunsent
   simp [hfalse]
 
-/-- P1.2: Transmit attempt records `onAir` and `sent = true` ONLY when `radioOk = true`. -/
+/-- P1.2: Transmit attempt records `onAir` and `sendRefs` ONLY when `radioOk = true`. -/
 def bridgeTryTx (b : BridgeCore) (e : BridgeEntry) (radioOk : Bool) : (Bool × BridgeCore) :=
   if e.payloadId ∈ b.onAir then
     (false, b)
@@ -244,41 +888,72 @@ def bridgeTryTx (b : BridgeCore) (e : BridgeEntry) (radioOk : Bool) : (Bool × B
     (false, b)
 
 /-- Theorem 3b (P1.2 — Failed Radio TX Preserves Retry):
-    If `e.payloadId ∉ b.onAir` and the first TX fails (`radioOk = false`), the state `b` is
-    completely unchanged, so a subsequent retry (`radioOk = true`) is GUARANTEED to transmit! -/
+    If `e.payloadId ∉ b.onAir` and the first TX fails (`radioOk = false`), state `b` is
+    unchanged, so a subsequent retry (`radioOk = true`) transmits. -/
 theorem failed_tx_preserves_retry (b : BridgeCore) (e : BridgeEntry)
     (hfresh : e.payloadId ∉ b.onAir) :
     let (_, b1) := bridgeTryTx b e false
     (bridgeTryTx b1 e true).1 = true := by
   simp [bridgeTryTx, hfresh]
 
-/-- P1.3: Done claim `(g, doneX, createdAt)` accepted ONLY if fresh (<= 30 s),
-    `doneX ∈ b.locks` (local report evidence), and `(g, doneX) ∈ b.untimedGroupYs`. -/
+/-- Hardened P1.3 (0.16.5): Done claim `(senderKnown, senderIsPeer, now, createdAt, g, doneX)`
+    is accepted ONLY if:
+    - sender is a known bridge (`senderKnown = true`)
+    - fresh (`|now - createdAt| ≤ 30`)
+    - `doneX` is NOT an anchor `via` of group `g` (`(g, doneX) ∉ b.timedGroupVias`)
+    - `doneX` has local report evidence (`doneX ∈ b.locks`) and `(g, doneX) ∈ b.untimedGroupYs`
+    - either sender is a configured peer OR this bridge already sent group `g` (`g ∈ b.sendRefs`). -/
 def absDiff (a b : Nat) : Nat := if a ≥ b then a - b else b - a
 
-def bridgeOnDoneClaim (b : BridgeCore) (now createdAt g doneX : Nat) : BridgeCore :=
-  if absDiff now createdAt ≤ 30 && doneX ∈ b.locks && (g, doneX) ∈ b.untimedGroupYs then
+def bridgeOnDoneClaimV2 (b : BridgeCore) (senderKnown senderIsPeer : Bool)
+    (now createdAt g doneX : Nat) : BridgeCore :=
+  if senderKnown
+     && decide (absDiff now createdAt ≤ 30)
+     && !(decide ((g, doneX) ∈ b.timedGroupVias))
+     && decide (doneX ∈ b.locks)
+     && decide ((g, doneX) ∈ b.untimedGroupYs)
+     && (senderIsPeer || decide (g ∈ b.sendRefs)) then
     { b with
       doneGroups := g :: b.doneGroups
       mailbox := b.mailbox.filter (fun e => !(e.isTimed && e.group == g)) }
   else
     b
 
-/-- Theorem 3c (P1.3 — Forged Done Claim Without Local Evidence Rejected):
-    If `doneX` was NOT heard locally (`doneX ∉ b.locks`), a `done` claim has ZERO effect. -/
-theorem forged_done_claim_rejected (b : BridgeCore) (now createdAt g doneX : Nat)
-    (hunheard : doneX ∉ b.locks) :
-    bridgeOnDoneClaim b now createdAt g doneX = b := by
-  unfold bridgeOnDoneClaim
-  have hfalse : decide (doneX ∈ b.locks) = false := decide_eq_false hunheard
-  simp [hfalse]
+/-- Theorem 3c (P1.3a — Unknown Sender Done Claim Rejected). -/
+theorem done_claim_unknown_sender_rejected (b : BridgeCore) (isPeer : Bool)
+    (now createdAt g doneX : Nat) :
+    bridgeOnDoneClaimV2 b false isPeer now createdAt g doneX = b := by
+  simp [bridgeOnDoneClaimV2]
+
+/-- Theorem 3d (P1.3b — Anchor `via` Named as `doneX` Rejected). -/
+theorem done_claim_anchor_via_rejected (b : BridgeCore) (known isPeer : Bool)
+    (now createdAt g doneX : Nat) (hvia : (g, doneX) ∈ b.timedGroupVias) :
+    bridgeOnDoneClaimV2 b known isPeer now createdAt g doneX = b := by
+  unfold bridgeOnDoneClaimV2
+  have ht : decide ((g, doneX) ∈ b.timedGroupVias) = true := decide_eq_true hvia
+  simp [ht]
+
+/-- Theorem 3e (P1.3c — Non-Peer Done Claim Without Own Send Rejected). -/
+theorem done_claim_nonpeer_unsent_rejected (b : BridgeCore) (known : Bool)
+    (now createdAt g doneX : Nat) (hunsent : g ∉ b.sendRefs) :
+    bridgeOnDoneClaimV2 b known false now createdAt g doneX = b := by
+  unfold bridgeOnDoneClaimV2
+  have hf : decide (g ∈ b.sendRefs) = false := decide_eq_false hunsent
+  simp [hf]
+
+/-- Theorem 3f (P1.3d — Unheard Report Done Claim Rejected). -/
+theorem done_claim_unheard_rejected (b : BridgeCore) (known isPeer : Bool)
+    (now createdAt g doneX : Nat) (hunheard : doneX ∉ b.locks) :
+    bridgeOnDoneClaimV2 b known isPeer now createdAt g doneX = b := by
+  unfold bridgeOnDoneClaimV2
+  have hf : decide (doneX ∈ b.locks) = false := decide_eq_false hunheard
+  simp [hf]
 
 /-- P1.4: Overhearing a 29 B command on air records `onAir` ONLY for flooded packets (`isDirect = false`). -/
 def bridgeOverhearCmd (b : BridgeCore) (payloadId : Nat) (isDirect : Bool) : BridgeCore :=
   if isDirect then b else { b with onAir := payloadId :: b.onAir }
 
-/-- Theorem 3d (P1.4 — Zero-Hop DIRECT Overhearing Never Cancels Bridge TX):
-    Overhearing a DIRECT command packet leaves `b` unchanged, so `bridgeTryTx` still transmits! -/
+/-- Theorem 3g (P1.4 — Zero-Hop DIRECT Overhearing Never Cancels Bridge TX). -/
 theorem direct_overhear_never_cancels_tx (b : BridgeCore) (e : BridgeEntry)
     (hfresh : e.payloadId ∉ b.onAir) :
     let b1 := bridgeOverhearCmd b e.payloadId true
@@ -286,81 +961,83 @@ theorem direct_overhear_never_cancels_tx (b : BridgeCore) (e : BridgeEntry)
   simp [bridgeOverhearCmd, bridgeTryTx, hfresh]
 
 
-/-! ## 4. Heltec Bounded-RAM Capacity & Priority Eviction Preservation -/
+/-! ## 4. Heltec Bounded-RAM Capacity & Hardened Eviction (0.10.8, `MB_CAP = 24`) -/
 
-def HELTEC_MB_CAP : Nat := 16
+def HELTEC_MB_CAP : Nat := 24
 
-/-- Evict one entry from a full Heltec mailbox:
-    priority eviction removes the first non-owner (spam) entry if one exists, else the oldest entry. -/
-def evictOnePriority (mb : List BridgeEntry) : List BridgeEntry :=
+/-- Remove the first non-owner (spam) entry from `mb`. -/
+def evictFirstSpam (mb : List BridgeEntry) : List BridgeEntry :=
   match mb with
   | [] => []
   | e :: rest =>
     if !e.isOwner then rest
-    else
-      if rest.any (fun x => !x.isOwner) then e :: evictOnePriority rest
-      else rest
+    else e :: evictFirstSpam rest
 
-def heltecInsertPriority (mb : List BridgeEntry) (e : BridgeEntry) : List BridgeEntry :=
+/-- Remove the first timed entry from `mb` whose `atTs` is maximal among timed entries
+    (or any timed entry if none strictly greater follows). -/
+def maxTimedAt : List BridgeEntry → Nat
+  | [] => 0
+  | e :: rest =>
+    let r := maxTimedAt rest
+    if e.isTimed && e.atTs > r then e.atTs else r
+
+def evictFurthestTimed (mb : List BridgeEntry) (targetAt : Nat) : List BridgeEntry :=
+  match mb with
+  | [] => []
+  | e :: rest =>
+    if e.isTimed && e.atTs == targetAt then rest
+    else e :: evictFurthestTimed rest targetAt
+
+/-- Hardened 0.10.8 Heltec mailbox insertion (`BridgeMesh.cpp`):
+    1. Room available (`length < 24`) -> append.
+    2. Full & spam exists -> evict first spam entry, append `e`.
+    3. Full of owner entries & incoming `e` is spam (`!e.isOwner`) -> REJECT `e`!
+    4. Full of owner entries & incoming `e` is timed -> if a stored timed entry has `atTs > e.atTs`,
+       evict the furthest-in-future timed entry and append `e`; else drop `e` (NEVER evict untimed!).
+    5. Full of owner entries & incoming `e` is untimed -> evict furthest-in-future timed if any, else oldest. -/
+def heltecInsertV2 (mb : List BridgeEntry) (e : BridgeEntry) : List BridgeEntry :=
   if mb.length < HELTEC_MB_CAP then
     mb ++ [e]
+  else if mb.any (fun x => !x.isOwner) then
+    evictFirstSpam mb ++ [e]
+  else if !e.isOwner then
+    mb
+  else if e.isTimed then
+    if mb.any (fun x => x.isTimed && x.atTs > e.atTs) then
+      evictFurthestTimed mb (maxTimedAt mb) ++ [e]
+    else
+      mb
   else
-    evictOnePriority mb ++ [e]
+    if mb.any (fun x => x.isTimed) then
+      evictFurthestTimed mb (maxTimedAt mb) ++ [e]
+    else
+      mb.tail ++ [e]
 
-theorem evictOnePriority_length (mb : List BridgeEntry) (hne : mb ≠ []) :
-    (evictOnePriority mb).length = mb.length - 1 := by
+theorem evictFirstSpam_length (mb : List BridgeEntry) (hspam : mb.any (fun x => !x.isOwner) = true) :
+    (evictFirstSpam mb).length = mb.length - 1 := by
   induction mb with
-  | nil => contradiction
+  | nil => simp at hspam
   | cons x xs ih =>
-    unfold evictOnePriority
-    cases hown : x.isOwner with
+    unfold evictFirstSpam
+    cases hx : x.isOwner with
     | false => simp
     | true =>
-      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      cases hany : xs.any (fun y => !y.isOwner) with
-      | false => simp
-      | true =>
-        simp only [↓reduceIte, List.length_cons]
-        have hxs : xs ≠ [] := by
-          intro heq
-          subst heq
-          simp at hany
-        have hlen := ih hxs
-        have hpos : xs.length ≥ 1 := Nat.pos_of_ne_zero (by simp [hxs])
-        omega
+      have hxs : xs.any (fun y => !y.isOwner) = true := by
+        simp only [List.any_cons, hx, Bool.not_true, Bool.false_or] at hspam
+        exact hspam
+      have hne : xs ≠ [] := by intro h; subst h; simp at hxs
+      have hpos : xs.length ≥ 1 := Nat.pos_of_ne_zero (by simp [hne])
+      have hrec := ih hxs
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.length_cons]
+      omega
 
-/-- Theorem 4a (Heltec Bounded Mailbox Cap):
-    `heltecInsertPriority` ALWAYS preserves `mb.length ≤ HELTEC_MB_CAP` (16 entries). -/
-theorem heltec_mb_cap_preserved (mb : List BridgeEntry) (e : BridgeEntry)
-    (hcap : mb.length ≤ HELTEC_MB_CAP) :
-    (heltecInsertPriority mb e).length ≤ HELTEC_MB_CAP := by
-  unfold heltecInsertPriority
-  split
-  · rename_i hlt
-    simp only [List.length_append, List.length_singleton]
-    omega
-  · rename_i hge
-    have hne : mb ≠ [] := by
-      intro heq
-      subst heq
-      simp [HELTEC_MB_CAP] at hge
-    have hev := evictOnePriority_length mb hne
-    have hpos : mb.length ≥ 1 := Nat.pos_of_ne_zero (by simp [hne])
-    simp only [List.length_append, List.length_singleton, hev]
-    omega
-
-/-- Theorem 4b (Heltec Priority Eviction Protects Owner Commands Against Spam):
-    If `mb` contains at least one non-owner (spam) entry, `evictOnePriority` NEVER evicts any
-    owner entry (`x.isOwner = true`). -/
-theorem evictOnePriority_keeps_owner (mb : List BridgeEntry) (owner : BridgeEntry)
-    (hown : owner.isOwner = true)
-    (hin : owner ∈ mb)
-    (hspam : mb.any (fun y => !y.isOwner) = true) :
-    owner ∈ evictOnePriority mb := by
+theorem evictFirstSpam_keeps_owner (mb : List BridgeEntry) (owner : BridgeEntry)
+    (hown : owner.isOwner = true) (hin : owner ∈ mb) :
+    owner ∈ evictFirstSpam mb := by
   induction mb with
-  | nil => simp at hin
+  | nil => cases hin
   | cons x xs ih =>
-    unfold evictOnePriority
+    unfold evictFirstSpam
     cases hx : x.isOwner with
     | false =>
       simp only [Bool.not_false, ↓reduceIte]
@@ -368,12 +1045,172 @@ theorem evictOnePriority_keeps_owner (mb : List BridgeEntry) (owner : BridgeEntr
       | head => rw [hx] at hown; contradiction
       | tail _ hmem => exact hmem
     | true =>
-      have hxs_spam : xs.any (fun y => !y.isOwner) = true := by
-        simp only [List.any_cons, hx, Bool.not_true, Bool.false_or] at hspam
-        exact hspam
-      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, hxs_spam]
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
       cases hin with
       | head => exact List.Mem.head _
-      | tail _ hmem => exact List.Mem.tail _ (ih hmem hxs_spam)
+      | tail _ hmem => exact List.Mem.tail _ (ih hmem)
+
+theorem exists_maxTimedAt (mb : List BridgeEntry) (ht : mb.any (fun x => x.isTimed) = true) :
+    ∃ x, x ∈ mb ∧ x.isTimed = true ∧ x.atTs = maxTimedAt mb := by
+  induction mb with
+  | nil => simp at ht
+  | cons x xs ih =>
+    unfold maxTimedAt
+    cases hxt : x.isTimed with
+    | false =>
+      have hxs : xs.any (fun y => y.isTimed) = true := by
+        simp only [List.any_cons, hxt, Bool.false_or] at ht
+        exact ht
+      obtain ⟨y, hy, hyt, hya⟩ := ih hxs
+      exact ⟨y, List.Mem.tail _ hy, hyt, by simp [hya]⟩
+    | true =>
+      by_cases hgt : x.atTs > maxTimedAt xs
+      · exact ⟨x, List.Mem.head _, hxt, by simp [hgt]⟩
+      · cases hxs : xs.any (fun y => y.isTimed) with
+        | false =>
+          have hzero : maxTimedAt xs = 0 := by
+            clear ih ht hgt
+            induction xs with
+            | nil => rfl
+            | cons z zs ihz =>
+              have hz : z.isTimed = false := by
+                cases hzt : z.isTimed
+                · rfl
+                · simp only [List.any_cons, hzt, Bool.true_or] at hxs
+                  contradiction
+              have hzs : zs.any (fun y => y.isTimed) = false := by
+                simp only [List.any_cons, hz, Bool.false_or] at hxs
+                exact hxs
+              simp [maxTimedAt, hz, ihz hzs]
+          have hx0 : x.atTs = 0 := by omega
+          exact ⟨x, List.Mem.head _, hxt, by simp [hzero, hx0]⟩
+        | true =>
+          obtain ⟨y, hy, hyt, hya⟩ := ih hxs
+          exact ⟨y, List.Mem.tail _ hy, hyt, by simp [hgt, hya]⟩
+
+theorem evictFurthestTimed_length (mb : List BridgeEntry) (t : Nat)
+    (hex : ∃ x, x ∈ mb ∧ x.isTimed = true ∧ x.atTs = t) :
+    (evictFurthestTimed mb t).length = mb.length - 1 := by
+  induction mb with
+  | nil => obtain ⟨_, h, _, _⟩ := hex; cases h
+  | cons x xs ih =>
+    unfold evictFurthestTimed
+    by_cases hhit : x.isTimed = true ∧ x.atTs = t
+    · simp [hhit.1, hhit.2]
+    · have hcond : (x.isTimed && (x.atTs == t)) = false := by
+        cases h1 : x.isTimed
+        · simp
+        · cases h2 : (x.atTs == t)
+          · simp
+          · exfalso; exact hhit ⟨h1, beq_iff_eq.mp h2⟩
+      simp only [hcond, Bool.false_eq_true, ↓reduceIte, List.length_cons]
+      obtain ⟨y, hy, hyt, hya⟩ := hex
+      cases hy with
+      | head => exfalso; exact hhit ⟨hyt, hya⟩
+      | tail _ hmem =>
+        have hrec := ih ⟨y, hmem, hyt, hya⟩
+        have hpos : xs.length ≥ 1 := by
+          cases xs with
+          | nil => cases hmem
+          | cons _ _ => simp
+        omega
+
+theorem evictFurthestTimed_keeps_untimed (mb : List BridgeEntry) (t : Nat) (u : BridgeEntry)
+    (hu : u.isTimed = false) (hin : u ∈ mb) :
+    u ∈ evictFurthestTimed mb t := by
+  induction mb with
+  | nil => cases hin
+  | cons x xs ih =>
+    unfold evictFurthestTimed
+    cases hin with
+    | head =>
+      simp [hu]
+    | tail _ hmem =>
+      split
+      · exact hmem
+      · exact List.Mem.tail _ (ih hmem)
+
+theorem any_timed_gt_implies_any_timed (mb : List BridgeEntry) (k : Nat)
+    (h : mb.any (fun x => x.isTimed && x.atTs > k) = true) :
+    mb.any (fun x => x.isTimed) = true := by
+  induction mb with
+  | nil => simp at h
+  | cons x xs ih =>
+    simp only [List.any_cons, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
+    cases h with
+    | inl hl => left; exact hl.1
+    | inr hr => right; exact ih hr
+
+/-- Theorem 4a (Heltec Bounded Mailbox Capacity `≤ 24` Preserved Unconditionally). -/
+theorem heltecInsertV2_cap (mb : List BridgeEntry) (e : BridgeEntry)
+    (hcap : mb.length ≤ HELTEC_MB_CAP) :
+    (heltecInsertV2 mb e).length ≤ HELTEC_MB_CAP := by
+  unfold heltecInsertV2
+  split
+  · rename_i hlt; simp; omega
+  · rename_i hge
+    have hpos : mb.length ≥ 1 := by
+      cases mb with
+      | nil => simp [HELTEC_MB_CAP] at hge
+      | cons _ _ => simp
+    split
+    · rename_i hspam
+      have hl := evictFirstSpam_length mb hspam
+      simp; omega
+    · split
+      · exact hcap
+      · split
+        · split
+          · rename_i hgt
+            have ht := any_timed_gt_implies_any_timed mb e.atTs hgt
+            have hl := evictFurthestTimed_length mb (maxTimedAt mb) (exists_maxTimedAt mb ht)
+            simp; omega
+          · exact hcap
+        · split
+          · rename_i ht
+            have hl := evictFurthestTimed_length mb (maxTimedAt mb) (exists_maxTimedAt mb ht)
+            simp; omega
+          · cases mb with
+            | nil => simp [HELTEC_MB_CAP] at hge
+            | cons _ xs => simp at hcap ⊢; omega
+
+/-- Theorem 4b (Complete Spam Immunity for Owner Commands — closes Audit 1 & 2.2):
+    For ANY mailbox `mb` (whether it contains spam OR is 100% full of owner entries!) and
+    ANY incoming spam entry `spam` (`spam.isOwner = false`), EVERY existing owner entry
+    `owner ∈ mb` (`owner.isOwner = true`) SURVIVES in `heltecInsertV2 mb spam`! -/
+theorem heltecInsertV2_spam_never_evicts_owner (mb : List BridgeEntry) (spam owner : BridgeEntry)
+    (hspam_in : spam.isOwner = false)
+    (hown : owner.isOwner = true)
+    (hin : owner ∈ mb) :
+    owner ∈ heltecInsertV2 mb spam := by
+  unfold heltecInsertV2
+  split
+  · exact List.mem_append_left _ hin
+  · split
+    · exact List.mem_append_left _ (evictFirstSpam_keeps_owner mb owner hown hin)
+    · simp only [hspam_in, Bool.not_false, ↓reduceIte]
+      exact hin
+
+/-- Theorem 4c (Timed Burst Immunity for Untimed Answer Entries — closes Audit 2.2):
+    For ANY mailbox `mb` and ANY incoming timed entry `e` (`e.isTimed = true`), EVERY
+    untimed owner entry `u ∈ mb` (`u.isOwner = true ∧ u.isTimed = false`) SURVIVES in
+    `heltecInsertV2 mb e`! Thus a 47-entry timed command burst NEVER evicts the untimed
+    answer-detection entries needed to cancel fallback floods. -/
+theorem heltecInsertV2_timed_never_evicts_untimed_owner (mb : List BridgeEntry) (e u : BridgeEntry)
+    (he_timed : e.isTimed = true)
+    (hu_own : u.isOwner = true)
+    (hu_untimed : u.isTimed = false)
+    (hin : u ∈ mb) :
+    u ∈ heltecInsertV2 mb e := by
+  unfold heltecInsertV2
+  split
+  · exact List.mem_append_left _ hin
+  · split
+    · exact List.mem_append_left _ (evictFirstSpam_keeps_owner mb u hu_own hin)
+    · split
+      · exact hin
+      · split
+        · exact List.mem_append_left _ (evictFurthestTimed_keeps_untimed mb (maxTimedAt mb) u hu_untimed hin)
+        · exact hin
 
 end LibreTag

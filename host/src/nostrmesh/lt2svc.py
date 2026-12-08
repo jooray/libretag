@@ -1,6 +1,6 @@
-"""LibreTag LT2 in the universal bridge (PROTOCOL.md 4, 4.1 to 4.3; SPEC 3.2 "Bridges"). Needs no tracker key.
+"""LibreTag LT3 in the universal bridge (PROTOCOL.md 4, 4.1 to 4.3; SPEC 3.2 "Bridges"). Needs no tracker key.
 
-Uplink: a 45 B report P heard on #libretag (data type 0xFF4C) becomes a kind 4243 event, tags ["y", hex(P[0:4])]
+Uplink: a 61 B report P (or a 45 B Wi-Fi or 141 B BLE packet) heard on #libretag (data type 0xFF4C) becomes a kind 4243 event, tags ["y", hex(P[0:4])]
 and ["expiration", now + 14 d], content base64(P), signed with a fresh random key. The event is signed and
 written to the outbox at hearing time with a not-before time (R21: a crash in the publish delay loses
 nothing), then published after 0.3 to 0.8 s for a report heard directly or over 1 or 2 hops with a path and
@@ -64,7 +64,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from libretag import quietmesh
-from libretag.lt2 import (BLE_P_LEN, CMD_P_LEN, NOSTR_CLAIM_KIND, NOSTR_COMMAND_KIND, NOSTR_REPORT_KIND, REPORT_P_LEN,
+from libretag.lt2 import (BLE_P_LEN, WIFI_P_LEN, CMD_P_LEN, NOSTR_CLAIM_KIND, NOSTR_COMMAND_KIND, NOSTR_REPORT_KIND, REPORT_P_LEN,
                           TAG_LEN, channel_key, commit_matches, report_time)
 from libretag.meshcore import PAYLOAD_GRP_DATA
 
@@ -76,6 +76,7 @@ from .policy import RateLimit
 log = logging.getLogger("nostrmesh.lt2")
 
 REPORT_TTL_S = 14 * 86400
+UPLINK_LENS = (REPORT_P_LEN, WIFI_P_LEN, BLE_P_LEN)  # kind 4243: report, Wi-Fi and BLE packets (LT3)
 MAX_Y_TAGS = 16          # per mailbox event (one per copy j and a few counters ahead)
 MAX_VIA_TAGS = 8         # ["via", x] per timed entry (one per copy of the anchor)
 CLAIM_MAX_AGE_S = 30.0
@@ -85,7 +86,7 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.7.2"  # announced in kind 38244 (0.5: signed mailbox; 0.6: Local API client; 0.7: quiet mesh)
+BRIDGE_VERSION = "0.8.0"  # announced in kind 38244 (0.8: LT3)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
@@ -152,6 +153,10 @@ def _b64(content: str) -> bytes | None:
 
 def _y(v) -> bool:
     return isinstance(v, str) and is_lower_hex(v, TAG_LEN)
+
+
+def _ascii_uint(v) -> bool:
+    return isinstance(v, str) and len(v) > 0 and v.isascii() and v.isdigit()
 
 
 def _g(v) -> bool:
@@ -232,7 +237,7 @@ class LibreTagService:
         if self.cfg.uplink and self.b.cfg.uplink.enabled:
             subs["nm-lt-report"] = [{"kinds": [NOSTR_REPORT_KIND], "since": int(now) - 600}]
         if self.cfg.mailbox:
-            since = int(now - self.cfg.mailbox_ttl_s)
+            since = int(now - max(self.cfg.mailbox_ttl_s, 51 * 3600))
             # every 4244, also with accept_open off (PROTOCOL.md 4.1): anchors carry no tag a filter could
             # select, and without them no key locks, so ACK entries (4.3) would never go out; open command
             # entries are dropped on arrival
@@ -293,7 +298,8 @@ class LibreTagService:
             return self._on_datagram(dg, now)
         finally:
             p = bytes(dg.payload)
-            kind = {REPORT_P_LEN: "report", BLE_P_LEN: "ble", CMD_P_LEN: "cmd", ACK_LEN: "ack"}.get(len(p), "other")
+            kind = {REPORT_P_LEN: "report", WIFI_P_LEN: "wifi", BLE_P_LEN: "ble", CMD_P_LEN: "cmd",
+                    ACK_LEN: "ack"}.get(len(p), "other")
             if len(p) in ROUTED_ACK_LENS:
                 kind = "ack"
             moved = fieldlog.counters_moved(before, self.b.stats.c)
@@ -354,7 +360,7 @@ class LibreTagService:
                     ledger.mailbox_mark_sent(eid, now)
                     stats.inc("lt_cmd_heard_on_air")
             return
-        if len(p) not in (REPORT_P_LEN, BLE_P_LEN):  # report or BLE packet (PROTOCOL.md 2.3)
+        if len(p) not in UPLINK_LENS:  # report, Wi-Fi or BLE packet (PROTOCOL.md 2.3, 2.4)
             stats.inc("lt_rx_bad_length")
             return
         stale = self._stale(dg, now)
@@ -389,7 +395,7 @@ class LibreTagService:
         ledger.add(key, "radio", now, "lt2.report")
         ledger.mark_heard(key, now)
         x = p[:TAG_LEN].hex()
-        if self.cfg.mailbox:  # path record: timed entries, late entries, ACKs
+        if self.cfg.mailbox and len(p) == REPORT_P_LEN:  # path record of a report: timed entries, late entries, ACKs
             ledger.report_path_put(x, None if dg.is_direct else dg.hops,
                                    [bytes(h) for h in dg.path] if dg.path and not dg.is_direct else None,
                                    dg.path_hash_size, heard_at, dg.route, self._scope_of(dg, p))
@@ -596,7 +602,7 @@ class LibreTagService:
 
     def _on_report_event(self, ev: Event, url: str) -> None:
         p = _b64(ev.content) if isinstance(ev.content, str) else None
-        if p is None or len(p) not in (REPORT_P_LEN, BLE_P_LEN):
+        if p is None or len(p) not in UPLINK_LENS:
             return
         y = [t[1] for t in ev.tags if isinstance(t, list) and len(t) >= 2 and t[0] == "y"]
         if y != [p[:TAG_LEN].hex()] or not ev.verify():
@@ -674,7 +680,7 @@ class LibreTagService:
             return False
         tg = market.targeting(tags)
         if tg is None:
-            stats.inc("lt_mailbox_bad")  # malformed, or without ["v", "2"] (format 1 is gone)
+            stats.inc("lt_mailbox_bad")  # malformed, or without ["v", "3"]
             return False
         if tg.p and self.pubkey not in tg.p:
             stats.inc("lt_mailbox_not_ours")  # names other bridges only
@@ -704,7 +710,7 @@ class LibreTagService:
             return False
         cap = min(now, ev.created_at) + (51 * 3600 if anchor else cfg.mailbox_ttl_s)
         exp = next((t[1] for t in tags if t[0] == "expiration"), None)
-        expires = min(int(exp), cap) if exp is not None and exp.isdigit() else cap
+        expires = min(int(exp), cap) if _ascii_uint(exp) and len(exp) <= 12 else cap
         if expires <= now:
             stats.inc("lt_mailbox_expired")
             return False
@@ -715,7 +721,7 @@ class LibreTagService:
         at_s = next((t[1] for t in tags if t[0] == "at"), None)
         at = None
         if at_s is not None:
-            if not at_s.isdigit() or len(at_s) > 12 or not vias or anchor:
+            if not _ascii_uint(at_s) or len(at_s) > 12 or not vias or anchor:
                 stats.inc("lt_mailbox_bad")  # a timed entry names its anchor; an anchor names reports, never a slot
                 return False
             if not cfg.timed_commands:
@@ -732,9 +738,18 @@ class LibreTagService:
         heard_via = next((v for v in vias if ledger.report_path(v, now - cfg.report_path_ttl_s)), None)
         via = heard_via or (vias[0] if vias else None)
         # signed mailbox: once a report was heard, only a key that locked or still may lock (another variant
-        # of P, PROTOCOL.md 4.2) can ever send for it
+        # of P, PROTOCOL.md 4.2) can ever send for it. Blind LOST cannot bypass a heard `via`'s lock, and
+        # a private bridge (accept_open=False) refuses unverified blind LOST from strangers.
         if at is not None:
-            if not blind and not self._may_lock(via, ev.pubkey, now):
+            if blind:
+                if heard_via is not None:
+                    if not self._may_lock(heard_via, ev.pubkey, now):
+                        stats.inc("lt_mailbox_unsigned")
+                        return False
+                elif not cfg.accept_open and ev.pubkey not in self.peers and ev.pubkey != self.pubkey:
+                    stats.inc("lt_mailbox_open_off")
+                    return False
+            elif not self._may_lock(via, ev.pubkey, now):
                 stats.inc("lt_mailbox_unsigned")
                 return False
         else:
@@ -771,8 +786,8 @@ class LibreTagService:
                 self.b.stats.inc("lt_path_ack_confirmed")
                 fieldlog.ev("path_use", x=v, via=ps.get("via"), hops=ps.get("hops"), what="ack_routed", confirmed=True)
         if ledger.mailbox_add(ev.id, ys, pc, route, ev.created_at, expires, now, cfg.mailbox_cap, at, via, ev.pubkey,
-                              0, url or None, g, cfg.timed_per_via_max if at is not None else None,
-                              cfg.mailbox_relay_share, tg.fmt, " ".join(tg.p), ack=is_ack, fb=fb, blind=blind,
+                              url or None, g, cfg.timed_per_via_max if at is not None else None,
+                              cfg.mailbox_relay_share, " ".join(tg.p), ack=is_ack, fb=fb, blind=blind,
                               vias=vias):
             stats.inc(("lt_ack_added_timed" if at is not None else "lt_ack_added") if is_ack else
                       ("lt_mailbox_added_timed" if at is not None else "lt_mailbox_added"))
@@ -789,12 +804,13 @@ class LibreTagService:
         return True
 
     def _at_plausible(self, at: int, via: str, now: float) -> bool:
-        """A1: a slot comes after report `via` and before its heartbeat (24 h + 1 h). Unknown when the
-        bridge has not heard `via` (it will send nothing for it anyway)."""
+        """A1: a slot comes after report `via` and before its heartbeat (24 h + 1 h) from last use (R33).
+        Unknown when the bridge has not heard `via` (it will send nothing for it anyway)."""
         rp = self.b.ledger.report_path(via, now - self.cfg.report_path_ttl_s)
         if rp is None:
             return True
-        return rp.heard_at - self.cfg.timed_max_late_s <= at <= rp.heard_at + self.cfg.timed_max_after_report_s
+        last_use = max(rp.heard_at, rp.used_at or 0)
+        return rp.heard_at - self.cfg.timed_max_late_s <= at <= last_use + self.cfg.timed_max_after_report_s
 
     def _on_deletion(self, ev: Event, now: float) -> None:
         """NIP-09 kind 5 for mailbox events: cancels an entry signed by the same key (PROTOCOL.md 4)."""
@@ -841,7 +857,7 @@ class LibreTagService:
                 fieldlog.ev("ack_note", y=y, pubkey=ev.pubkey, form=t["ack"])
             return
         hops = t.get("hops", "")
-        if not hops.isdigit():
+        if not _ascii_uint(hops) or len(hops) > 4:
             return
         if any(c[3] == ev.id for c in self.claims.get(y, ())) or not ev.verify():
             return
@@ -854,16 +870,25 @@ class LibreTagService:
         self.b.stats.inc("lt_claim_seen")
 
     def _on_done_claim(self, ev: Event, t: dict, now: float) -> None:
-        """Another bridge says the tracker answered group g with report x. Accepted only with this bridge's
-        own evidence of report x (heard on its radio, or a verified kind 4243 on the relays) when x is a `y`
-        of an untimed entry of g (the tracker's own report)."""
+        """Another bridge says the tracker answered group g with report x. Accepted only from a known
+        bridge, never using an anchor `via` as `x`, with this bridge's own evidence of report x; non-peer
+        announced bridges are accepted only when this bridge actually sent group g and x is a valid
+        post-send answer. Cancels any armed fallbacks for group g as well."""
         stats, ledger = self.b.stats, self.b.ledger
         g, x = t.get("g"), t.get("done")
         if not self.cfg.group_ack or not _g(g) or not _y(x) or not isinstance(ev.created_at, int) \
                 or abs(now - ev.created_at) > CLAIM_MAX_AGE_S or ledger.group_done(g):
             return
+        if not self.known(ev.pubkey):
+            stats.inc("lt_group_done_claim_ignored")
+            return
         timed = [e for e in ledger.group_timed(g) if ledger.mailbox_pending(e.event_id)]
-        if not timed or not ev.verify():
+        armed = [fid for fid, fb in self.fallbacks.items() if fb["g"] == g]
+        if (not timed and not armed) or not ev.verify():
+            return
+        timed_vias = {v for e in timed for v in e.via_list}
+        if x in timed_vias:
+            stats.inc("lt_group_done_claim_ignored")
             return
         rp = ledger.report_path(x, now - self.cfg.report_path_ttl_s)
         seen = [rp.heard_at] if rp is not None else []
@@ -872,6 +897,28 @@ class LibreTagService:
         if not (ledger.group_has_untimed_y(g, x) and any(s_ <= now + 5 for s_ in seen)):
             stats.inc("lt_group_done_claim_ignored")
             return
+        latest_seen = max(s_ for s_ in seen if s_ <= now + 5)
+        is_peer = ev.pubkey in self.peers
+        refs = dict(self.send_refs.get(g, {}))
+        if refs:
+            containing = [ys for ys in ledger.group_untimed(g).values() if x in ys]
+            valid = any(
+                all(r != x and rh is not None and latest_seen - rh >= ACK_AFTER_VIA_S for r, rh in refs.items() if r in ys)
+                and all(rh is None or latest_seen >= rh - 5 for rh in refs.values())
+                for ys in containing)
+        elif is_peer:
+            min_created = min((e.created_at for e in timed), default=0)
+            valid = latest_seen >= min_created - 15
+        else:
+            valid = False
+        if not valid:
+            stats.inc("lt_group_done_claim_ignored")
+            return
+        for fid in armed:
+            fb = self.fallbacks.pop(fid, None)
+            if fb is not None:
+                fb["cancelled"] = x
+                stats.inc("lt_fallback_cancelled")
         n = ledger.group_close(g, now)
         stats.inc("lt_group_closed_by_claim")
         log.info("LT2 group %s answered (claim from another bridge): %d timed entries dropped", g, n)
@@ -1240,6 +1287,11 @@ class LibreTagService:
         if self.cfg.claim and not await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref):
             stats.inc("lt_cmd_lost_claim")
             fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="lost_claim")
+            # Close all sibling y tags of this report entry (e.g. copy 10 arriving 8 s later)
+            # so a bridge that lost the claim on copy 0 does not re-transmit on copy 10.
+            now_lost = self.b.clock()
+            for ey in self.b.ledger.entry_ys(entry.event_id):
+                self.b.ledger.answer(f"{ey}:{entry.pubkey}", now_lost)
             return
         await self._after_ack(ref)
         ok, _ = await self._send(entry, plan)
@@ -1261,6 +1313,7 @@ class LibreTagService:
         if ledger.timed_tx_count(now - 3600) >= cfg.timed_per_hour:
             return "lt_cmd_timed_hourly_cap"
         if entry.blind and (ledger.blind_tx_count(now - 86400, entry.via) >= cfg.blind_per_via_24h
+                            or ledger.blind_tx_count(now - 86400, f"pk:{entry.pubkey}") >= cfg.blind_per_via_24h
                             or ledger.blind_tx_count(now - 86400) >= cfg.blind_per_24h):
             return "lt_cmd_blind_cap"
         return None
@@ -1336,9 +1389,11 @@ class LibreTagService:
             ledger.timed_tx_add(entry.via, now)
             if entry.blind:
                 ledger.blind_tx_add(entry.via, now)
-        if plan.how == "path":
+                if entry.pubkey:
+                    ledger.blind_tx_add(f"pk:{entry.pubkey}", now)
+        if plan.how in ("path", "zero-hop"):
             for v in entry.via_list:
-                ledger.report_path_touch(v, now)  # R33
+                ledger.report_path_touch(v, now)  # R33: renew path/lock TTL on active use
         ledger.mailbox_mark_sent(entry.event_id, now)
         stats.inc(f"lt_cmd_sent_{'direct' if plan.how == 'path' else plan.how}")
         log.info("LT2 command for %s sent %s%s%s%s", entry.y, plan.how,
@@ -1459,10 +1514,10 @@ class LibreTagService:
         ledger.payload_mark_sent(b"ack" + pa, now)
         ledger.mailbox_mark_sent(entry.event_id, now)
         stats.inc("lt_ack_sent_near" if plan.form == "near" else "lt_ack_sent_routed")
+        ledger.report_path_touch(y, now)
+        for v in entry.via_list:
+            ledger.report_path_touch(v, now)  # R33: renew record and lock on both near and routed ACKs
         if plan.form == "routed":
-            ledger.report_path_touch(y, now)
-            for v in entry.via_list:
-                ledger.report_path_touch(v, now)  # R33: the via record and its lock live on
             if rp.is_direct and not rp.path:
                 ledger.report_path_learn(y, plan.tag_path, plan.path_hash_size, now)  # the path under the new x
             self.path_sends[y] = {"t": now, "via": entry.via, "hops": len(plan.tag_path)}
@@ -1490,7 +1545,8 @@ class LibreTagService:
 
     def _final(self, rows: list[MailboxEntry], now: float) -> None:
         for e in rows:
-            self.b.ledger.answer(e.y, now)
+            prefix = "a:" if e.ack else ""
+            self.b.ledger.answer(f"{prefix}{e.y}:{e.pubkey or ''}", now)
 
     def timed_tick(self, now: float) -> None:
         """Start the delivery of every timed entry whose claim time (`at` - claim lead) has come. An entry is
@@ -1525,11 +1581,11 @@ class LibreTagService:
         key = f"{entry.via}@{entry.at}"
         try:
             now = self.b.clock()
-            if rp is not None and entry.pubkey not in ledger.locked(entry.via):
+            if rp is not None and entry.pubkey not in ledger.locked(rp.x):
                 stats.inc("lt_cmd_unsigned")  # not signed by the key report `via` committed to
                 return
             if rp is not None and not (rp.heard_at - cfg.timed_max_late_s <= entry.at
-                                       <= rp.heard_at + cfg.timed_max_after_report_s):
+                                       <= max(rp.heard_at, rp.used_at or 0) + cfg.timed_max_after_report_s):
                 stats.inc("lt_spam_timed_window")  # A1, for entries that came before report `via`
                 return
             if entry.grp is not None and not ledger.group_done(entry.grp) and rp is not None:

@@ -7,9 +7,9 @@ import java.io.File
 
 /**
  * The command mailbox events (kind 4244) this app published, so a pending command can be
- * cancelled with a NIP-09 deletion signed by the same key (PROTOCOL.md 4). Since the signed
- * mailbox (4.2) that key is sk_n of report [MailboxKey.n], derived again when needed; [MailboxKey.sk]
- * is empty for new entries (older app versions stored a random key per event). Kept in the app's
+ * cancelled with a NIP-09 deletion signed by the same key (PROTOCOL.md 4). That key is sk_n of
+ * report [MailboxKey.n] (the signed mailbox, 4.2), derived again when needed, so nothing secret is
+ * stored. Kept in the app's
  * private no-backup storage while the command is pending; dropped when the command is
  * acknowledged, after its deletions reached a relay, or when the event has expired anyway.
  */
@@ -19,8 +19,6 @@ data class MailboxKey(
     val seq: Int,
     /** id of the 4244 event */
     val id: String,
-    /** hex of the event's secret key when it was random (before 0.11); "" = sk_n of [n] */
-    val sk: String = "",
     /** the event's NIP-40 expiration (unix s) */
     val exp: Long,
     /** cancelled: the deletion still has to reach a relay */
@@ -29,7 +27,7 @@ data class MailboxKey(
     val ys: List<String> = emptyList(),
     /**
      * The report the entry is sealed for: report n (untimed) or the report whose checks it targets
-     * (timed). -1: unknown (keys stored by older app versions), never treated as obsolete.
+     * (timed). -1: unknown, never treated as obsolete.
      */
     val n: Long = -1,
 )
@@ -41,11 +39,7 @@ class MailboxKeys(private val file: File?) {
     init {
         file?.takeIf { it.exists() }?.let { f ->
             runCatching { json.decodeFromString(ListSerializer(MailboxKey.serializer()), f.readText()) }
-                .getOrNull()?.let { stored ->
-                    list.addAll(stored.map { it.copy(sk = app.libretag.keys.Secrets.unwrap(it.sk)) })
-                    // 0.8.0: keys stored in plain form are rewritten wrapped
-                    if (stored.any { !app.libretag.keys.Secrets.isWrapped(it.sk) } && app.libretag.keys.Secrets.box != null) save()
-                }
+                .getOrNull()?.let { list.addAll(it) }
         }
     }
 
@@ -143,7 +137,7 @@ class MailboxKeys(private val file: File?) {
     private fun save() {
         val f = file ?: return
         val tmp = File(f.parentFile, f.name + ".tmp")
-        tmp.writeText(json.encodeToString(ListSerializer(MailboxKey.serializer()), list.map { it.copy(sk = app.libretag.keys.Secrets.wrap(it.sk)) }))
+        tmp.writeText(json.encodeToString(ListSerializer(MailboxKey.serializer()), list))
         tmp.renameTo(f)
     }
 
@@ -157,7 +151,7 @@ class MailboxKeys(private val file: File?) {
          * together with the event it removes (strfry keeps kind 5 otherwise).
          */
         fun deletion(k: MailboxKey, nowS: Long, commandKind: Int = 4244, derived: ByteArray? = null): NostrEvent? {
-            val sk = (k.sk.takeIf { it.isNotEmpty() }?.unhex() ?: derived)?.takeIf { it.size == 32 } ?: return null
+            val sk = derived?.takeIf { it.size == 32 } ?: return null
             val tags = listOf(listOf("e", k.id), listOf("k", commandKind.toString()), listOf("expiration", k.exp.toString()))
             return NostrEvent.sign(sk, nowS, KIND_DELETION, tags, "")
         }

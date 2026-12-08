@@ -27,7 +27,7 @@ data class BleSeen(val tagId: String, val device: BluetoothDevice, val leftS: In
 }
 
 /**
- * Scans for console adverts (PROTOCOL.md 6.2: manufacturer data 0xFFFF, first byte 0x25) while a
+ * Scans for console adverts (PROTOCOL.md 6.2: manufacturer data 0xFFFF, first byte 0x35) while a
  * screen that can use the console is in front, and recognises the owner's tags by their usb_key
  * (a salted 6 B tag, new every window). Never in the background. Android 12+ with the Nearby
  * devices permission (BLUETOOTH_SCAN with neverForLocation).
@@ -77,12 +77,13 @@ class BleConsoleScanner(private val app: LibreTagApp) {
         val p = r.scanRecord?.getManufacturerSpecificData(BleConsole.COMPANY) ?: return
         if (!BleConsole.isConsoleAdvert(p)) return
         if (keys.isEmpty() || keysAt < app.store.trackers.value.size) refreshKeys()
-        val id = keys.firstOrNull { BleConsole.advMatch(it.second, p) }?.first ?: return
+        val id = matchTag(p, keys) { app.bleWake.wakeSalts(it) } ?: return
         val now = System.currentTimeMillis()
-        // 0.12: the diagnosis keeps the sighting; an unasked new window is a restart nearby
-        val salt = LibreTag.bytesToHex(p.copyOfRange(2, 8))
+        // 0.12: the diagnosis keeps the sighting; an unasked new window is a restart nearby. LT3: the advert says
+        // why the window is open, and only a boot is a restart
+        val salt = LibreTag.bytesToHex(BleConsole.salt(p))
         app.store.get(id)?.let { cur ->
-            val asked = app.bleWake.asked(id)
+            val asked = app.bleWake.asked(id) || BleConsole.reason(p) != BleConsole.REASON_BOOT
             val next = BleBoots.onAdvert(cur, "console", salt, r.rssi, now, asked)
             if (next !== cur) {
                 app.store.updateTracker(id) { BleBoots.onAdvert(it, "console", salt, r.rssi, now, asked) }
@@ -117,6 +118,16 @@ class BleConsoleScanner(private val app: LibreTagApp) {
 
     companion object {
         const val TAG = "BleConsole"
+
+        /**
+         * Which tag of [keys] (id to usb_key) sent console advert [p]: a WAKE-reason advert only with one of the
+         * wake salts this phone advertised for that tag ([wakeSalts]), any other reason without one.
+         */
+        fun matchTag(p: ByteArray, keys: List<Pair<String, ByteArray>>, wakeSalts: (String) -> List<ByteArray>): String? {
+            if (!BleConsole.isConsoleAdvert(p)) return null
+            if (BleConsole.reason(p) != BleConsole.REASON_WAKE) return keys.firstOrNull { BleConsole.advMatch(it.second, p) }?.first
+            return keys.firstOrNull { (id, key) -> wakeSalts(id).any { BleConsole.advMatch(key, p, it) } }?.first
+        }
 
         /** Android 12+ only: older versions scan only with the location permission (PRODUCT.md). */
         val supported: Boolean get() = Build.VERSION.SDK_INT >= 31

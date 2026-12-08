@@ -146,7 +146,7 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
       <p class="lead">LibreTag is an open replacement for an AirTag for your car, jacket or backpack. Instead of strangers' phones and a cloud, it uses a LoRa radio link and bridges that anyone can run. It talks mostly to the nearest bridge or your own node, and goes through the wider MeshCore mesh only when nothing nearby answers. After each report it listens for a minute in case you have sent it a command. Only you can see the content, and nothing in the packet reveals which tracker sent it.</p>
       <div class="status">
         <span class="pill"><b>Firmware</b> Wio Tracker L1 / L1 Pro; ESP32-S3 stick with Wi-Fi on the bench</span>
-        <span class="pill"><b>Protocol</b> LT2</span>
+        <span class="pill"><b>Protocol</b> LT3</span>
         <span class="pill"><b>Apps</b> Android</span>
         <span class="pill warn"><b>Status</b> runs on hardware, still a prototype</span>
       </div>
@@ -309,7 +309,7 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
       </div>
       <div class="cols">
         <div class="card"><h3>One packet per report</h3><p>Every report is one encrypted packet, sent first as a zero-hop hello that no repeater forwards. Your app confirms it through a bridge or your own node. Only when nobody confirms and the tag moved or was silent too long, or on an event such as a command answer or low battery, the tag sends the report through the repeaters, starting in the narrowest region (near a border possibly a copy to the neighboring network). The interval has a random offset of ±10 %, so it cannot be recognized by its regularity.</p></div>
-        <div class="card"><h3>LT2 encryption</h3><p>The report is encrypted so that an identical counter reveals nothing. It has a rotating 4-byte tag, the key for reading is separate from the key for commands, and every 64 reports it advances (ratchet), so a stolen tracker does not reveal old positions. After pairing the key leaves the tracker and the USB console locks.</p></div>
+        <div class="card"><h3>LT3 encryption</h3><p>The report is encrypted so that an identical counter reveals nothing. It has a rotating 4-byte tag, the key for reading is separate from the key for commands, and every 64 reports it advances (ratchet), so a stolen tracker does not reveal old positions. After pairing the key leaves the tracker and the USB console locks.</p></div>
         <div class="card"><h3>Commands after the report</h3><p>The app holds the command and sends it after the tracker's report, while the tracker listens for a minute, or at the next check of a quiet tracker. It transmits it from its own radio and also leaves it in the Nostr mailbox, from where any bridge delivers it. When the phone is near the tag, it also advertises the command over Bluetooth. The tracker confirms it in its next report.</p></div>
         <div class="card"><h3>Bridges</h3><p>Any bridge publishes a captured report to Nostr as an encrypted event with a random signature. It cannot read the content. That is how you see the tracker even outside the range of your own nodes. A bridge sends a command only when it is signed with the key that the tracker's last report points to. Only you and the people you gave control of the tag have that key, so a stranger cannot get a bridge to send anything to your tag.</p></div>
       </div>

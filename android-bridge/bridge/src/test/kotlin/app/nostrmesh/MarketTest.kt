@@ -45,7 +45,7 @@ import kotlin.random.Random
 /**
  * PROTOCOL.md 4.1 on the Android bridge (parity with host/src/nostrmesh/market.py and lt2svc.py):
  * mailbox-v2.json vectors, seen-first matching, first hearing only, bridge key, counted claims,
- * format 2 routes and targeting, airtime order, receipts, announcements, subscriptions.
+ * routes and targeting, airtime order, receipts, announcements, subscriptions.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MarketTest {
@@ -77,7 +77,7 @@ class MarketTest {
         val r = FakeRelays()
         val clock = { start + testScheduler.currentTime }
         m.clock = clock
-        val b = Bridge(this, m, r, if (pow) cfg else cfg.legacyTiming(), emptyList(), clock = clock, random = Random(7),
+        val b = Bridge(this, m, r, if (pow) cfg else cfg.noAnchorLead(), emptyList(), clock = clock, random = Random(7),
             newKey = keySource(), bridgeKey = key)
         return Rig(b, m, r, clock)
     }
@@ -100,8 +100,8 @@ class MarketTest {
             listOfNotNull(at?.let { listOf("at", "$it") }, via?.let { listOf("via", it) }),
         Base64.getEncoder().encodeToString(payload), if (stranger) testKey(key) else null)
 
-    private fun fmt2(route: String, vararg p: String, r: String? = null) =
-        listOf(listOf("v", "2"), listOf("route", route)) + p.map { listOf("p", it) } + listOfNotNull(r?.let { listOf("r", it) })
+    private fun targets(route: String, vararg p: String, r: String? = null) =
+        listOf(listOf("v", "3"), listOf("route", route)) + p.map { listOf("p", it) } + listOfNotNull(r?.let { listOf("r", it) })
 
     private fun announcement(sk: ByteArray, nowS: Long, net: String = "") =
         NostrEvent.sign(sk, nowS, Market.ANNOUNCE_KIND, Market.announceTags(net, nowS), "{}")
@@ -127,8 +127,8 @@ class MarketTest {
             val t = Market.targeting(tagsOf(v))
             assertEquals(v.s("note"), v["valid"]!!.jsonPrimitive.boolean, t != null)
             val parsed = v["parsed"]?.jsonObject ?: continue
-            assertEquals(parsed["format"]!!.jsonPrimitive.int, t!!.fmt)
-            assertEquals(parsed.s("route"), t.route)
+            assertEquals(Market.FORMAT3, parsed["format"]!!.jsonPrimitive.content)
+            assertEquals(parsed.s("route"), t!!.route)
             assertEquals(parsed["p"]!!.jsonArray.map { it.jsonPrimitive.content }, t.p)
             assertEquals(parsed["r"]!!.jsonPrimitive.let { if (it.isString) it.content else null }, t.r)
         }
@@ -294,7 +294,7 @@ class MarketTest {
             Lt2.claimEvent(y, hops, g.nowS(), other, proof)
         val announce = { g: Rig, _: ByteArray -> kotlinx.coroutines.runBlocking { g.b.onRelayEvent(announcement(other, g.nowS()).toJson()) } }
 
-        assertTrue("random key (older bridge): ignored", untimedWithRival { g, _ -> Lt2.claimEvent(y, 0, g.nowS(), testKey(88)) })
+        assertTrue("random key: ignored", untimedWithRival { g, _ -> Lt2.claimEvent(y, 0, g.nowS(), testKey(88)) })
         assertTrue("unannounced key with a proof: ignored", untimedWithRival { g, p -> claim(g, p) })
         assertFalse("configured peer, no proof needed", untimedWithRival(BridgeConfig(peers = listOf(otherPub))) { g, p -> claim(g, p, proof = null) })
         assertFalse("peer as npub", untimedWithRival(BridgeConfig(peers = listOf(app.nostrmesh.nostr.Bech32.npub(testPub(501))))) { g, p -> claim(g, p, proof = null) })
@@ -309,9 +309,9 @@ class MarketTest {
             kotlinx.coroutines.runBlocking { g.b.onRelayEvent(a.copy(sig = announcement(me, g.nowS()).sig).toJson()) }
         }) { g, p -> claim(g, p) })
         // named in p: counts with a proof; the index in p comes before hops
-        assertFalse("named first, farther away", untimedWithRival(extra = fmt2("flood", otherPub, mePub), heard = hops2) { g, p -> claim(g, p, hops = 3) })
-        assertTrue("named second, nearer", untimedWithRival(extra = fmt2("flood", mePub, otherPub)) { g, p -> claim(g, p, hops = 0) })
-        assertTrue("named, wrong proof", untimedWithRival(extra = fmt2("flood", otherPub, mePub)) { g, _ -> claim(g, rep(7)) })
+        assertFalse("named first, farther away", untimedWithRival(extra = targets("flood", otherPub, mePub), heard = hops2) { g, p -> claim(g, p, hops = 3) })
+        assertTrue("named second, nearer", untimedWithRival(extra = targets("flood", mePub, otherPub)) { g, p -> claim(g, p, hops = 0) })
+        assertTrue("named, wrong proof", untimedWithRival(extra = targets("flood", otherPub, mePub)) { g, _ -> claim(g, rep(7)) })
     }
 
     @Test
@@ -332,7 +332,7 @@ class MarketTest {
         }
     }
 
-    // ------------------------------------------------------------------ format 2: route and targeting
+    // ------------------------------------------------------------------ route and targeting
 
     @Test
     fun formatTwoRouteBinds() = runTest {
@@ -346,7 +346,7 @@ class MarketTest {
         for (c in cases) {
             val g = rig()
             val p = rep(9)
-            g.b.onRelayEvent(entry(18, g.nowS(), listOf(Lt2.tag(p)), fmt2(c.route, mePub)).toJson())
+            g.b.onRelayEvent(entry(18, g.nowS(), listOf(Lt2.tag(p)), targets(c.route, mePub)).toJson())
             advanceTimeBy(1000)
             g.b.hear(p, c.heard)
             advanceUntilIdle()
@@ -363,7 +363,7 @@ class MarketTest {
         val p = rep(10)
         // without tx_path_data no direct sending
         val g2 = rig(caps = setOf(Caps.RX_PATH))
-        g2.b.onRelayEvent(entry(18, g2.nowS(), listOf(Lt2.tag(p)), fmt2("direct", mePub)).toJson())
+        g2.b.onRelayEvent(entry(18, g2.nowS(), listOf(Lt2.tag(p)), targets("direct", mePub)).toJson())
         advanceTimeBy(1000)
         g2.b.hear(p, hops2)
         advanceUntilIdle()
@@ -378,7 +378,7 @@ class MarketTest {
             g.b.hear(via, heard)
             advanceUntilIdle()
             val n = g.nowS()
-            g.b.onRelayEvent(entry(20, n, listOf("c0de0003"), fmt2("direct", mePub), at = n + 900, via = Lt2.tag(via)).toJson())
+            g.b.onRelayEvent(entry(20, n, listOf("c0de0003"), targets("direct", mePub), at = n + 900, via = Lt2.tag(via)).toJson())
             startAt(g, n + 900)
             advanceUntilIdle()
             val got = g.m.sent.map {
@@ -408,20 +408,20 @@ class MarketTest {
         val noV = rig(base)
         noV.b.onRelayEvent(NostrEvent.sign(testKey(22), noV.nowS(), Lt2.KIND_COMMAND, listOf(listOf("y", "c0de0004"),
             listOf("route", "flood")), Base64.getEncoder().encodeToString(pc)).toJson())
-        assertEquals("format 1 (no v): refused", 0, noV.b.mailbox.size)
-        assertTrue("open format 2", stored(base, fmt2("flood")))
-        assertTrue("names this bridge", stored(base, fmt2("flood", otherPub, mePub)))
-        assertFalse("names others only", stored(base, fmt2("flood", otherPub)))
-        assertFalse("no bridge key", stored(base, fmt2("flood", mePub), key = null))
-        assertFalse("malformed route", stored(base, fmt2("far")))
+        assertEquals("no v tag: refused", 0, noV.b.mailbox.size)
+        assertTrue("open entry", stored(base, targets("flood")))
+        assertTrue("names this bridge", stored(base, targets("flood", otherPub, mePub)))
+        assertFalse("names others only", stored(base, targets("flood", otherPub)))
+        assertFalse("no bridge key", stored(base, targets("flood", mePub), key = null))
+        assertFalse("malformed route", stored(base, targets("far")))
         val closed = base.copy(acceptOpen = false)
-        assertFalse("open off: open entry", stored(closed, fmt2("flood")))
-        assertTrue("open off: named", stored(closed, fmt2("flood", mePub)))
+        assertFalse("open off: open entry", stored(closed, targets("flood")))
+        assertTrue("open off: named", stored(closed, targets("flood", mePub)))
         val sk = base.copy(networks = listOf("sk"))
-        assertTrue("own network", stored(sk, fmt2("flood", mePub, r = "sk")))
-        assertFalse("other network", stored(sk, fmt2("flood", mePub, r = "cz")))
-        assertTrue("no r", stored(sk, fmt2("flood", mePub)))
-        assertTrue("no networks configured: any r", stored(base, fmt2("flood", mePub, r = "cz")))
+        assertTrue("own network", stored(sk, targets("flood", mePub, r = "sk")))
+        assertFalse("other network", stored(sk, targets("flood", mePub, r = "cz")))
+        assertTrue("no r", stored(sk, targets("flood", mePub)))
+        assertTrue("no networks configured: any r", stored(base, targets("flood", mePub, r = "cz")))
     }
 
     // ------------------------------------------------------------------ airtime order
@@ -453,7 +453,7 @@ class MarketTest {
         val ps = (0 until 5).map { rep(20 + it) }
         val n = g.nowS()
         ps.take(3).forEachIndexed { i, p -> g.b.onRelayEvent(entry(30 + i, n, listOf(Lt2.tag(p)), payload = pcN(i)).toJson()) }
-        g.b.onRelayEvent(entry(33, n, listOf(Lt2.tag(ps[3])), fmt2("flood", mePub), pcN(3)).toJson()) // names this bridge
+        g.b.onRelayEvent(entry(33, n, listOf(Lt2.tag(ps[3])), targets("flood", mePub), pcN(3)).toJson()) // names this bridge
         g.b.onRelayEvent(entry(34, n, listOf(Lt2.tag(ps[4])), payload = pcN(4)).toJson()) // heard directly: zero-hop
         advanceTimeBy(1000)
         for (i in 0 until 4) { g.b.hear(ps[i], hops4); advanceUntilIdle() } // 3+ hops: a flood
@@ -516,7 +516,7 @@ class MarketTest {
         g.b.hear(p, direct0) // a copy
         g.b.hear(rep(42), direct0.copy(receivedAtMs = g.clock() - 600_000)) // a stale queued frame
         g.b.hear(rep(45), direct0.copy(routeType = "flood", queued = true)) // marked queued by the node
-        g.b.hear(ByteArray(Lt2.BLE_LEN) { 7 }) // not a 45 B report
+        g.b.hear(ByteArray(Lt2.BLE_LEN) { 7 }) // not a 61 B report
         advanceUntilIdle()
         assertEquals(1, g.r.ofKind(Market.RECEIPT_KIND).size)
         g.b.hear(rep(43), RxMeta(routeType = "direct", path = ByteArray(0), pathHashSize = 1)) // a hello or a routed copy
@@ -545,7 +545,7 @@ class MarketTest {
             assertEquals("up" to g.nowS(), a.radio)
             assertTrue(a.open)
             assertTrue(a.receipts)
-            assertEquals(listOf(0, 40), a.signed) // legacyTiming() rig: anchor lead 0; late_max_s 40
+            assertEquals(listOf(0, 40), a.signed) // noAnchorLead() rig: anchor lead 0; late_max_s 40
             assertTrue(ev.tags.none { it[0] == "pow" })
             assertEquals(g.nowS() + 7 * 86400, a.expires)
             assertTrue(listOf("relay", "wss://nostr.example.com") in ev.tags)

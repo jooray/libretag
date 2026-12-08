@@ -145,8 +145,9 @@ def build_deletion(ev: Event, sk: bytes, created_at: int) -> Event:
                       "", os.urandom(32))
 
 
-def ack_matches(rep: Report, seq: int) -> bool:
-    return rep.cmd_ack and rep.cmd_seq == (seq & 0x0F)
+def ack_matches(rep: Report, seq: int, fp: int | None = None) -> bool:
+    """LT3: the full 8-bit seq (byte 37) and, when known, the command's fingerprint (byte 38)."""
+    return rep.cmd_ack and rep.cmd_seq == (seq & 0xFF) and (fp is None or rep.cmd_fp == fp)
 
 
 def sub_tags(keys: Keys, last_n: int) -> list[str]:

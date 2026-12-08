@@ -1,5 +1,7 @@
 /*
- * LibreTag protocol core, version 2 (PROTOCOL.md). Portable C99, no allocation, no OS.
+ * LibreTag protocol core, wire format LT3 (PROTOCOL.md). Portable C99, no allocation, no OS.
+ * The root key derivation ("LT2-id/usb/dm/view/cmd/next/auth") is kept from LT2 so a paired tag
+ * keeps its keys across the upgrade; every wire label is "LT3-*".
  *
  * The platform supplies the primitives (ZephCore: MeshCore's SHA256/AES128; host tests: OpenSSL):
  *   lt_hmac_sha256(), lt_sha256(), lt_aes128_encrypt_block(), lt_aes128_decrypt_block()
@@ -19,18 +21,23 @@ extern "C" {
 #define LT_ID_SIZE 8
 #define LT_TAG_LEN 4
 #define LT_MAC_LEN 8               /* plain seal: commands, packets j >= 2 */
-#define LT_RMAC_LEN 6              /* report v2 (j = 0, 1) */
-#define LT_COMMIT_LEN 3            /* report v2: commitment c to the mailbox key pk_n */
-#define LT_COMMIT_OFF 4            /* c sits at P[4..6] */
+#define LT_RMAC_LEN 8              /* LT3 report on air (j = 0, 1, 9, 10, 11) */
+#define LT_COMMIT_LEN 4            /* LT3 report on air: commitment c to the mailbox key pk_n */
+#define LT_COMMIT_OFF 4            /* c sits at P[4..7] */
 #define LT_EPOCH_REPORTS 64
-#define LT_REPORT_PT_LEN 33
-#define LT_REPORT_PT_LEN_STEALTH 39
-#define LT_REPORT_P_LEN 45         /* v2: tag 4 + c 3 + ct 32 + mac 6; history (j 2, 3): tag + ct 33 + mac 8 */
-#define LT_REPORT_P_LEN_STEALTH 51
+#define LT_REPORT_PT_LEN 46
+#define LT_REPORT_PT_LEN_STEALTH 52
+#define LT_REPORT_P_LEN 61         /* tag 4 + c 4 + ct 45 + mac 8 */
+#define LT_REPORT_P_LEN_STEALTH 67
+#define LT_HIST_P_LEN 58           /* history (j 2, 3): tag 4 + ct 46 + mac 8 (plain seal, type byte kept) */
+#define LT_WIFI_PT_LEN 33          /* Wi-Fi packet (j = 4) plaintext */
+#define LT_WIFI_PT_LEN_STEALTH 39
+#define LT_WIFI_P_LEN 45
+#define LT_WIFI_P_LEN_STEALTH 51
 #define LT_CMD_PT_LEN 17
 #define LT_CMD_P_LEN 29
 #define LT_MAX_NB 5
-#define LT_REPORT_PACKET_LEN 53    /* header + path_len + 51-byte GRP_DATA payload */
+#define LT_REPORT_PACKET_LEN 69    /* header + path_len + 67-byte GRP_DATA payload */
 #define LT_BLE_PT_LEN 129          /* BLE packet plaintext (PROTOCOL.md 2.3) */
 #define LT_BLE_PT_LEN_STEALTH 135
 #define LT_BLE_P_LEN 141
@@ -40,8 +47,8 @@ extern "C" {
 #define LT_BLE_HDR_LEN 8
 #define LT_BLE_AD_MAX 64           /* AD structures kept per device */
 
-#define LT_TYPE_REPORT 0x21
-#define LT_TYPE_COMMAND 0x22
+#define LT_TYPE_REPORT 0x31
+#define LT_TYPE_COMMAND 0x32
 #define LT_TYPE_BLE 0x23
 #define LT_TYPE_WIFI 0x24
 
@@ -52,10 +59,18 @@ extern "C" {
 #define LT_F_QUIET 0x10
 #define LT_F_QUIET_OWNER 0x20
 #define LT_F_BLE_SUM 0x40
-#define LT_F_SYNC 0x80            /* 0.10.0: the tag's schedule anchor is report n - 1 (was CHECKS in 0.7 to 0.9) */
-#define LT_B2_PARKED 0x08         /* 0.7: byte 2 bit 3, with QUIET and not QUIET_OWNER: parked */
-#define LT_B2_MODE 0x03           /* 0.9.4: byte 2 bits 0-1 mode (was bits 0-2, values 0-3 only) */
-#define LT_B2_BOOT 0x04           /* 0.9.4: byte 2 bit 2, the first report since a boot */
+#define LT_F_MUST_FLOOD 0x80      /* LT3: the tag floods if this hello / routed copy is not ACKed */
+#define LT_B2_PARKED 0x08         /* byte 2 bit 3, with QUIET and not QUIET_OWNER: parked */
+#define LT_B2_MODE 0x03           /* byte 2 bits 0-1 mode */
+#define LT_B2_BOOT 0x04           /* byte 2 bit 2, the first report since a boot */
+#define LT_B2_LINK_SHIFT 4        /* LT3: byte 2 bits 4-5 link (lt_link_t) */
+#define LT_B2_LINK_MASK 0x30
+#define LT_B2_PREV_ACTIVE 0x40    /* LT3: the previous grid still has slots */
+#define LT_B2_SCHED_MISMATCH 0x80 /* LT3: the anchor's grid differs from the current interval / report_every */
+#define LT_ANCHOR_DELTA_NONE 0
+#define LT_ANCHOR_DELTA_STALE 65535
+#define LT_HOLD_LEFT_NONE 255
+#define LT_CHECK_S_UNKNOWN 255
 #define LT_NB_WIFI 0x80            /* byte 15 bit 7: Wi-Fi layout */
 
 /* copies j of report n (PROTOCOL.md 2) */
@@ -110,7 +125,7 @@ static inline uint32_t lt_epoch(uint32_t n) { return n / LT_EPOCH_REPORTS; }
 void lt_keys_from_k0(const uint8_t k0[LT_K0_SIZE], lt_keys_t *k);
 /* Ratchet view and command keys forward to `epoch` (no-op if not ahead). Old keys are overwritten. */
 void lt_keys_advance(lt_keys_t *k, uint32_t epoch);
-/* Mailbox key of report n (PROTOCOL.md 4): sk_n = HMAC(C_e(n), "LT2-mb" || u32(n)) mod N, 0 -> 1.
+/* Mailbox key of report n (PROTOCOL.md 4): sk_n = HMAC(C_e(n), "LT3-mb" || u32(n)) mod N, 0 -> 1.
  * The tracker needs pk_n = sk_n * G (x-only, lt_secp_pubkey) once per report for the commitment. */
 void lt_mailbox_sk(const uint8_t cmd_e[32], uint32_t n, uint8_t sk[32]);
 /* USB unlock response: HMAC(usb_key, "LT2-auth" || challenge)[0:16]. */
@@ -125,7 +140,8 @@ typedef struct {
 	uint8_t battery;        /* %, 255 = unknown */
 	lt_mode_t mode;
 	bool cmd_ack;
-	uint8_t cmd_seq;
+	uint8_t cmd_seq;        /* byte 37, full 8 bits */
+	uint8_t cmd_fp;         /* byte 38, lt_command_fp() of the last command taken */
 	bool low_batt;
 	bool nb_discover;       /* nb[].snr4 is the repeater's SNR of us */
 	uint8_t nb_total;       /* repeaters heard / answering in total */
@@ -137,7 +153,19 @@ typedef struct {
 	bool quiet;             /* last report before a quiet stretch */
 	bool quiet_owner;       /* its reason: owner's device nearby (else a home zone, or parked) */
 	bool quiet_parked;      /* 0.7: with quiet and not quiet_owner: parked (byte 2 bit 3) */
-	bool sync;              /* 0.10.0: flags bit 7 SYNC (PROTOCOL.md 2.6) */
+	bool must_flood;        /* flags bit 7 */
+	uint8_t link;           /* byte 2 bits 4-5, lt_link_t */
+	bool prev_active;       /* byte 2 bit 6 */
+	bool sched_mismatch;    /* byte 2 bit 7 */
+	uint16_t anchor_delta;  /* bytes 33-34: lt_sched_anchor_delta_for() */
+	uint16_t sched_interval_min; /* bytes 35-36 bits 0-10 */
+	uint8_t sched_report_every;  /* bytes 35-36 bits 11-15 */
+	uint8_t hold_left_q;    /* byte 39: remaining hold in 15 min, 255 none */
+	uint8_t check_s;        /* byte 40: 0 off, 1..180, 255 unknown */
+	uint8_t idle_floods_left; /* byte 42 bits 0-3 */
+	uint8_t flood_lvl;      /* byte 42 bits 4-5 */
+	uint8_t hold_cfg;       /* byte 43 bits 0-3 */
+	uint8_t ack_patience;   /* byte 43 bits 4-5 */
 	uint8_t next_in;        /* lt_next_in_encode() */
 	uint8_t energy;         /* lt_energy_encode() */
 	bool has_ble;           /* BLE summary in bytes 28..30 (at most 4 repeaters) */
@@ -160,11 +188,18 @@ typedef struct {
 	bool wifi_has_tail2;
 	uint8_t wifi_tail2[3];
 	int8_t wifi_tail2_rssi;
-	/* 0.9.4: the first report since a boot (byte 2 bit 2). Without has_fix and outside the Wi-Fi
-	 * seed2 layout, byte 14 carries boot_info (lt_boot_info) instead of hacc_m. */
+	/* the first report since a boot (byte 2 bit 2); boot_info (lt_boot_info) in byte 41 */
 	bool boot;
 	uint8_t boot_info;
 } lt_report_t;
+
+/* a report with the LT3 "unknown" defaults (hold_left_q, check_s 255, 8 floods left, hacc_m 255) */
+void lt_report_init(lt_report_t *r);
+/* bytes 35-36 */
+static inline uint16_t lt_sched_cfg(uint16_t interval_min, uint8_t report_every)
+{
+	return (uint16_t)((interval_min > 2047 ? 2047 : interval_min) | ((report_every > 31 ? 31 : report_every) << 11));
+}
 
 /* byte 31: 0 none, 1..120 x 30 s, 121..255 1 h + (v - 120) x 15 min */
 uint8_t lt_next_in_encode(uint32_t seconds);
@@ -176,20 +211,19 @@ uint8_t lt_rssi_q(int rssi);
 
 void lt_report_encode(const lt_report_t *r, uint8_t pt[LT_REPORT_PT_LEN]);
 void lt_report_tag(const uint8_t view_e[32], uint32_t n, uint8_t j, uint8_t tag[LT_TAG_LEN]);
-/* j = 0, 1 (on air, v2): P = x || c || ct || mac6, c bound to pk_n (required, else 0 is returned).
- * j = 2, 3 (history): P = x || ct || mac8 with the type byte, pk_n unused (may be NULL).
- * Returns 45, or 51 with stealth padding. */
+/* j = 0, 1, 9, 10, 11 (on air): P = x || c4 || ct45 || mac8 (61 B, 67 stealth), c bound to pk_n (required,
+ * else 0 is returned). j = 2, 3 (history): P = x || ct46 || mac8 with the type byte (58 B), pk_n unused. */
 size_t lt_seal_report(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t n, uint8_t j, const lt_report_t *r,
                       bool stealth, uint8_t out[LT_REPORT_P_LEN_STEALTH]);
-/* v2 report (j = 0, 1): checks the tag and the mac; pt gets the 33 B plaintext with type 0x21 in front. */
-bool lt_open_report_v2(const uint8_t view_e[32], uint32_t n, uint8_t j, const uint8_t *p, size_t len,
+/* report on air: checks the tag and the mac; pt gets the 46 B plaintext with type 0x31 in front. */
+bool lt_open_report_v3(const uint8_t view_e[32], uint32_t n, uint8_t j, const uint8_t *p, size_t len,
                        uint8_t pt[LT_REPORT_PT_LEN]);
-/* c over P (45 or 51 B; bytes 4..6 are skipped): what a bridge checks against a stored event's pubkey. */
+/* c over P (61 or 67 B; bytes 4..7 are skipped): what a bridge checks against a stored event's pubkey. */
 void lt_report_commit(const uint8_t pk_n[32], const uint8_t *p, size_t len, uint8_t c[LT_COMMIT_LEN]);
-/* Full flood packet (path_len 0) on the hashtag channel: 53 bytes (0 without pk_n). */
+/* Full flood packet (path_len 0) on the hashtag channel: 69 bytes (0 without pk_n). */
 size_t lt_build_channel_report_packet(const uint8_t view_e[32], const uint8_t pk_n[32], const uint8_t chan_key[16],
                                       uint32_t n, uint8_t j, const lt_report_t *r, uint8_t out[LT_REPORT_PACKET_LEN]);
-/* Full flood packet without the channel envelope (stealth): 53 bytes. */
+/* Full flood packet without the channel envelope (stealth): 69 bytes. */
 size_t lt_build_stealth_report_packet(const uint8_t view_e[32], const uint8_t pk_n[32], uint32_t n, uint8_t j,
                                       const lt_report_t *r, uint8_t out[LT_REPORT_PACKET_LEN]);
 
@@ -236,11 +270,11 @@ typedef struct {
  * repeater's place) and the Wi-Fi packet plaintext from a scan. Returns false
  * when no AP can be a seed. *with_pkt tells whether the packet has content. */
 bool lt_wifi_select(const lt_wifi_ap_t *aps, size_t n, uint32_t rotation, lt_report_t *r,
-                    uint8_t pkt[LT_REPORT_PT_LEN], bool *with_pkt);
+                    uint8_t pkt[LT_WIFI_PT_LEN], bool *with_pkt);
 /* The same; with seed2_in_report (the report has no fix time) the second seed goes into the report
  * (wifi_has_seed2) and the tail rotates over the APs after both seeds. */
 bool lt_wifi_select_ex(const lt_wifi_ap_t *aps, size_t n, uint32_t rotation, bool seed2_in_report, lt_report_t *r,
-                       uint8_t pkt[LT_REPORT_PT_LEN], bool *with_pkt);
+                       uint8_t pkt[LT_WIFI_PT_LEN], bool *with_pkt);
 
 /* --- Wi-Fi zones (docs/design/fw-wifi-esp32.md) ---
  * A zone is a fingerprint of the APs seen at a place: per AP a 32-bit keyed hash of the BSSID (the
@@ -484,7 +518,7 @@ uint8_t lt_boot_resets_next(uint8_t prev, bool announced, bool deliberate);
  * 5 brownout, 6 watchdog, 7 crash: the last_reset= words) from LT_RST_* bits, picked as `status`
  * does: crash, watchdog, brown-out, then pin, debug, power, soft. */
 uint8_t lt_boot_cause(uint8_t rst);
-/* Byte 14 of a boot report without a fix: bits 0-2 cause, bits 3-7 resets in a row (max 31). */
+/* Byte 41 of a boot report: bits 0-2 cause, bits 3-7 resets in a row (max 31). */
 uint8_t lt_boot_info(uint8_t cause, uint8_t resets);
 
 /* Counter at boot. Every source is an upper bound of what was used: the state file's n_next
@@ -498,7 +532,13 @@ typedef struct {
 	uint8_t seq;
 	uint8_t op;
 	uint8_t args[14];
+	uint8_t fp;  /* set by the open functions: lt_command_fp() of the plaintext */
 } lt_command_t;
+
+/* SHA-256("LT3-cfp" || pt)[0]: the report echoes it in byte 38 next to cmd_seq */
+uint8_t lt_command_fp(const uint8_t pt[LT_CMD_PT_LEN]);
+/* the same from the fields */
+uint8_t lt_command_fp_of(const lt_command_t *c);
 
 /* k = 0: the window right after report n; k >= 1: check k after it (0.7, u16(k) in the derivation). */
 void lt_command_tag_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t tag[LT_TAG_LEN]);
@@ -526,7 +566,7 @@ static inline bool lt_parse_channel_command_packet(const uint8_t cmd_e[32], cons
 
 /* --- command over Bluetooth advertising (0.7.7, PROTOCOL.md 3.1) ---
  * The owner's phone advertises a pending command as manufacturer data (company 0xFFFF):
- * type 0x22, tag xc(n, k) 4 B, ciphertext bytes 1..8 of the sealed command, mac 8 B (21 B).
+ * type 0x32, tag xc(n, k) 4 B, ciphertext bytes 1..8 of the sealed command, mac 8 B (21 B).
  * The type byte and the zero tail (plaintext offsets 9..16) are not sent: the tag puts their
  * keystream back and opens the full 29 B command with lt_open_command_k, the same check as on
  * the mesh. k is the check of this wake-up, or LT_BLE_K_NEXT at a wake-up that is not a check. */
@@ -546,13 +586,19 @@ bool lt_ble_command_open(const uint8_t cmd_e[32], uint32_t n, uint16_t k, const 
 /* the 21 B payload in an advert's AD bytes, or NULL; no keys needed (the scan callback's filter) */
 const uint8_t *lt_ble_command_find(const uint8_t *ad, size_t len);
 
-/* --- console over Bluetooth (0.8.0, PROTOCOL.md 6.2) ---
- * After a boot a paired tag advertises for LT_BCON_WINDOW_S: manufacturer data (company 0xFFFF)
- * type 0x25, left (s / 2, rounded up, 255 = more than 508 s), salt 6 B, HMAC(usb_key,
- * "LT2-bcon-adv" || salt)[0:6]. Frames on the console service: HELLO ver tag_nonce, AUTH app_nonce
- * proof_a, READY proof_t, then DATA 0x10 ct mac. Session keys from usb_key and both nonces. */
-#define LT_BCON_ADV_TYPE 0x25
-#define LT_BCON_ADV_LEN 14
+/* --- console over Bluetooth (PROTOCOL.md 6.2) ---
+ * A paired tag advertises its console window: manufacturer data (company 0xFFFF) type 0x35,
+ * flags (bits 0-1 reason), left (s / 2, rounded up, 255 = more than 508 s), salt 6 B,
+ * HMAC(usb_key, "LT3-bcon-adv" || flags || left || salt [|| wake_salt when reason = WAKE])[0:6].
+ * Frames on the console service: HELLO ver tag_nonce, AUTH app_nonce proof_a, READY proof_t, then
+ * DATA 0x10 ct mac. Session keys from usb_key and both nonces. */
+#define LT_BCON_ADV_TYPE 0x35
+#define LT_BCON_ADV_LEN 15
+#define LT_BCON_REASON_BOOT 0
+#define LT_BCON_REASON_CMD 1   /* BLE_CONSOLE command */
+#define LT_BCON_REASON_WAKE 2  /* the phone's wake advert 0x36: wake_salt is bound into the tag */
+#define LT_BCON_REASON_LOCAL 3 /* USB or the console */
+#define LT_BCON_SALT_LEN 6
 #define LT_BCON_VER 0x01
 #define LT_BCON_HELLO 0x01
 #define LT_BCON_AUTH 0x02
@@ -577,18 +623,23 @@ typedef struct {
 	uint32_t ctr[2];   /* next frame number per direction */
 } lt_bcon_t;
 
-void lt_bcon_adv(const uint8_t usb_key[32], const uint8_t salt[6], uint32_t left_s, uint8_t out[LT_BCON_ADV_LEN]);
-bool lt_bcon_adv_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len);
-/* 0.9.5: console wake advert (PROTOCOL.md 3.2). The owner's phone advertises manufacturer data
- * (company 0xFFFF) type 0x26, salt 6 B, HMAC(usb_key, "LT2-bcon-wake" || salt)[0:6]. A tag that
- * sees it in a wake-up scan opens its console window. It needs no report counter n, so it still
- * works after the phone lost track of the tag's n or epoch. */
-#define LT_BCON_WAKE_TYPE 0x26
-#define LT_BCON_WAKE_LEN 13
-void lt_bcon_wake(const uint8_t usb_key[32], const uint8_t salt[6], uint8_t out[LT_BCON_WAKE_LEN]);
-/* constant-time tag compare */
-bool lt_bcon_wake_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len);
-/* the 13 B payload in an advert's AD bytes, or NULL; no keys needed (the scan callback's filter) */
+/* wake_salt: required for LT_BCON_REASON_WAKE (else false / nothing written), ignored otherwise */
+bool lt_bcon_adv(const uint8_t usb_key[32], const uint8_t salt[6], uint32_t left_s, uint8_t reason,
+                 const uint8_t *wake_salt, uint8_t out[LT_BCON_ADV_LEN]);
+/* wake_salt: the salt of the phone's own wake advert, NULL when it sent none (a WAKE advert then fails) */
+bool lt_bcon_adv_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len, const uint8_t *wake_salt);
+/* Console wake advert (PROTOCOL.md 3.2). The owner's phone advertises manufacturer data (company
+ * 0xFFFF) type 0x36, op, wake_salt 6 B, HMAC(usb_key, "LT3-bcon-wake" || op || wake_salt)[0:6]. A tag
+ * that sees it in a wake-up scan opens its console window and binds wake_salt into its 0x35 adverts.
+ * It needs no report counter n, so it still works after the phone lost track of the tag's n. */
+#define LT_BCON_WAKE_TYPE 0x36
+#define LT_BCON_WAKE_LEN 14
+#define LT_BCON_WAKE_OP_CONSOLE 0
+#define LT_BCON_WAKE_OP_HERE 1
+void lt_bcon_wake(const uint8_t usb_key[32], uint8_t op, const uint8_t salt[6], uint8_t out[LT_BCON_WAKE_LEN]);
+/* constant-time tag compare; *op (may be NULL) gets the op */
+bool lt_bcon_wake_match(const uint8_t usb_key[32], const uint8_t *payload, size_t len, uint8_t *op);
+/* the 14 B payload in an advert's AD bytes, or NULL; no keys needed (the scan callback's filter) */
 const uint8_t *lt_bcon_wake_find(const uint8_t *ad, size_t len);
 /* who = 'a' (AUTH) or 't' (READY) */
 void lt_bcon_proof(const uint8_t usb_key[32], char who, const uint8_t tag_nonce[16], const uint8_t app_nonce[16],
@@ -659,7 +710,7 @@ int lt_channel_unwrap_any(const uint8_t key[16], const uint8_t *payload, size_t 
 #define LT_ACK_HOLD 0x0F
 #define LT_ACK_MORE 0x10
 #define LT_ACK_ROUTED 0x20
-#define LT_ACK_KEEP_ANCHOR 0x40 /* 0.10.7: confirm link & reset hold without moving schedule anchor */
+#define LT_ACK_KEEP_ANCHOR 0x40 /* confirm link & reset hold without moving the schedule anchor */
 #define LT_ACK_RESERVED 0x80
 #define LT_ACK_STEALTH_NEAR_LEN 19
 #define LT_ACK_STEALTH_ROUTED_LEN 35
@@ -692,7 +743,7 @@ static inline uint8_t lt_ack_info(uint8_t hold, bool more, bool routed)
 {
 	return lt_ack_info_ex(hold, more, routed, false);
 }
-/* xa = HMAC(C_e(n), "LT2-ax" || u32(n) || u16(k))[0:4] */
+/* xa = HMAC(C_e(n), "LT3-ax" || u32(n) || u16(k))[0:4] */
 void lt_ack_tag(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t xa[LT_TAG_LEN]);
 /* Pa(n, k) = xa || info ^ ka[0] || mac8 (13 B) */
 void lt_ack_seal(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t info, uint8_t out[LT_ACK_LEN]);
@@ -709,9 +760,9 @@ uint32_t lt_hold_s(uint8_t hold, uint32_t period_s);
 
 /* --- schedule anchor and slots (PROTOCOL.md 2.6) --- */
 #define LT_PREV_GRID_SLOTS 3
-/* ks = HMAC(C_e(n_a), "LT2-slot" || u32(n_a)) */
+/* ks = HMAC(C_e(n_a), "LT3-slot" || u32(n_a)) */
 void lt_slot_key(const uint8_t cmd_e[32], uint32_t n_a, uint8_t ks[32]);
-/* jit_i = (u16_le(HMAC(ks, "LT2-w" || u16(i))[0:2]) mod span) - floor(span / 2), span = base / 5 */
+/* jit_i = (u16_le(HMAC(ks, "LT3-w" || u16(i))[0:2]) mod span) - floor(span / 2), span = base / 5 */
 int32_t lt_slot_jitter(const uint8_t ks[32], uint16_t i, uint32_t base_s);
 /* t_k - t0 = sum over i = 1..k of (base + jit_i) */
 uint32_t lt_slot_offset(const uint8_t ks[32], uint16_t k, uint32_t base_s);
@@ -724,7 +775,7 @@ static inline int32_t lt_slot_close_ms(uint32_t off_s, uint16_t window_s)
 {
 	return (int32_t)(1000U * window_s + lt_check_guard_ms(off_s));
 }
-/* a command at slot k >= 1: kd = HMAC(ks, "LT2-c" || u16(k)), xc = HMAC(ks, "LT2-cx" || u16(k))[0:4] */
+/* a command at slot k >= 1: kd = HMAC(ks, "LT3-c" || u16(k)), xc = HMAC(ks, "LT3-cx" || u16(k))[0:4] */
 void lt_slot_command_tag(const uint8_t ks[32], uint16_t k, uint8_t tag[LT_TAG_LEN]);
 void lt_seal_slot_command(const uint8_t ks[32], uint16_t k, const lt_command_t *c, uint8_t out[LT_CMD_P_LEN]);
 bool lt_open_slot_command(const uint8_t ks[32], uint16_t k, const uint8_t *p, size_t len, lt_command_t *c);
@@ -745,9 +796,15 @@ typedef struct {
 	uint8_t prev_slots_left;
 } lt_sched_t;
 
+/* bytes 33-34 of report n, before n goes out: 0 no anchor, n - n_a, 65535 = 65535 or more */
+static inline uint16_t lt_sched_anchor_delta_for(const lt_sched_t *s, uint32_t n)
+{
+	if (!s->anchor.valid || s->anchor.n >= n) return LT_ANCHOR_DELTA_NONE;
+	return n - s->anchor.n >= LT_ANCHOR_DELTA_STALE ? LT_ANCHOR_DELTA_STALE : (uint16_t)(n - s->anchor.n);
+}
 static inline bool lt_sched_sync_for(const lt_sched_t *s, uint32_t n)
 {
-	return s->anchor.valid && s->anchor.n + 1U == n;
+	return lt_sched_anchor_delta_for(s, n) == 1;
 }
 /* a flood copy of report n went out at t_flood; has_first: a hello or routed copy of n went out first
  * at t_first in the same wake-up. Copy 10 or 1 of the same report does not move it again. */
@@ -894,7 +951,8 @@ void lt_link_init(lt_link_state_t *s);
 /* At a wake-up that reports: the first copy and what follows (may drop the path, sets pending). */
 void lt_link_decide(lt_link_state_t *s, const lt_link_in_t *in, lt_link_out_t *o);
 /* An ACK opened for the tag's last report (in its window or at a slot). near_taken: a near ACK was
- * already taken for this report (a routed one is then ignored). Returns true if it changed the link. */
+ * already taken for this report (any second ACK, routed or near, is then ignored per PROTOCOL.md 3.3).
+ * Returns true if it changed the link. */
 bool lt_link_on_ack(lt_link_state_t *s, const lt_link_in_t *in, const lt_ack_t *a, bool near_taken);
 /* The decision point passed without an ACK (12 s timer or the check of a pending report): the link
  * falls to FAR (ROUTED forgets the path). Returns true when a flood of the report goes out now. */

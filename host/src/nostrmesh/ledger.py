@@ -34,17 +34,31 @@ CREATE TABLE IF NOT EXISTS mailbox (
     at INTEGER,                        -- timed entry (0.7 checks): transmit at this unix second
     via TEXT,                          -- timed entry: x of the report whose path to use
     pubkey TEXT,                       -- author of the 4244 event (a NIP-09 deletion must match it)
+    relay TEXT,                        -- the relay it came from (per-relay share of the cap)
+    grp TEXT,                          -- command group ["g"]
+    plist TEXT NOT NULL DEFAULT '',    -- the bridges named in "p", space separated
+    ack INTEGER NOT NULL DEFAULT 0,    -- an ACK entry (["a", "1"])
+    fb INTEGER NOT NULL DEFAULT 1,     -- flood fallback (["fb", "0"] turns it off)
+    blind INTEGER NOT NULL DEFAULT 0,  -- blind LOST entry
+    vias TEXT,                         -- every ["via", x], space separated
     PRIMARY KEY (event_id, y)
 );
 CREATE INDEX IF NOT EXISTS mailbox_y ON mailbox(y);
 CREATE INDEX IF NOT EXISTS mailbox_expires ON mailbox(expires);
+CREATE INDEX IF NOT EXISTS mailbox_at ON mailbox(at);
+CREATE INDEX IF NOT EXISTS mailbox_via ON mailbox(via);
+CREATE INDEX IF NOT EXISTS mailbox_relay ON mailbox(relay);
+CREATE INDEX IF NOT EXISTS mailbox_grp ON mailbox(grp);
 CREATE TABLE IF NOT EXISTS report_paths (  -- path record per caught LT2 report x (PROTOCOL.md 4.3)
     x TEXT PRIMARY KEY,
     hops INTEGER,                      -- NULL: hop count unknown (a DIRECT arrival, or not reported)
     path BLOB,                         -- tag-to-bridge order: a flood's path as heard, or for a DIRECT
                                        -- arrival the path learned from its `via` (NULL: none)
     hash_size INTEGER NOT NULL,
-    heard_at REAL NOT NULL
+    heard_at REAL NOT NULL,
+    route TEXT,                        -- flood | tflood | direct | tdirect as it arrived
+    scope TEXT,                        -- the flood's scope when known
+    used_at REAL                       -- last use for an ACK or a command
 );
 CREATE INDEX IF NOT EXISTS report_paths_heard ON report_paths(heard_at);
 CREATE TABLE IF NOT EXISTS cancelled (  -- NIP-09 deletions of mailbox events (kind 5), also before the event
@@ -67,7 +81,7 @@ CREATE TABLE IF NOT EXISTS timed_tx (   -- own timed transmissions (per-via gap,
     at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS timed_tx_at ON timed_tx(at);
-CREATE TABLE IF NOT EXISTS open_tx (    -- own floods of open entries (no "p", or format 1): hourly cap
+CREATE TABLE IF NOT EXISTS open_tx (    -- own floods of open entries (no "p"): hourly cap
     at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS ack_tx (     -- own ACK transmissions: hourly cap, apart from commands
@@ -119,6 +133,7 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 """
 
+SCHEMA_VERSION = 3  # PRAGMA user_version; a ledger with another version is discarded and started afresh
 OUTBOX_BACKOFF_S = (900, 900, 1800, 3600)  # first retry after the pool's own retries (~13 min)
 
 
@@ -134,8 +149,6 @@ class MailboxEntry:
     at: int | None = None
     via: str | None = None
     grp: str | None = None
-    pow: int = 0                     # unused since the signed mailbox (no proof of work); kept for old ledgers
-    fmt: int = 2                     # always 2 (PROTOCOL.md 4.1); old ledgers may hold 1
     plist: str = ""                  # the bridges named in "p", space separated, in order
     pubkey: str = ""                 # author: the mailbox key of the report it answers (PROTOCOL.md 4.2)
     ack: int = 0                     # an ACK entry (["a", "1"], PROTOCOL.md 4.3): payload is 13 or 26 B
@@ -156,7 +169,7 @@ class MailboxEntry:
         return not self.plist
 
 
-ENTRY_COLS = "event_id, y, payload, route, created_at, expires, known_at, at, via, grp, pow, fmt, plist, " \
+ENTRY_COLS = "event_id, y, payload, route, created_at, expires, known_at, at, via, grp, plist, " \
              "COALESCE(pubkey, ''), ack, fb, blind, COALESCE(vias, '')"
 
 
@@ -193,21 +206,13 @@ class Ledger:
             Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
             path = Path(path).expanduser()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
+        if self._db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            # a ledger from another schema: everything in it is short-lived (dedupe, mailbox, budgets)
+            tables = [r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            for t in tables:
+                self._db.execute(f'DROP TABLE IF EXISTS "{t}"')
+            self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._db.executescript(SCHEMA)
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(mailbox)")}
-        for col, typ in (("at", "INTEGER"), ("via", "TEXT"), ("pubkey", "TEXT"), ("pow", "INTEGER NOT NULL DEFAULT 0"),
-                         ("relay", "TEXT"), ("grp", "TEXT"), ("fmt", "INTEGER NOT NULL DEFAULT 1"),
-                         ("plist", "TEXT NOT NULL DEFAULT ''"), ("ack", "INTEGER NOT NULL DEFAULT 0"),
-                         ("fb", "INTEGER NOT NULL DEFAULT 1"), ("blind", "INTEGER NOT NULL DEFAULT 0"),
-                         ("vias", "TEXT")):  # older ledgers
-            if col not in cols:
-                self._db.execute(f"ALTER TABLE mailbox ADD COLUMN {col} {typ}")
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(report_paths)")}
-        for col, typ in (("route", "TEXT"), ("scope", "TEXT"), ("used_at", "REAL")):
-            if col not in cols:
-                self._db.execute(f"ALTER TABLE report_paths ADD COLUMN {col} {typ}")
-        for ix in ("at", "via", "relay", "grp"):
-            self._db.execute(f"CREATE INDEX IF NOT EXISTS mailbox_{ix} ON mailbox({ix})")
         self._db.commit()
         self._lock = threading.Lock()
 
@@ -257,9 +262,9 @@ class Ledger:
 
     def mailbox_add(self, event_id: str, ys: list[str], payload: bytes, route: str, created_at: int,
                     expires: float, known_at: float, cap: int, at: int | None = None,
-                    via: str | None = None, pubkey: str | None = None, pow: int = 0, relay: str | None = None,
+                    via: str | None = None, pubkey: str | None = None, relay: str | None = None,
                     grp: str | None = None, per_via_max: int | None = None,
-                    relay_share: float | None = None, fmt: int = 1, plist: str = "", ack: bool = False,
+                    relay_share: float | None = None, plist: str = "", ack: bool = False,
                     fb: bool = True, blind: bool = False, vias: list[str] | None = None) -> bool:
         """True if the event is new and stays. Limits, in this order (PROTOCOL.md 4, "Limits"):
         - a timed entry: at most `per_via_max` unsent timed events per `via`; over it the one seen last goes;
@@ -269,14 +274,14 @@ class Ledger:
         with self._lock:
             cur = self._db.executemany(
                 "INSERT OR IGNORE INTO mailbox(event_id, y, payload, route, created_at, expires, known_at, at, via, "
-                "pubkey, pow, relay, grp, fmt, plist, ack, fb, blind, vias) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(event_id, y, payload, route, created_at, expires, known_at, at, via, pubkey, pow, relay, grp, fmt,
+                "pubkey, relay, grp, plist, ack, fb, blind, vias) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(event_id, y, payload, route, created_at, expires, known_at, at, via, pubkey, relay, grp,
                   plist, int(ack), int(fb), int(blind), " ".join(vias) if vias else None) for y in ys])
             new = cur.rowcount > 0
             if new and at is not None and per_via_max:
                 ids = [r[0] for r in self._db.execute(
                     "SELECT event_id FROM mailbox WHERE via=? AND at IS NOT NULL AND sent_at IS NULL "
-                    "GROUP BY event_id ORDER BY MAX(pow) DESC, MIN(known_at), event_id", (via,))]
+                    "GROUP BY event_id ORDER BY MIN(known_at), event_id", (via,))]
                 for eid in ids[per_via_max:]:
                     self._db.execute("DELETE FROM mailbox WHERE event_id=?", (eid,))
             if new and relay is not None and relay_share:
@@ -293,7 +298,7 @@ class Ledger:
             return
         rows = self._db.execute(
             f"SELECT event_id, COUNT(*) FROM mailbox WHERE {where} GROUP BY event_id "
-            "ORDER BY MAX(sent_at IS NULL), MIN(pow), MIN(known_at), MIN(rowid)", args).fetchall()
+            "ORDER BY MAX(sent_at IS NULL), MIN(known_at), MIN(rowid)", args).fetchall()
         for eid, n in rows:
             if over <= 0:
                 break
@@ -396,10 +401,11 @@ class Ledger:
         return out
 
     def mailbox_timed_due(self, until: float, now: float) -> list[MailboxEntry]:
-        """Unsent, unexpired timed entries with `at` <= `until` whose tags were not answered yet."""
+        """Unsent, unexpired timed entries with `at` <= `until` whose tags were not answered for their author yet."""
         rows = self._all(f"SELECT {ENTRY_COLS} FROM mailbox m "
                          "WHERE at IS NOT NULL AND at <= ? AND expires > ? AND sent_at IS NULL "
-                         "AND NOT EXISTS (SELECT 1 FROM mailbox m2 JOIN answered a ON a.y = m2.y "
+                         "AND NOT EXISTS (SELECT 1 FROM mailbox m2 JOIN answered a "
+                         "ON a.y = (CASE WHEN m2.ack != 0 THEN 'a:' ELSE '' END) || m2.y || ':' || COALESCE(m2.pubkey, '') "
                          "WHERE m2.event_id = m.event_id) ORDER BY at, created_at DESC, event_id, y",
                          (until, now))
         return [MailboxEntry(*r) for r in rows]
@@ -540,7 +546,7 @@ class Ledger:
 
     def blind_tx_count(self, since: float, via: str | None = None) -> int:
         if via is None:
-            return self._x("SELECT COUNT(*) FROM blind_tx WHERE at >= ?", (since,))[0]
+            return self._x("SELECT COUNT(*) FROM blind_tx WHERE at >= ? AND via NOT LIKE 'pk:%'", (since,))[0]
         return self._x("SELECT COUNT(*) FROM blind_tx WHERE at >= ? AND via=?", (since, via))[0]
 
     def group_done(self, g: str) -> bool:

@@ -1,5 +1,5 @@
 /*
- * Host tests for lt_road.c (#roadstr 0x0150) and lt_bridge_core.c (LT2 bridge helpers, #nostr).
+ * Host tests for lt_road.c (#roadstr 0x0150) and lt_bridge_core.c (LT3 bridge helpers, #nostr).
  */
 #include <assert.h>
 #include <stdio.h>
@@ -7,6 +7,7 @@
 
 #include "../lt_bridge_core.h"
 #include "../lt_road.h"
+#include "lt2_vectors.h"
 
 static void test_geohash(void)
 {
@@ -132,6 +133,19 @@ static void test_base64_and_commit_and_plan(void)
 	/* Non-canonical padding rejected */
 	b64[18] = 'B'; /* low 4 bits non-zero before '==' */
 	assert(lt_base64_decode(b64, blen, dec, sizeof(dec)) == -1);
+
+	/* LT3 mailbox commitment over the 61 B report vectors */
+	for (size_t i = 0; i < sizeof(V_REPORTS) / sizeof(V_REPORTS[0]); i++) {
+		uint8_t P[61];
+		memcpy(P, V_REPORTS[i].p, 61);
+		assert(lt_bridge_commit_check(V_REPORTS[i].pk, P, 61));
+		assert(!lt_bridge_commit_check(V_REPORTS[i].pk, P, 60));
+		P[30] ^= 1;
+		assert(!lt_bridge_commit_check(V_REPORTS[i].pk, P, 61));
+		P[30] ^= 1;
+		P[5] ^= 1;
+		assert(!lt_bridge_commit_check(V_REPORTS[i].pk, P, 61));
+	}
 
 	/* Quiet mesh planner checks */
 	lt_plan_in_t pi = {

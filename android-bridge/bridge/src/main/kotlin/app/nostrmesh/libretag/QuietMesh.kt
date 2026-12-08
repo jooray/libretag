@@ -48,8 +48,9 @@ object QuietMesh {
     /** Timed send: retried after a radio error every 2 s until `at + 20 s` (the tag listens 30 s). */
     const val TIMED_RETRY_MS = 2_000L
     const val TIMED_RETRY_UNTIL_MS = 20_000L
-    /** Blind LOST entries per `via` in 24 h. */
+    /** Blind LOST entries per `via` in 24 h, and global 24 h cap across all `via`s. */
     const val BLIND_PER_DAY = 3
+    const val BLIND_PER_24H = 6
     /** Fast publish of a report heard directly or over a path with nothing waiting. */
     const val FAST_PUBLISH_MIN_MS = 300L
     const val FAST_PUBLISH_MAX_MS = 800L

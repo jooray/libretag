@@ -28,7 +28,7 @@ int main(void)
 	CHECK(strcmp(npub, NV_NPUB3) == 0, "npub %s", npub);
 	uint8_t back[32];
 	CHECK(lt_parse_pubkey(NV_NPUB3, back) && memcmp(back, NV_PK3, 32) == 0, "parse npub");
-	/* report sealing v2: the mailbox key pk_n the tracker commits to */
+	/* report sealing: the mailbox key pk_n the tracker commits to */
 	for (size_t i = 0; i < sizeof V_MBK / sizeof V_MBK[0]; i++) {
 		CHECK(lt_secp_pubkey(V_MBK[i].sk, pk) && memcmp(pk, V_MBK[i].pk, 32) == 0, "mailbox pk n=%u", V_MBK[i].n);
 	}

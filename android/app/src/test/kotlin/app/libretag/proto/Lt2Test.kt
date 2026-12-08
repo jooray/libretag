@@ -50,16 +50,41 @@ class Lt2Test {
             val n = o["n"]!!.jsonPrimitive.long
             assertTrue(LibreTag.commitMatches(h(o, "pk"), h(o, "p")))
             assertFalse(LibreTag.commitMatches(LibreTag.mailboxPk(keys.cmd(LibreTag.epoch(n + 1)), n + 1), h(o, "p")))
+            // c (P[4:8]) is outside the MAC: a changed commitment still opens, but no longer matches pk_n
             val moved = h(o, "p").also { it[5] = (it[5].toInt() xor 1).toByte() }
             assertNotNull(LibreTag.openReport(keys.view(LibreTag.epoch(n)), n, o["j"]!!.jsonPrimitive.int, moved))
+            assertFalse(LibreTag.commitMatches(h(o, "pk"), moved))
+            assertEquals(LibreTag.REPORT_P_LEN, h(o, "p").size)
+            assertEquals(LibreTag.REPORT_P_LEN_STEALTH, h(o, "p_stealth").size)
         }
         for (e in v["history"]!!.jsonArray) {
             val o = e.jsonObject
             val n = o["n"]!!.jsonPrimitive.long
             val j = o["j"]!!.jsonPrimitive.int
             assertArrayEquals(h(o, "p"), keys.sealReport(n, j, h(o, "pt")))
+            assertEquals(LibreTag.HIST_P_LEN, h(o, "p").size)
             assertNotNull(LibreTag.openReport(keys.view(0), n, j, h(o, "p")))
         }
+    }
+
+    /** LT2 lengths never open: a 45 B report (on air) or a 45 B history record is no LT3 packet. */
+    @Test fun lt2LengthsNeverOpen() {
+        val o = v["reports"]!!.jsonArray[0].jsonObject
+        val ve = keys.view(0)
+        val p = h(o, "p")
+        assertNull(LibreTag.openReport(ve, 5, 0, p.copyOf(45)))
+        assertNull(LibreTag.openReport(ve, 5, 0, p.copyOf(51)))
+        assertNull(LibreTag.openReport(ve, 5, 0, p + ByteArray(1)))
+        assertFalse(LibreTag.isReportLen(45))
+        assertTrue(LibreTag.isReportLen(61) && LibreTag.isReportLen(67))
+        val hist = v["history"]!!.jsonArray[0].jsonObject
+        val hn = hist["n"]!!.jsonPrimitive.long
+        val hj = hist["j"]!!.jsonPrimitive.int
+        assertNull(LibreTag.openReport(ve, hn, hj, h(hist, "p").copyOf(45)))
+        // a report plaintext of LT2 shape (33 B, type 0x21) does not decode
+        assertNull(Report.decode(ByteArray(33).also { it[0] = 0x21 }))
+        assertNull(Report.decode(ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = 0x21 }))
+        assertNull(Command.decode(ByteArray(LibreTag.CMD_PT_LEN).also { it[0] = 0x22 }))
     }
 
     @Test fun reports() {
@@ -127,6 +152,7 @@ class Lt2Test {
         assertEquals(Mode.LOST, r5.mode)
         assertTrue(r5.cmdAck)
         assertEquals(4, r5.cmdSeq)
+        assertEquals(0, r5.cmdFp)
         assertFalse(r5.quiet)
         assertEquals(120L, r5.nextInS)
         assertEquals(2540, r5.energyMah)
@@ -140,25 +166,61 @@ class Lt2Test {
         assertEquals(-71, w.tailRssi)
     }
 
-    /** 0.7 reports (n 203..205): flags bit 7, CHECKS then and SYNC since 0.10.0: parked, owner + CHECKS with an ack, CHECKS while reporting. */
+    /** LT3 reports (n 203..205): anchor_delta, sched_cfg, link, MUST_FLOOD, PREV_ACTIVE, SCHED_MISMATCH, the full cmd_seq
+     *  with cmd_fp, hold_left_q, check_s, radio budget and link config (bytes 33..45). */
     @Test fun reports07() {
         val all = v["reports"]!!.jsonArray.map { it.jsonObject }
         fun byN(n: Int) = Report.decode(h(all.first { it["n"]!!.jsonPrimitive.int == n }, "pt"))!!
         val parked = byN(203)
-        assertTrue(parked.quiet && parked.parked && parked.sync)
+        assertTrue(parked.quiet && parked.parked)
         assertEquals("parked", parked.quietReason)
         assertEquals(Mode.IDLE, parked.mode)
         assertEquals(6 * 3600L, parked.nextInS)
+        assertEquals(1, parked.anchorDelta)
+        assertEquals(60 to 3, parked.schedIntervalMin to parked.schedReportEvery)
+        assertEquals(LibreTag.LINK_NEAR, parked.link)
+        assertEquals(40, parked.holdLeftQ)
+        assertEquals(30, parked.checkS)
+        assertEquals(7 to 1, parked.idleFloodsLeft to parked.floodLvl)
+        assertEquals(4 to 1, parked.holdCfg to parked.ackPatience)
+        assertFalse(parked.mustFlood || parked.prevActive || parked.schedMismatch || parked.cmdAck)
+        assertEquals(9, parked.haccM)
         val owner = byN(204)
-        assertTrue(owner.quiet && owner.sync && owner.cmdAck)
+        assertTrue(owner.quiet && owner.cmdAck)
         assertEquals("owner", owner.quietReason)
         assertEquals(8 * 3600L, owner.nextInS)
+        assertEquals(5, owner.anchorDelta)
+        assertEquals(30 to 3, owner.schedIntervalMin to owner.schedReportEvery)
+        assertEquals(LibreTag.LINK_ROUTED, owner.link)
+        assertTrue(owner.prevActive && owner.mustFlood)
+        assertFalse(owner.schedMismatch)
+        // the full 8-bit cmd_seq and the fingerprint of the command it ran
+        assertEquals(173, owner.cmdSeq)
+        assertEquals(Command.buzz(173, 5).fp(), owner.cmdFp)
+        assertEquals(169, owner.cmdFp)
+        assertNull(owner.holdLeftQ) // 255 on air: none
+        assertEquals(30, owner.checkS)
+        assertEquals(8 to 0, owner.idleFloodsLeft to owner.floodLvl)
+        assertEquals(4 to 2, owner.holdCfg to owner.ackPatience)
         val moving = byN(205)
-        assertTrue(moving.sync && moving.hasFix)
+        assertTrue(moving.hasFix && moving.schedMismatch)
+        assertEquals(1, moving.anchorDelta)
         assertFalse(moving.quiet)
         assertNull(moving.quietReason)
-        // 0.6 reports carry neither
-        for (i in 0 until 6) assertFalse(report(i).sync || report(i).parked)
+        assertNull(moving.checkS) // 255 on air: unknown
+        // the older reports carry none of it
+        for (i in 0 until 6) {
+            val r = report(i)
+            assertFalse(r.parked || r.mustFlood || r.schedMismatch || r.prevActive)
+            assertEquals(0, r.anchorDelta)
+            assertEquals(0 to 0, r.schedIntervalMin to r.schedReportEvery)
+        }
+    }
+
+    @Test fun schedCfg() {
+        assertEquals(60 or (3 shl 11), LibreTag.schedCfgEncode(60, 3))
+        assertEquals(60 to 3, LibreTag.schedCfgDecode(LibreTag.schedCfgEncode(60, 3)))
+        assertEquals(2047 to 31, LibreTag.schedCfgDecode(LibreTag.schedCfgEncode(5000, 99)))
     }
 
     /** Commands at check k >= 1 (u16(k) in the derivation); k = 0 stays the 0.6 command. */
@@ -277,6 +339,7 @@ class Lt2Test {
             val n = o["n"]!!.jsonPrimitive.long
             val ve = keys.view(LibreTag.epoch(n))
             assertArrayEquals(h(o, "p"), LibreTag.sealExtra(ve, n, LibreTag.J_WIFI, h(o, "pt")))
+            assertEquals(LibreTag.WIFI_P_LEN, h(o, "p").size)
             val pk = LibreTag.openExtra(ve, n, LibreTag.J_WIFI, h(o, "p")) as WifiPacket
             assertNull(LibreTag.openReport(ve, n, LibreTag.J_WIFI, h(o, "p")))
             assertEquals(8, pk.apCount) // the _nomap AP is left out
@@ -310,6 +373,8 @@ class Lt2Test {
             val c = Command.decode(h(o, "pt"))!!
             assertArrayEquals(h(o, "p"), LibreTag.sealCommand(ce, n, c))
             assertEquals(c.op, LibreTag.openCommand(ce, n, h(o, "p"))!!.op)
+            assertEquals(o["fp"]!!.jsonPrimitive.int, c.fp())
+            assertEquals(LibreTag.TYPE_COMMAND, h(o, "pt")[0].toInt() and 0xFF)
             assertNull(LibreTag.openCommand(keys.view(LibreTag.epoch(n)), n, h(o, "p")))
         }
         val last = v["commands"]!!.jsonArray[3].jsonObject
@@ -320,7 +385,7 @@ class Lt2Test {
         assertArrayEquals(byteArrayOf(20, 0, 4), Command.bleScan(1, 99, false, 9).args)
     }
 
-    /** 0.9.4: BOOT bit (byte 2 bit 2) and the reset information in byte 14 of a boot report without a fix */
+    /** BOOT bit (byte 2 bit 2) and, LT3, the reset information in byte 41 of every boot report (also with a fix) */
     @Test fun bootReports() {
         for (e in v["boot_reports"]!!.jsonArray) {
             val o = e.jsonObject

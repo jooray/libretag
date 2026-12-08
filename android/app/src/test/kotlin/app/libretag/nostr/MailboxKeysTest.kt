@@ -18,21 +18,21 @@ class MailboxKeysTest {
     @Test
     fun deletionIsSignedBySameKeyAndReferencesTheEvent() {
         val ev = mailboxEvent(1, 5_000)
-        val k = MailboxKey("t1", 7, ev.id, sk(1).hex(), 5_000)
-        val del = MailboxKeys.deletion(k, 2_000)!!
+        val k = MailboxKey("t1", 7, ev.id, 5_000)
+        val del = MailboxKeys.deletion(k, 2_000, derived = sk(1))!!
         assertTrue(del.verify())
         assertEquals(5, del.kind)
         assertEquals(ev.pubkey, del.pubkey)
         assertEquals(listOf(listOf("e", ev.id), listOf("k", "4244"), listOf("expiration", "5000")), del.tags)
         assertEquals("", del.content)
-        assertNull(MailboxKeys.deletion(k.copy(sk = "zz"), 2_000))
+        assertNull(MailboxKeys.deletion(k, 2_000, derived = ByteArray(5)))
     }
 
     @Test
     fun claimTagsMapToThePendingCommand() {
         val a = MailboxKeys(null)
-        a.add(MailboxKey("t1", 7, "e1", sk(1).hex(), 5_000, ys = listOf("aabbccdd", "11223344")), 1_000)
-        a.add(MailboxKey("t2", 9, "e2", sk(2).hex(), 5_000, ys = listOf("55667788")), 1_000)
+        a.add(MailboxKey("t1", 7, "e1", 5_000, ys = listOf("aabbccdd", "11223344")), 1_000)
+        a.add(MailboxKey("t2", 9, "e2", 5_000, ys = listOf("55667788")), 1_000)
         assertEquals(setOf("aabbccdd", "11223344", "55667788"), a.pendingYs(1_000))
         assertEquals("t1" to 7, a.commandFor("11223344"))
         a.cancel("t1", 7) // a cancelled command is no longer watched
@@ -48,9 +48,9 @@ class MailboxKeysTest {
         val e1 = mailboxEvent(1, 5_000)
         val e2 = mailboxEvent(2, 5_000)
         val e3 = mailboxEvent(3, 1_500)
-        a.add(MailboxKey("t1", 7, e1.id, sk(1).hex(), 5_000), 1_000)
-        a.add(MailboxKey("t1", 7, e2.id, sk(2).hex(), 5_000), 1_000)
-        a.add(MailboxKey("t2", 3, e3.id, sk(3).hex(), 1_500), 1_000)
+        a.add(MailboxKey("t1", 7, e1.id, 5_000), 1_000)
+        a.add(MailboxKey("t1", 7, e2.id, 5_000), 1_000)
+        a.add(MailboxKey("t2", 3, e3.id, 1_500), 1_000)
 
         val b = MailboxKeys(f) // survives a restart
         assertEquals(3, b.all().size)
@@ -74,12 +74,12 @@ class MailboxKeysTest {
         // 2026-11-18: Track queued just before report 968 came in (the tag had rebooted: 935 -> 968)
         val f = tmp.root.resolve("mailbox_keys.json")
         val a = MailboxKeys(f)
-        for (n in 936L..939L) a.add(MailboxKey("h", 1, "u$n", sk(1).hex(), 5_000, n = n), 1_000)
-        a.add(MailboxKey("h", 1, "t935", sk(2).hex(), 5_000, n = 935), 1_000) // a check after report 935
-        for (n in 969L..972L) a.add(MailboxKey("h", 1, "u$n", sk(3).hex(), 5_000, n = n), 1_000)
-        a.add(MailboxKey("h", 1, "t968", sk(4).hex(), 5_000, n = 968), 1_000) // a check after report 968
-        a.add(MailboxKey("h", 1, "old", sk(5).hex(), 5_000), 1_000)            // stored by an older app: n unknown
-        a.add(MailboxKey("w", 1, "w900", sk(6).hex(), 5_000, n = 900), 1_000)  // another tag
+        for (n in 936L..939L) a.add(MailboxKey("h", 1, "u$n", 5_000, n = n), 1_000)
+        a.add(MailboxKey("h", 1, "t935", 5_000, n = 935), 1_000) // a check after report 935
+        for (n in 969L..972L) a.add(MailboxKey("h", 1, "u$n", 5_000, n = n), 1_000)
+        a.add(MailboxKey("h", 1, "t968", 5_000, n = 968), 1_000) // a check after report 968
+        a.add(MailboxKey("h", 1, "old", 5_000), 1_000)            // n unknown
+        a.add(MailboxKey("w", 1, "w900", 5_000, n = 900), 1_000)  // another tag
 
         val gone = a.obsolete("h", 1, 968)
         assertEquals(setOf("u936", "u937", "u938", "u939", "t935"), gone.map { it.id }.toSet())
@@ -97,8 +97,8 @@ class MailboxKeysTest {
     fun keyForReturnsCounterAndSkipsCancelled() {
         val f = tmp.root.resolve("mailbox_keys.json")
         val a = MailboxKeys(f)
-        a.add(MailboxKey("t1", -1, "e1", "", 5_000, ys = listOf("aabbccdd"), n = 8374), 1_000)
-        a.add(MailboxKey("t1", -1, "e2", "", 5_000, ys = listOf("11223344"), n = 8375), 1_000)
+        a.add(MailboxKey("t1", -1, "e1", 5_000, ys = listOf("aabbccdd"), n = 8374), 1_000)
+        a.add(MailboxKey("t1", -1, "e2", 5_000, ys = listOf("11223344"), n = 8375), 1_000)
         assertEquals(8374L, a.keyFor("aabbccdd")?.n)
         assertEquals(8375L, a.keyFor("11223344")?.n)
         a.obsolete("t1", -1, 8375)

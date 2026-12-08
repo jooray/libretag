@@ -208,8 +208,11 @@ void lt_link_decide(lt_link_state_t *s, const lt_link_in_t *in, lt_link_out_t *o
 
 bool lt_link_on_ack(lt_link_state_t *s, const lt_link_in_t *in, const lt_ack_t *a, bool near_taken)
 {
+	if (near_taken) {
+		return false; /* PROTOCOL.md 3.3: once a near ACK was taken in this window, a second ACK changes nothing */
+	}
 	if (a->routed) {
-		if (near_taken || a->count < 1 || a->count > LT_PATH_MAX || a->hash_size < 1 || a->hash_size > 3) {
+		if (a->count < 1 || a->count > LT_PATH_MAX || a->hash_size < 1 || a->hash_size > 3) {
 			return false;
 		}
 		s->link = LT_LINK_ROUTED;

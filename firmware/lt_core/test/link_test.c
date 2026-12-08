@@ -187,6 +187,14 @@ static void test_tables(void)
 	a = near_ack(4);
 	CHECK(!lt_link_on_ack(&s, &in, &(lt_ack_t){.routed = true, .hash_size = 2, .count = 1}, true),
 	      "routed ACK after a near one for this report: ignored");
+	/* second near ACK in the same window: ignored (PROTOCOL.md 3.3) */
+	lt_link_init(&s);
+	a = near_ack(4);
+	CHECK(lt_link_on_ack(&s, &in, &a, false) && s.hold == 4, "first near ACK accepted");
+	lt_ack_t a2 = near_ack(2);
+	CHECK(!lt_link_on_ack(&s, &in, &a2, true) && s.hold == 4,
+	      "second near ACK in the same window: ignored");
+	lt_link_init(&s);
 	a = routed_ack(2);
 	CHECK(lt_link_on_ack(&s, &in, &a, false) && s.link == LT_LINK_ROUTED && s.path_n == 2 && s.path_hs == 2 &&
 	      s.path_fix, "routed ACK -> ROUTED");

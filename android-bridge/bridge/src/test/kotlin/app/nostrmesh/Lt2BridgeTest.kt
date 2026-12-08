@@ -52,7 +52,7 @@ class Lt2BridgeTest {
     private fun TestScope.bridge(caps: Set<String> = pathCaps, cfg: BridgeConfig = BridgeConfig()): Triple<Bridge, FakeMesh, FakeRelays> {
         val m = FakeMesh(caps)
         val r = FakeRelays()
-        return Triple(Bridge(this, m, r, cfg.legacyTiming(), emptyList(), clock = { now }, random = Random(7), newKey = keySource()), m, r)
+        return Triple(Bridge(this, m, r, cfg.noAnchorLead(), emptyList(), clock = { now }, random = Random(7), newKey = keySource()), m, r)
     }
 
     private fun commandEvent(ys: List<String> = listOf(y), flood: Boolean = false, createdS: Long = now / 1000, exp: Long? = createdS + 48 * 3600, key: Int = 50) =

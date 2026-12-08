@@ -269,14 +269,33 @@ object Status {
     }
 
     /**
-     * The tag's listening slots (PROTOCOL.md 2.6): the confirmed grid of its anchor, while the tag is
-     * in IDLE, the app knows the interval, the schedule is known, and no unconfirmed candidate grid
-     * exists. Null: no time is shown ("schedule not known"); sends still go on every grid the app
-     * holds ([sendGrids]).
+     * The tag's listening slots (PROTOCOL.md 2.6) as the UI shows them: [gridPlan], and only while the
+     * anchor still claims the schedule ([claimsSchedule]). Null: no time is shown ("schedule not known");
+     * sends still go on every grid the app holds ([sendGrids], [gridPlan]).
      */
-    fun checkPlan(t: Tracker, now: Long = System.currentTimeMillis()): CheckPlan? {
+    fun checkPlan(t: Tracker, now: Long = System.currentTimeMillis()): CheckPlan? =
+        gridPlan(t, now)?.takeIf { claimsSchedule(t, now) }
+
+    /**
+     * The confirmed grid of the anchor, while the tag is in IDLE, the app knows the interval, the schedule
+     * is known, and no unconfirmed candidate grid exists. For send timing (the BLE beacon, its scan
+     * wake-ups): unlike [checkPlan] it does not expire once the announced report is overdue.
+     */
+    fun gridPlan(t: Tracker, now: Long = System.currentTimeMillis()): CheckPlan? {
         if (t.last == null || !t.intervalKnown || !t.anchor.known || t.anchor.cands.isNotEmpty() || modeNow(t, now) != "IDLE") return null
         return t.anchor.a?.takeIf { it.intervalMin == t.intervalMin }
+    }
+
+    /**
+     * May the UI show the anchor as the tag's exact schedule ([QuietPlan.claimsSchedule])? Until the report
+     * the newest one announced is overdue by more than half an interval: a flood the app missed entirely
+     * may have moved the anchor.
+     */
+    fun claimsSchedule(t: Tracker, now: Long = System.currentTimeMillis()): Boolean {
+        val p = t.last ?: return false
+        val at = p.approxUntil ?: p.receivedAt
+        val next = nextAt(t, now) ?: return false
+        return QuietPlan.claimsSchedule(t.anchor, at, (next - at) / 1000, t.intervalMin * 60L, now)
     }
 
     /** Every grid a command or a timed ACK is sent on (the confirmed one and the candidates), IDLE only. */
@@ -285,9 +304,9 @@ object Status {
         return t.anchor.grids.filter { it.intervalMin == t.intervalMin }
     }
 
-    /** The schedule is not known right now: the app shows no time for a waiting command. */
+    /** The schedule is not known right now (or no longer claimed): the app shows no time for a waiting command. */
     fun scheduleUnknown(t: Tracker, now: Long = System.currentTimeMillis()): Boolean =
-        t.last != null && t.intervalKnown && modeNow(t, now) == "IDLE" && (!t.anchor.known || t.anchor.a == null || t.anchor.cands.isNotEmpty())
+        t.last != null && t.intervalKnown && modeNow(t, now) == "IDLE" && !claimsSchedule(t, now)
 
     /** The zone a position lies in (its fix or, without one, the last fix it carries). */
     fun zoneOf(t: Tracker, p: Position): Zone? {

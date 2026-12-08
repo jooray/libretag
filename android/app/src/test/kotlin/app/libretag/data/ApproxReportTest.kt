@@ -17,7 +17,7 @@ class ApproxReportTest {
     private fun quiet(n: Long, atMs: Long, approxUntil: Long? = null, via: String = "nostr") = Position(
         fixTime = 0, receivedAt = atMs, hasFix = true, lat = 48.70, lon = 21.25, altM = 0, battery = 77,
         mode = "IDLE", hops = null, snrDb = 0.0, via = via, n = n, quiet = true, quietReason = "owner",
-        nextInS = 8 * 3600L, sync = true, approxUntil = approxUntil)
+        nextInS = 8 * 3600L, anchorDelta = 1, approxUntil = approxUntil)
 
     private fun plan(p: Position) = CheckPlan(p.n, p.receivedAt, 60, listOf(3500L, 7300L, 10700L))
 
@@ -61,7 +61,7 @@ class ApproxReportTest {
     }
 
     @Test fun approxNormalReportNextIsFromDrainTime() {
-        val p = quiet(12, now - 200 * min, approxUntil = now - 30 * min).copy(quiet = false, nextInS = null, sync = false)
+        val p = quiet(12, now - 200 * min, approxUntil = now - 30 * min).copy(quiet = false, nextInS = null, anchorDelta = 0)
         val t = Tracker(name = "Car", keyHex = "00", lastN = 12, positions = listOf(p), intervalMin = 60)
         val s = Status.of(t, now)
         assertEquals(StatusKind.OK, s.kind) // not silent: the drain time bounds it

@@ -1,7 +1,7 @@
 // Commands over the Nostr mailbox (PROTOCOL.md 4, 4.1, 4.2; checks-0.7.md): kind 4244, no login.
-// Signed mailbox: every event for report n is signed with sk_n = HMAC(C_e(n), "LT2-mb" || n) mod N, the
+// Signed mailbox: every event for report n is signed with sk_n = HMAC(C_e(n), "LT3-mb" || n) mod N, the
 // key report n commits to, so bridges send only what the owner (or a control share) signed. Entries are
-// format 2 (["v", "2"]), open (the PWA names no bridge), route flood; every entry of one command carries
+// format 3 (["v", "3"]), open (the PWA names no bridge), route flood; every entry of one command carries
 // the same ["g", <16 hex>]. Anchors (content "") name the next reports' tags ahead of time. No proof of
 // work. Mirrors LibreTagApp.publishMailbox / publishCheckSlots.
 import { finalizeEvent } from 'nostr-tools/pure';
@@ -71,16 +71,16 @@ export function buildCommand(kind, seq, arg = 0, durationMin = 0, opts = {}) {
 }
 
 /**
- * R6: a random 1..255 whose low four bits differ from the tag's newest report's cmd_seq and from this
+ * R6: a random 1..255 that differs from the tag's newest report's cmd_seq (all 8 bits, LT3) and from this
  * browser's previous command, so a second or restored device never repeats the tag's last executed number.
  */
 export function nextSeq(tag, rnd = () => crypto.getRandomValues(new Uint8Array(1))[0]) {
-  const avoid = new Set([lastPos(tag)?.cmdSeq, tag.cmdSeq ? tag.cmdSeq & 15 : null].filter((x) => x != null).map((x) => x & 15));
+  const avoid = new Set([lastPos(tag)?.cmdSeq, tag.cmdSeq].filter((x) => x != null).map((x) => x & 0xff));
   for (let i = 0; i < 64; i++) {
     const s = 1 + (rnd() % 255);
-    if (!avoid.has(s & 15)) return s;
+    if (!avoid.has(s)) return s;
   }
-  for (let s = 1; s < 256; s++) if (!avoid.has(s & 15)) return s;
+  for (let s = 1; s < 256; s++) if (!avoid.has(s)) return s;
   return 1;
 }
 
@@ -161,7 +161,7 @@ export async function mailboxEntries(tag, pending, nowS = Math.floor(Date.now() 
     const pc = await sealCommand(chain.cmd(epoch(n)), n, pt);
     const ys = ysOf(chain, n);
     const route = pending.kind === 'LOST' || pending.kind === 'TRACK' ? 'both' : 'flood';
-    out.push({ n, at: null, ys, tags: [['v', '2'], ...ys.map((y) => ['y', y]), ['route', route], ...g, exp], content: b64encode(pc) });
+    out.push({ n, at: null, ys, tags: [['v', '3'], ...ys.map((y) => ['y', y]), ['route', route], ...g, exp], content: b64encode(pc) });
   }
   const timed = await checkSlotEntries(tag, pt, nowS, g, pending.kind, untilS);
   return [...out, ...timed.sort((a, b) => a.at - b.at)];
@@ -174,7 +174,7 @@ export async function mailboxEntries(tag, pending, nowS = Math.floor(Date.now() 
  * for Lost and Track) and the later ones `both`, and ["fb", "0"] on all but the latest grid of one try.
  */
 export async function checkSlotEntries(tag, pt, nowS, g = [], kind = '', untilS = nowS + 12 * 3600) {
-  const grids = sendGrids(tag).filter((gr) => keyFor(tag.chain, gr.n));
+  const grids = sendGrids(tag).filter((gr) => keyFor(tag.chain, gr.n) && keyFor(tag.chain, gr.viaN ?? gr.n));
   if (!grids.length) return [];
   const lt = kind === 'LOST' || kind === 'TRACK';
   const per = grids.map((gr) => {
@@ -199,9 +199,10 @@ export async function checkSlotEntries(tag, pt, nowS, g = [], kind = '', untilS 
       const ks = slotKey(tag.chain.cmd(e), gr.n);
       const atS = slotSendAt(Math.floor(gr.t0 / 1000), gr.offsetsS[k - 1]);
       const y = bytesToHex(slotCommandTag(ks, k));
-      const vias = gr.vias?.length ? gr.vias : [bytesToHex(reportTag(tag.chain.view(e), gr.n, 0))];
+      const signN = gr.viaN ?? gr.n;
+      const vias = gr.vias?.length ? gr.vias : [bytesToHex(reportTag(tag.chain.view(epoch(signN)), signN, 0))];
       const pc = await sealSlotCommand(ks, k, pt);
-      out.push({ n: gr.n, at: atS, ys: [y], tags: [['v', '2'], ['y', y], ['route', lt || i > 0 ? 'both' : 'flood'], ...g,
+      out.push({ n: signN, at: atS, ys: [y], tags: [['v', '3'], ['y', y], ['route', lt || i > 0 ? 'both' : 'flood'], ...g,
         ['expiration', String(Math.min(atS + CHECK_SLOT_TTL_S, untilS))], ['at', String(atS)], ...vias.map((v) => ['via', v]),
         ...(fbs[si] ? [] : [['fb', '0']])], content: b64encode(pc) });
     }
@@ -262,7 +263,7 @@ export function anchorEntries(tag, have = {}, nowS = Math.floor(Date.now() / 100
     if (have[n] && have[n] - nowS >= ttl / 2) continue;
     const ys = ysOf(tag.chain, n);
     out.push({ n, at: null, ys, anchor: true, createdAt: nowS - Math.floor(rnd() * 300),
-      tags: [['v', '2'], ...ys.map((y) => ['y', y]), ['expiration', String(nowS + ttl)]], content: '' });
+      tags: [['v', '3'], ...ys.map((y) => ['y', y]), ['expiration', String(nowS + ttl)]], content: '' });
   }
   return out;
 }

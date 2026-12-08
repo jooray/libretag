@@ -8,7 +8,6 @@ import pytest
 
 from libretag import lt2
 from nostrmesh import lt2svc, market, secp
-from nostrmesh.ledger import Ledger
 from nostrmesh.nostr import Event, sign_event
 from nostrmesh.radio import Datagram, MemoryDirectRadio, MemoryRadio
 from test_lt2bridge import LT, T0, command, heard, k, make, mailbox_event, owner_sk, report, run, xc
@@ -22,8 +21,8 @@ def pk(sk):
     return secp.pubkey(sk).hex()
 
 
-def v2(pc, ys, route="flood", p=(), r=None, sk=None, created_at=T0 - 100, at=None, via=None):
-    tags = [["y", y.hex()] for y in ys] + [["v", "2"], ["route", route], ["expiration", str(T0 + 48 * 3600)]]
+def entry(pc, ys, route="flood", p=(), r=None, sk=None, created_at=T0 - 100, at=None, via=None):
+    tags = [["y", y.hex()] for y in ys] + [["v", "3"], ["route", route], ["expiration", str(T0 + 48 * 3600)]]
     tags += [["p", x] for x in p] + ([["r", r]] if r else [])
     if at is not None:
         tags += [["at", str(at)], ["via", via.hex()]]
@@ -152,22 +151,22 @@ def test_targeting_store_rules():
         await br.on_relay_event(ev.to_dict(), "wss://a")
         return br, br.ledger.mailbox_pending(ev.id)
 
-    assert run(go(v2(pc, [y], p=[pk(ME)])))[1]
-    br, ok = run(go(v2(pc, [y], p=[pk(OTHER)])))
+    assert run(go(entry(pc, [y], p=[pk(ME)])))[1]
+    br, ok = run(go(entry(pc, [y], p=[pk(OTHER)])))
     assert not ok and br.stats.c["lt_mailbox_not_ours"] == 1
-    assert run(go(v2(pc, [y], p=[pk(OTHER), pk(ME)])))[1]
-    assert run(go(v2(pc, [y])))[1]                                     # open
-    br, ok = run(go(v2(pc, [y]), accept_open=False))
+    assert run(go(entry(pc, [y], p=[pk(OTHER), pk(ME)])))[1]
+    assert run(go(entry(pc, [y])))[1]                                     # open
+    br, ok = run(go(entry(pc, [y]), accept_open=False))
     assert not ok and br.stats.c["lt_mailbox_open_off"] == 1
-    assert run(go(v2(pc, [y], r="sk"), networks=["sk"]))[1]
-    br, ok = run(go(v2(pc, [y], r="cz"), networks=["sk"]))
+    assert run(go(entry(pc, [y], r="sk"), networks=["sk"]))[1]
+    br, ok = run(go(entry(pc, [y], r="cz"), networks=["sk"]))
     assert not ok and br.stats.c["lt_mailbox_other_network"] == 1
-    assert run(go(v2(pc, [y], r="cz")))[1]                             # no networks named: all
+    assert run(go(entry(pc, [y], r="cz")))[1]                             # no networks named: all
     no_v = sign_event(owner_sk(y), T0 - 100, lt2.NOSTR_COMMAND_KIND, [["y", y.hex()], ["route", "flood"]],
                       base64.b64encode(pc).decode())
     br, ok = run(go(no_v))
-    assert not ok and br.stats.c["lt_mailbox_bad"] == 1               # format 1 is gone
-    br, ok = run(go(v2(pc, [y], route="far")))
+    assert not ok and br.stats.c["lt_mailbox_bad"] == 1               # no ["v", "3"]
+    br, ok = run(go(entry(pc, [y], route="far")))
     assert not ok and br.stats.c["lt_mailbox_bad"] == 1
 
 
@@ -188,7 +187,7 @@ def test_format2_route_is_binding(route, hops, radio_cls, expect):
     async def go():
         br = make(radio=radio_cls(), key=ME, **FREE)
         await br.start()
-        await br.on_relay_event(v2(pc, [p[:4]], route=route, p=[pk(ME)]).to_dict(), "wss://a")
+        await br.on_relay_event(entry(pc, [p[:4]], route=route, p=[pk(ME)]).to_dict(), "wss://a")
         br.clock_ref["t"] += 1
         await br.on_datagram(heard(p, hops))
         await br.drain()
@@ -214,7 +213,7 @@ def test_timed_near_entry_heard_far_is_left_alone():
         await br.on_datagram(heard(p, 2))
         await br.drain()
         at = int(br.clock_ref["t"]) + 600
-        await br.on_relay_event(v2(pc, [xc(40)], route="near", p=[pk(ME)], at=at, via=p[:4],
+        await br.on_relay_event(entry(pc, [xc(40)], route="near", p=[pk(ME)], at=at, via=p[:4],
                                    created_at=int(br.clock_ref["t"])).to_dict(), "wss://a")
         br.clock_ref["t"] = at - 0.05
         br.lt2.timed_tick(br.clock_ref["t"])
@@ -242,13 +241,13 @@ def _claim_scenario(rival, timed=False, peers=(), announce=None, p_tags=None):
             await br.on_datagram(heard(p, 2))
             await br.drain()
             at = int(br.clock_ref["t"]) + 600
-            await br.on_relay_event(v2(pc, [xc(50)], p=p_tags or [], at=at, via=p[:4],
+            await br.on_relay_event(entry(pc, [xc(50)], p=p_tags or [], at=at, via=p[:4],
                                        created_at=int(br.clock_ref["t"])).to_dict(), "wss://a")
             br.clock_ref["t"] = at - 0.05
             await br.on_relay_event(rival(p, xc(50)).to_dict(), "wss://b")
             br.lt2.timed_tick(br.clock_ref["t"])
         else:
-            await br.on_relay_event(v2(pc, [p[:4]], p=p_tags or []).to_dict(), "wss://a")
+            await br.on_relay_event(entry(pc, [p[:4]], p=p_tags or []).to_dict(), "wss://a")
             await br.on_relay_event(rival(p, p[:4]).to_dict(), "wss://b")
             br.clock_ref["t"] += 1
             await br.on_datagram(heard(p, 2))
@@ -305,7 +304,7 @@ def test_open_flood_cap_and_targeted_entries_not_counted():
         await br.start()
         for i, targeted in ((560, False), (561, False), (562, True)):
             p, pc = report(i), command(i)
-            ev = v2(pc, [p[:4]], p=[pk(ME)] if targeted else [])
+            ev = entry(pc, [p[:4]], p=[pk(ME)] if targeted else [])
             await br.on_relay_event(ev.to_dict(), "wss://a")
             br.clock_ref["t"] += 1
             await br.on_datagram(heard(p, 4))
@@ -325,7 +324,7 @@ def test_open_flood_cap_checked_before_the_claim():
         await br.start()
         for i in (563, 564):
             p, pc = report(i), command(i)
-            await br.on_relay_event(v2(pc, [p[:4]]).to_dict(), "wss://a")
+            await br.on_relay_event(entry(pc, [p[:4]]).to_dict(), "wss://a")
             br.clock_ref["t"] += 1
             await br.on_datagram(heard(p, 4))
             await br.drain()
@@ -347,7 +346,7 @@ def test_timed_entries_keep_out_of_the_untimed_share():
         await br.on_datagram(heard(p, 2))
         await br.drain()
         at = int(br.clock_ref["t"]) + 600
-        await br.on_relay_event(v2(pc, [xc(70)], p=[pk(ME)], at=at, via=p[:4],
+        await br.on_relay_event(entry(pc, [xc(70)], p=[pk(ME)], at=at, via=p[:4],
                                    created_at=int(br.clock_ref["t"])).to_dict(), "wss://a")
         br.clock_ref["t"] = at - 0.05
         br.lt2.timed_tick(br.clock_ref["t"])
@@ -429,7 +428,7 @@ def test_subscriptions_without_open_entries_still_get_anchors():
     """accept_open off still reads every 4244: anchors carry no tag a filter could select, and without
     them no key locks and no ACK entry goes out (PROTOCOL.md 4.1, 4.3). Open commands drop on arrival."""
     br = make(key=ME, networks=["sk"], accept_open=False)
-    every = [{"kinds": [lt2.NOSTR_COMMAND_KIND], "since": int(T0 - 48 * 3600)}]
+    every = [{"kinds": [lt2.NOSTR_COMMAND_KIND], "since": int(T0 - 51 * 3600)}]
     assert br.lt2.subscriptions(T0)["nm-lt-cmd"] == every
     assert make().lt2.subscriptions(T0)["nm-lt-cmd"] == every
 
@@ -507,18 +506,3 @@ def test_strfry_mailbox_policy():
     assert [pol.decide(req(good), t)["action"] for t in (0, 0, 0)] == ["accept", "accept", "reject"]
     assert pol.decide(req(good, "5.6.7.8"), 0)["action"] == "accept"
     assert pol.decide(req(good), 61)["action"] == "accept"
-
-
-def test_old_ledger_gets_format_columns(tmp_path):
-    import sqlite3
-    db = tmp_path / "old.sqlite"
-    con = sqlite3.connect(db)
-    con.execute("CREATE TABLE mailbox (event_id TEXT NOT NULL, y TEXT NOT NULL, payload BLOB NOT NULL, route TEXT "
-                "NOT NULL, created_at INTEGER NOT NULL, expires REAL NOT NULL, known_at REAL NOT NULL, sent_at REAL, "
-                "PRIMARY KEY (event_id, y))")
-    con.execute("INSERT INTO mailbox VALUES ('e1', '11223344', x'00', 'near', 1, 9e9, 1, NULL)")
-    con.commit()
-    con.close()
-    led = Ledger(db)
-    [e] = led.mailbox_match("11223344", 5, 2)
-    assert e.fmt == 1 and e.open and e.p == []

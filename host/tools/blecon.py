@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """blecon: bench client for the LibreTag console over Bluetooth (PROTOCOL.md 6.2, firmware 0.8.0).
 
-Scans for console adverts (manufacturer data 0xFFFF, type 0x25), recognises a tag from its usb_key,
+Scans for console adverts (manufacturer data 0xFFFF, type 0x35, LT3), recognises a tag from its usb_key,
 connects, runs the handshake (HELLO, AUTH, READY) and then sends console lines in sealed DATA frames.
 
     uv run --project host --with bleak python host/tools/blecon.py scan [--secs 10]
@@ -51,7 +51,8 @@ def load_key(args) -> bytes | None:
     return None
 
 
-async def find(usb_key: bytes | None, addr: str | None, secs: float, show: bool = False):
+async def find(usb_key: bytes | None, addr: str | None, secs: float, show: bool = False,
+               wake_salt: bytes | None = None):
     """(device, payload, rssi) of the first console advert that matches the key (or any, without a key)."""
     found: asyncio.Future = asyncio.get_running_loop().create_future()
     seen: dict[str, bytes] = {}
@@ -61,13 +62,14 @@ async def find(usb_key: bytes | None, addr: str | None, secs: float, show: bool 
         if not p or len(p) != lt2.BCON_ADV_LEN or p[0] != lt2.BCON_ADV_TYPE:
             return
         if show and seen.get(dev.address) != p:
-            mine = "" if usb_key is None else (" mine" if lt2.bcon_adv_match(usb_key, p) else " foreign")
-            print(f"{time.strftime('%H:%M:%S')} {dev.address} rssi={adv.rssi} left~{p[1] * 2}s "
-                  f"salt={p[2:8].hex()} payload={len(p)}B{mine}")
+            mine = "" if usb_key is None else (" mine" if lt2.bcon_adv_match(usb_key, p, wake_salt) else " foreign")
+            reason = ("boot", "cmd", "wake", "local")[p[1] & 0x03]
+            print(f"{time.strftime('%H:%M:%S')} {dev.address} rssi={adv.rssi} reason={reason} left~{p[2] * 2}s "
+                  f"salt={p[3:9].hex()} payload={len(p)}B{mine}")
         seen[dev.address] = p
         if addr and dev.address.lower() != addr.lower():
             return
-        if usb_key is not None and not lt2.bcon_adv_match(usb_key, p):
+        if usb_key is not None and not lt2.bcon_adv_match(usb_key, p, wake_salt):
             return
         if not found.done():
             found.set_result((dev, p, adv.rssi))

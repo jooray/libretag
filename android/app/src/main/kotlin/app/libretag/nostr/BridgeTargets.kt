@@ -1,7 +1,7 @@
 package app.libretag.nostr
 
 /**
- * Bridge receipts (kind 4245), announcements (kind 38244) and the targeting of format 2 mailbox
+ * Bridge receipts (kind 4245), announcements (kind 38244) and the targeting of format 3 (LT3) mailbox
  * entries (PROTOCOL.md 4.1). Pure functions; reference: host/src/nostrmesh/market.py, vectors
  * mailbox-v2.json.
  */
@@ -54,7 +54,7 @@ data class Targets(val p: List<String>, val r: String?) {
     }
 }
 
-/** What a 4244 event's tags say about who may send it and how (format 2, the only one), as market.targeting. */
+/** What a 4244 event's tags say about who may send it and how (format 3, the only one), as market.targeting. */
 data class Targeting(val format: Int, val route: String, val p: List<String>, val r: String?) {
     val open: Boolean get() = p.isEmpty()
 }
@@ -62,6 +62,8 @@ data class Targeting(val format: Int, val route: String, val p: List<String>, va
 object BridgeTargets {
     const val RECEIPT_KIND = 4245
     const val ANNOUNCE_KIND = 38244
+    /** The mailbox format (["v", "3"], LT3) of kind 4244 entries and kind 38244 announcements. */
+    const val FORMAT = "3"
     const val RECEIPT_TTL_S = 48 * 3600L
     /** bridges named per entry (the protocol allows 4; the app names at most 3) */
     const val MAX_TARGETS = 3
@@ -88,22 +90,22 @@ object BridgeTargets {
     /** Hearing proof on an untimed claim: SHA-256(P || pubkey). */
     fun claimProof(p: ByteArray, pubkeyHex: String): String = sha256(p + (pubkeyHex.unhex() ?: ByteArray(0))).hex()
 
-    /** null: malformed (no ["v", "2"]: format 1 is gone; bad p or r, too many p tags, unknown route). */
+    /** null: malformed (no ["v", "3"]: older formats are gone; bad p or r, too many p tags, unknown route). */
     fun targeting(tags: List<List<String>>): Targeting? {
         val ts = tags.filter { it.size >= 2 }
-        if (ts.none { it[0] == "v" && it[1] == "2" }) return null
+        if (ts.none { it[0] == "v" && it[1] == FORMAT }) return null
         val route = ts.firstOrNull { it[0] == "route" }?.get(1) ?: "flood"
         if (route !in ROUTES) return null
         val ps = ts.filter { it[0] == "p" }.map { it[1] }
         if (ps.size > MAX_P_TAGS || !ps.all { isLowerHex(it, 32) }) return null
         val rs = ts.filter { it[0] == "r" }.map { it[1] }
         if (rs.size > 1 || !rs.all { isNetwork(it) }) return null
-        return Targeting(2, route, ps.distinct().take(MAX_P), rs.firstOrNull())
+        return Targeting(3, route, ps.distinct().take(MAX_P), rs.firstOrNull())
     }
 
-    /** The format 2 tags of an entry: ["v","2"], ["route", route], a ["p"] per target, ["r"] when known. */
+    /** The format 3 tags of an entry: ["v","3"], ["route", route], a ["p"] per target, ["r"] when known. */
     fun entryTags(t: Targets, route: String = ROUTE): List<List<String>> =
-        listOf(listOf("v", "2"), listOf("route", route)) +
+        listOf(listOf("v", FORMAT), listOf("route", route)) +
             targetTags(t)
 
     /** ["p"] per target and ["r"] when known: an anchor (PROTOCOL.md 4.2) carries them without a route. */
@@ -134,7 +136,8 @@ object BridgeTargets {
     fun parseAnnouncement(ev: NostrEvent, nowS: Long, verify: Boolean = true): Announcement? {
         if (ev.kind != ANNOUNCE_KIND || !isLowerHex(ev.pubkey, 32)) return null
         val m = tagMap(ev)
-        if (m["k"]?.get(1) != "4244") return null
+        // LT3: an announcement counts only for kind 4244 entries in format 3
+        if (m["k"]?.get(1) != "4244" || m["v"]?.get(1) != FORMAT) return null
         val d = m["d"]?.get(1) ?: return null
         if (d.isNotEmpty() && !isNetwork(d)) return null
         val exp = m["expiration"]?.get(1)?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toLongOrNull() ?: return null

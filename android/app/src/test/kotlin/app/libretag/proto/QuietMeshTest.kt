@@ -35,7 +35,7 @@ class QuietMeshTest {
         assertArrayEquals(hx(v["cmd4"]!!.jsonPrimitive.content), keys.cmd(4))
     }
 
-    /** Copies 0, 1, 9, 10, 11: their x, the sealed P (v2 with the commitment), the decoder and SYNC. */
+    /** Copies 0, 1, 9, 10, 11: their x, the sealed P (LT3, 61 B with the 4 B commitment) and the decoder's LT3 fields. */
     @Test fun copies() {
         for (c in v["copies"]!!.jsonArray) {
             val o = c.jsonObject
@@ -53,14 +53,21 @@ class QuietMeshTest {
                 assertArrayEquals("seal n=$n j=$j", p, keys.sealReport(n, j, pt))
                 val r = LibreTag.openReport(ve, n, j, p)
                 assertNotNull("open n=$n j=$j", r)
-                assertTrue(r!!.sync)
+                assertEquals(1, r!!.anchorDelta)
+                assertEquals(60 to 3, r.schedIntervalMin to r.schedReportEvery)
+                assertEquals(LibreTag.LINK_NEAR, r.link)
+                assertEquals(40, r.holdLeftQ)
+                assertEquals(30, r.checkS)
+                assertEquals(8, r.idleFloodsLeft)
+                assertEquals(4 to 1, r.holdCfg to r.ackPatience)
+                assertFalse(r.mustFlood || r.schedMismatch || r.prevActive)
                 assertTrue(LibreTag.commitMatches(h(o, "pk"), p))
                 // the window opens every copy on air
                 val w = ReportWindow(keys, n - 1)
                 val got = w.tryOpen(p)
                 assertEquals(n to j, got?.let { it.first to it.second })
                 // the packet's payload ends with the channel datagram carrying P (zero-hop, path or flood)
-                assertEquals(p.size, 45)
+                assertEquals(LibreTag.REPORT_P_LEN, p.size)
             }
         }
     }
@@ -169,7 +176,7 @@ class QuietMeshTest {
         }
     }
 
-    /** The app's anchor (R1, R32) over the vectors' report sequences. */
+    /** The app's anchor (LT3: exact anchor_delta, SCHED_MISMATCH) over the vectors' report sequences. */
     @Test fun appAnchor() {
         for (sc in v["app_anchor"]!!.jsonArray) {
             val name = sc.jsonObject["name"]!!.jsonPrimitive.content
@@ -179,14 +186,45 @@ class QuietMeshTest {
                 val ev = o["event"]!!.jsonArray
                 st = if (ev[0].jsonPrimitive.content == "confirmed") st.onCommandConfirmed(ev[1].jsonPrimitive.long)
                 else st.onReport(ev[1].jsonPrimitive.long, ev[2].jsonPrimitive.int, ev[3].jsonPrimitive.long,
-                    ev[4].jsonPrimitive.boolean, ev[5].jsonPrimitive.boolean,
-                    ev.getOrNull(6)?.jsonPrimitive?.boolean ?: true, ev.getOrNull(7)?.jsonPrimitive?.boolean ?: false)
+                    ev[4].jsonPrimitive.int, ev[5].jsonPrimitive.boolean, ev.getOrNull(6)?.jsonPrimitive?.boolean ?: false,
+                    ev.getOrNull(7)?.jsonPrimitive?.boolean ?: false)
                 fun grid(e: JsonElement?) = if (e == null || e is JsonNull) null else e.jsonArray.let { QuietMesh.Grid(it[0].jsonPrimitive.long, it[1].jsonPrimitive.long) }
                 assertEquals("$name $ev a", grid(o["a"]), st.a)
                 assertEquals("$name $ev cands", (o["cands"] as JsonArray).map { grid(it) }, st.cands)
                 assertEquals("$name $ev known", o["known"]!!.jsonPrimitive.boolean, st.known)
             }
         }
+    }
+
+    @Test fun appAnchorVectorsCoverMustFlood() {
+        assertTrue(v["app_anchor"]!!.jsonArray.any { sc -> sc.jsonObject["steps"]!!.jsonArray.any { it.jsonObject["event"]!!.jsonArray.size > 7 } })
+    }
+
+    @Test fun mustFloodMakesTheCandidateOnlyOnAHelloOrRoutedCopy() {
+        val h = 3600_000L
+        val a0 = QuietMesh.AppAnchor().onReport(100, 0, 0)
+        val hello = a0.onReport(101, 9, 3 * h, anchorDelta = 1, mustFlood = true)
+        assertEquals(QuietMesh.Grid(100, 0), hello.a)
+        assertEquals(listOf(QuietMesh.Grid(101, 3 * h)), hello.cands)
+        // a flood copy anchors on n by itself: no candidate
+        val flood = a0.onReport(101, 0, 3 * h, anchorDelta = 1, mustFlood = true)
+        assertEquals(QuietMesh.Grid(101, 3 * h), flood.a)
+        assertTrue(flood.cands.isEmpty())
+        // the second sighting of a MUST_FLOOD hello adds the candidate at the first copy's time
+        val second = a0.onReport(101, 9, 3 * h, anchorDelta = 1).onReport(101, QuietMesh.J_ROUTED, 3 * h + 5_000, anchorDelta = 1, mustFlood = true)
+        assertEquals(listOf(QuietMesh.Grid(101, 3 * h)), second.cands)
+    }
+
+    @Test fun claimsScheduleUntilHalfAnIntervalPastTheAnnouncedReport() {
+        val h = 3600_000L
+        val a = QuietMesh.AppAnchor().onReport(100, 0, 0)
+        // next_in 3 h, interval 1 h: claimed until 3.5 h after the report
+        assertTrue(a.claimsSchedule(0, 3 * 3600, 3600, 3 * h + h / 2))
+        assertFalse(a.claimsSchedule(0, 3 * 3600, 3600, 3 * h + h / 2 + 1))
+        // not while a candidate is open or the schedule is unknown
+        assertFalse(a.onReport(101, 9, h, anchorDelta = 1, liveAck = true).claimsSchedule(h, 3600, 3600, h))
+        assertFalse(a.copy(known = false).claimsSchedule(0, 3600, 3600, 0))
+        assertFalse(QuietMesh.AppAnchor().claimsSchedule(0, 3600, 3600, 0))
     }
 
     @Test fun hold() {

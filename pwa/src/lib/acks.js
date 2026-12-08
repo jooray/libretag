@@ -4,38 +4,47 @@
 // routed ACK, which only the Android app follows; the web app leaves it to it. Never a flood.
 import { bytesToHex } from './bytes.js';
 import { epoch, reportTag } from './lt2.js';
-import { distanceM } from './geo.js';
-import { HOLD_DEFAULT, J_FLOODS, J_ROUTED, KEEP_ANCHOR_MAX_AGE_MS, LIVE_ACK_MAX_AGE_MS, MOVE_M, ackEntryContent, ackRoute, ackTag, formFor, holdS, slotSendAt, supportsKeepAnchor } from './quietmesh.js';
-import { guardOf, sendGrids } from './status.js';
+import { HOLD_DEFAULT, J_FLOODS, J_ROUTED, KEEP_ANCHOR_BRIDGE_BUDGET_MS, KEEP_ANCHOR_MAX_AGE_MS, LIVE_ACK_MAX_AGE_MS, ackEntryContent, ackRoute, ackTag, formFor, slotSendAt } from './quietmesh.js';
+import { guardOf, reportPeriodMin, sendGrids } from './status.js';
 
 export const ACK_LIVE_TTL_S = 600, ACK_TIMED_TTL_S = 120;
 
-/** The tag stands where it stood: a fix in both reports within max(300 m, 3 x accuracy), and no BOOT. */
-export function still(prev, cur) {
-  if (!prev || !cur || cur.boot || !cur.hasFix || !prev.hasFix) return false;
-  return distanceM(prev.lat, prev.lon, cur.lat, cur.lon) <= Math.max(MOVE_M, 3 * Math.max(prev.haccM ?? 0, cur.haccM ?? 0));
+/**
+ * KEEP_ANCHOR (PROTOCOL.md 2.6, 3.3, bit 6 of the ACK info; every LT3 tag takes it): confirm the link without moving
+ * the tag's anchor, so the schedule stays known. Decided against the anchor AFTER report `pos` was applied. Only for a
+ * hello or routed copy with MUST_FLOOD 0 and SCHED_MISMATCH 0, not BOOT or CMD_ACK, in IDLE, with the grid A known and
+ * its vias, A younger than 6 h, and A's age + next_in under 20 h.
+ */
+export function shouldKeepAnchor(t, j, pos, now) {
+  if (J_FLOODS.includes(j) || pos?.mustFlood || pos?.schedMismatch || pos?.boot || pos?.cmdAck) return false;
+  if ((pos?.mode ?? 'IDLE') !== 'IDLE') return false;
+  const a = t?.anchor?.a;
+  if (!a || t.anchor.known === false || !(a.vias?.length > 0)) return false;
+  const ageMs = now - a.t0;
+  if (ageMs < 0 || ageMs >= KEEP_ANCHOR_MAX_AGE_MS) return false;
+  const nextInMs = (pos?.nextInS != null ? pos.nextInS : reportPeriodMin(t) * 60) * 1000;
+  return ageMs + nextInMs < KEEP_ANCHOR_BRIDGE_BUDGET_MS;
 }
 
-/** A heartbeat (24 h) or the hold flood fell due between two reports `gapMs` apart. */
-export function dueInGap(gapMs, holdUnits, periodS) {
-  if (gapMs >= 24 * 3600_000) return true;
-  const h = holdS(holdUnits, periodS);
-  return h == null ? gapMs > periodS * 1000 : gapMs >= h * 1000;
+/** Refresh the kept anchor's `viaN` and `vias` to the latest KEEP_ANCHOR hello (matching `sk_n`) without moving `n` or `t0` (Audit 2.1 C & D). */
+export function refreshAnchorVias(anchor, n, x) {
+  const a = anchor?.a;
+  if (!a || !x) return anchor;
+  const curViaN = a.viaN ?? a.n;
+  const nextVias = curViaN === n ? [...new Set([...(a.vias ?? []), x])].slice(-5) : [x];
+  return { ...anchor, a: { ...a, vias: nextVias, viaN: n } };
 }
 
 /**
- * 0.10.7 KEEP_ANCHOR (PROTOCOL.md 3.3, bit 6 of ACK info): keep the tag's current anchor instead of
- * moving it on a routine hello, so the schedule stays uniquely known. Only sent when firmware >= 0.10.7,
- * copy is not a flood, anchor is uniquely confirmed with a valid `via` and younger than 12 h, hold > 0,
- * and the tag did not reboot or move.
+ * Is a kind 24244 note (PROTOCOL.md 4.3) an "ack sent" note for a live ACK that is not this app's own? `isOwn(id)`
+ * tells whether an entry id is one of this app's ACK entries. A note with ["at"] is for a timed ACK, sent at a slot,
+ * which never moves the anchor. A note without ["e"] cannot be shown to be ours, so it counts as foreign.
  */
-export function shouldKeepAnchor(t, j, pos, prev, now, hold) {
-  if (!supportsKeepAnchor(t?.extra?.fw)) return false;
-  if (J_FLOODS.includes(j) || hold <= 0 || pos?.boot) return false;
-  if (prev && prev.hasFix && pos?.hasFix && !still(prev, pos)) return false;
-  const a = t?.anchor?.a;
-  if (!a || t.anchor.known === false || (t.anchor.cands?.length ?? 0) > 0 || !(a.vias?.length > 0)) return false;
-  return now - a.t0 >= 0 && now - a.t0 < KEEP_ANCHOR_MAX_AGE_MS;
+export function foreignAckNote(ev, isOwn) {
+  const tags = ev?.tags ?? [];
+  if (!tags.some((x) => x[0] === 'ack') || tags.some((x) => x[0] === 'at')) return false;
+  const e = tags.find((x) => x[0] === 'e')?.[1];
+  return !(e && isOwn(e));
 }
 
 /**
@@ -43,12 +52,12 @@ export function shouldKeepAnchor(t, j, pos, prev, now, hold) {
  * or null (a view share, a copy 11, or a copy that is not a report copy). `now` in ms; the age is the
  * report's radio time.
  */
-export function ackPlan(t, prev, pos, now) {
+export function ackPlan(t, pos, now) {
   if (!t.chain?.canCommand || pos.j == null || pos.j < 0 || pos.j === J_ROUTED || ![0, 1, 9, 10].includes(pos.j)) return null;
   const form = formFor(pos.j);
   const live = now - pos.receivedAt < LIVE_ACK_MAX_AGE_MS;
   const hold = guardOf(t) ? 0 : HOLD_DEFAULT;
-  const keepAnchor = live && shouldKeepAnchor(t, pos.j, pos, prev, now, hold);
+  const keepAnchor = live && shouldKeepAnchor(t, pos.j, pos, now);
   return { n: pos.n, j: pos.j, x: pos.x ?? null, form, live, hold, more: !!t.pending, keepAnchor };
 }
 
@@ -61,7 +70,7 @@ export function ackEntries(t, plan, nowS) {
     const x = plan.x ?? t.positions.findLast?.((p) => p.n === plan.n)?.x;
     if (!x) return [];
     return [{ n: plan.n, at: null, ys: [x], content: ackEntryContent(ce, plan.n, 0, plan.form, plan.hold, plan.more, !!plan.keepAnchor),
-      tags: [['v', '2'], ['a', '1'], ['y', x], ['route', ackRoute(plan.form)], ['expiration', String(nowS + ACK_LIVE_TTL_S)]] }];
+      tags: [['v', '3'], ['a', '1'], ['y', x], ['route', ackRoute(plan.form)], ['expiration', String(nowS + ACK_LIVE_TTL_S)]] }];
   }
   // timed: the next slots on every grid, 2 for the near and the 26 B forms, capped at 25 h after anchor (P2.11)
   const out = [];
@@ -75,14 +84,15 @@ export function ackEntries(t, plan, nowS) {
       if (at > maxAt) break;
       const k = i + 1;
       const xa = bytesToHex(ackTag(ce, plan.n, k));
-      const posVias = (t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x);
-      const ve = t.chain.view(epoch(g.n));
+      const signN = g.viaN ?? g.n;
+      const posVias = (t.positions ?? []).filter((p) => p.n === signN && p.x).map((p) => p.x);
+      const ve = t.chain.view(epoch(signN));
       const vias = g.vias?.length ? g.vias
         : posVias.length ? [...new Set(posVias)].slice(-5)
-        : ve ? [bytesToHex(reportTag(ve, g.n, 0))] : [];
+        : ve ? [bytesToHex(reportTag(ve, signN, 0))] : [];
       if (!vias.length) continue;
-      out.push({ n: g.n, at, ys: [xa], content: ackEntryContent(ce, plan.n, k, plan.form, plan.hold, plan.more),
-        tags: [['v', '2'], ['a', '1'], ['y', xa], ['route', ackRoute(plan.form)], ['at', String(at)], ...vias.map((v) => ['via', v]),
+      out.push({ n: signN, at, ys: [xa], content: ackEntryContent(ce, plan.n, k, plan.form, plan.hold, plan.more),
+        tags: [['v', '3'], ['a', '1'], ['y', xa], ['route', ackRoute(plan.form)], ['at', String(at)], ...vias.map((v) => ['via', v]),
           ['expiration', String(at + ACK_TIMED_TTL_S)]] });
       c++;
     }

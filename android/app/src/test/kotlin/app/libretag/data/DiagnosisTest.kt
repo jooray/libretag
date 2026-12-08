@@ -22,7 +22,7 @@ class DiagnosisTest {
 
     /** hourly, heard 3 h ago: SILENT */
     private fun silent(vararg extra: Position) = Tracker(name = "Car", keyHex = "00".repeat(32), intervalMin = 60, lastN = 100,
-        positions = extra.toList().ifEmpty { listOf(pos(99, n = 99), pos(180)) }, firmware = "0.9.5")
+        positions = extra.toList().ifEmpty { listOf(pos(99, n = 99), pos(180)) }, firmware = "0.11.0")
 
     private val ok = DiagContext()
 
@@ -58,7 +58,7 @@ class DiagnosisTest {
     }
 
     @Test fun firmwareTooOld() {
-        assertEquals(Cause.FIRMWARE_TOO_OLD, cause(silent().copy(firmware = "0.9.4")))
+        assertEquals(Cause.FIRMWARE_TOO_OLD, cause(silent().copy(firmware = "0.10.8")))
     }
 
     @Test fun blindness() {
@@ -101,9 +101,12 @@ class DiagnosisTest {
         val askedConsole = silent().copy(bleSight = BleSightRec(now - 5 * min, "console", -55))
         assertEquals(Cause.WITH_YOU, cause(askedConsole))
         assertEquals(Level.CALM, diag(askedConsole)!!.level)
-        // an unrequested console advert (recorded in bleBoots) still classifies as RESTARTED_HERE
-        val bootConsole = silent().copy(bleSight = BleSightRec(now - 5 * min, "console", -55), bleBoots = listOf(now - 5 * min))
+        // an unrequested console advert (recorded in bleBoots or marked unasked after 60 s refresh) still classifies as RESTARTED_HERE
+        val bootConsole = silent().copy(bleSight = BleSightRec(now - 5 * min, "console", -55, unasked = true), bleBoots = listOf(now - 6 * min))
         assertEquals(Cause.RESTARTED_HERE, cause(bootConsole))
+        // an unasked "here" advert never suppresses SILENT as WITH_YOU
+        val unaskedHere = silent().copy(bleSight = BleSightRec(now - 5 * min, "here", -55, unasked = true))
+        assertEquals(Cause.UNKNOWN, cause(unaskedHere))
     }
 
     @Test fun restarts() {
@@ -213,8 +216,8 @@ class DiagnosisTest {
         assertTrue(Diagnosis.findings(cliff, ok, now).any { it.finding == Diagnosis.Finding.BATTERY_CLIFF })
         val nofix = silent(pos(240, n = 96), pos(180, n = 97, fix = false), pos(120, n = 98, fix = false), pos(60, n = 99, fix = false))
         assertTrue(Diagnosis.findings(nofix, ok, now).any { it.finding == Diagnosis.Finding.NO_GPS_RUN })
-        val old = silent().copy(firmware = "0.9.5")
-        val fwFinding = Diagnosis.findings(old, ok, now, "0.9.6").first { it.finding == Diagnosis.Finding.FIRMWARE_BEHIND }
+        val old = silent().copy(firmware = "0.11.0")
+        val fwFinding = Diagnosis.findings(old, ok, now, "0.11.1").first { it.finding == Diagnosis.Finding.FIRMWARE_BEHIND }
         assertEquals(listOf(Diagnosis.Action.UPDATE_FIRMWARE), fwFinding.actions)
         val ahead = silent().copy(health = TagHealth(at = now - min, n = 5000))
         val aheadFinding = Diagnosis.findings(ahead, ok, now).first { it.finding == Diagnosis.Finding.COUNTER_AHEAD }

@@ -49,7 +49,7 @@ class BridgeAheadTest {
 
     @Test fun announcementRelays() {
         val ev = NostrEvent(pubkey = bridge, createdAt = nowS, kind = BridgeTargets.ANNOUNCE_KIND,
-            tags = listOf(listOf("d", ""), listOf("k", "4244"), listOf("expiration", "${nowS + 3600}"),
+            tags = listOf(listOf("d", ""), listOf("k", "4244"), listOf("v", "3"), listOf("expiration", "${nowS + 3600}"),
                 listOf("relay", "wss://a.example"), listOf("relay", "https://bad"), listOf("relay", "wss://a.example")),
             content = "", id = "", sig = "")
         assertEquals(listOf("wss://a.example"), BridgeTargets.parseAnnouncement(ev, nowS, verify = false)!!.relays)

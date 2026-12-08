@@ -35,9 +35,10 @@ data class Position(
     val nbTotal: Int = 0,
     val nbFromDiscover: Boolean = false,
     val haccM: Int? = null,
-    /** command acknowledged in this report (CMD_ACK) and the low nibble of its seq */
+    /** command acknowledged in this report (CMD_ACK), its full 8-bit seq and its cmd_fp (LT3 bytes 37, 38) */
     val cmdAck: Boolean = false,
     val cmdSeq: Int = 0,
+    val cmdFp: Int = 0,
     val lowBatt: Boolean = false,
     // ---- SPEC 11 decisions, filled once the protocol carries them (ReportExtras) ----
     /** seconds until the tracker will next be heard (next_in); null = not sent */
@@ -46,8 +47,25 @@ data class Position(
     val quiet: Boolean = false,
     /** why: "zone", "owner" (owner's devices nearby) or "parked" (0.7, has not moved) */
     val quietReason: String? = null,
-    /** 0.10.0 SYNC flag: the tag's schedule anchor was report n - 1 when it built this one */
-    val sync: Boolean = false,
+    /** LT3 anchor_delta: the tag's anchor was report n - anchorDelta when it built this one (0 none, 65535 stale) */
+    val anchorDelta: Int = 0,
+    /** LT3 SCHED_MISMATCH: the tag's anchor grid runs an older interval / report_every than its config */
+    val schedMismatch: Boolean = false,
+    /** LT3 MUST_FLOOD: the tag floods if this hello or routed copy gets no ACK */
+    val mustFlood: Boolean = false,
+    /** LT3 sched_cfg: the tag's IDLE wake-up interval (min) and report_every; 0 = not stated */
+    val schedIntervalMin: Int = 0,
+    val schedReportEvery: Int = 0,
+    /** LT3: listening at checks in s (0 off), null unknown */
+    val checkS: Int? = null,
+    /** LT3: hold left in 15 min units, null none (guarded, hold 0, not NEAR) */
+    val holdLeftQ: Int? = null,
+    /** LT3: the tag's current hold (units of 3 h) and ack_patience (0 unknown) */
+    val holdCfg: Int = 0,
+    val ackPatience: Int = 0,
+    /** LT3: the link the tag thinks it has (0 FAR, 1 NEAR, 2 ROUTED) and whether a previous grid still listens */
+    val link: Int = 0,
+    val prevActive: Boolean = false,
     val energyMah: Int? = null,
     /** BLE summary: devices seen, how many with a stable address */
     val bleDevices: Int? = null,
@@ -66,7 +84,7 @@ data class Position(
     // ---- 0.12 (firmware 0.9.4, PROTOCOL.md 2: BOOT bit) ----
     /** the first report since the tag booted */
     val boot: Boolean = false,
-    /** with [boot] and no fix: the reset cause word (`last_reset=`) and the resets in a row */
+    /** with [boot]: the reset cause word (`last_reset=`) and the resets in a row */
     val bootCause: String? = null,
     val bootResets: Int? = null,
     // ---- 0.14.0 quiet mesh (PROTOCOL.md 2, 3.4) ----
@@ -173,7 +191,17 @@ data class PendingCommand(
  * of timed entries).
  */
 @Serializable
-data class CheckPlan(val n: Long, val t0: Long, val intervalMin: Int, val offsetsS: List<Long>, val vias: List<String> = emptyList()) {
+data class CheckPlan(
+    val n: Long,
+    val t0: Long,
+    val intervalMin: Int,
+    val offsetsS: List<Long>,
+    val vias: List<String> = emptyList(),
+    /** 0.16.5: counter whose copies are in [vias] and whose sk signs timed entries for this grid (defaults to [n]; updated on KEEP_ANCHOR hellos so bridges lock the matching key). */
+    val viaN: Long? = null,
+) {
+    /** Counter whose `mailboxSk` signs timed entries referencing [vias]. */
+    val signingN: Long get() = viaN ?: n
     /** check k (1-based) and its time (ms) for the first check after [now], or null */
     fun next(now: Long): Pair<Int, Long>? {
         offsetsS.forEachIndexed { i, o -> val at = t0 + o * 1000; if (at > now) return (i + 1) to at }
@@ -183,8 +211,8 @@ data class CheckPlan(val n: Long, val t0: Long, val intervalMin: Int, val offset
 }
 
 /**
- * The app's anchor of a tag (PROTOCOL.md 2.6, R1, R32): the confirmed grid [a], at most two
- * candidates, the newest report counter and the first-copy times of the last reports. [known]
+ * The app's anchor of a tag (PROTOCOL.md 2.6, LT3): the confirmed grid [a], at most one
+ * candidate, the newest report counter and the first-copy times of the last 64 reports. [known]
  * false: the app shows "schedule not known" and still sends on the grids it has.
  */
 @Serializable
@@ -201,7 +229,7 @@ data class AnchorState(
 /**
  * The last ACK the app made for a tag (PROTOCOL.md 3.3, 4.3): for report [n] at [at] (ms) with
  * [hold] (units of 3 h), in [form] (near, both, routed), by [path] (node or nostr), live or timed.
- * [noteAt]: a bridge's "ack sent" note came; [settled]: sync, next_zero_hop or null.
+ * [noteAt]: a bridge's "ack sent" note came; [settled]: anchor, next_zero_hop, next_routed or null.
  */
 @Serializable
 data class AckRec(
@@ -217,6 +245,8 @@ data class AckRec(
     val xa: String = "",
     /** 0.10.7: sent with KEEP_ANCHOR (0x40) so the tag kept its existing anchor instead of moving to [n]. */
     val keepAnchor: Boolean = false,
+    /** 0.16.5: Nostr event id of our ACK entry (for detecting another client's ACK in bridge ack notes). */
+    val eventId: String = "",
 )
 
 /** The last command that finished (for the slip "Beep · confirmed 14:32"). */
@@ -383,6 +413,8 @@ data class Tracker(
     val bleSight: BleSightRec? = null,
     /** times of distinct console windows the tag opened by itself (a new salt), newest last, at most 6 */
     val bleBoots: List<Long> = emptyList(),
+    /** 0.16.5: salts already seen in earlier BLE adverts (blocks replay attacks against SILENT, Audit 2.4) */
+    val bleSeenSalts: List<String> = emptyList(),
     /** when a firmware update for this tag started on this phone (ms) */
     val dfuStartedAt: Long? = null,
     /** boots learned from reports (BOOT bit) or counter gaps, newest last, at most 6 */
@@ -423,8 +455,8 @@ data class Tracker(
     val useKind: String get() = use.ifEmpty { defaultUse(type) }
     val people: Boolean get() = useKind == USE_PEOPLE
     val stillAfterEff: Int get() = stillAfter ?: if (people) 0 else DEFAULT_STILL_AFTER
-    /** the app knows the tag's IDLE interval (it set it); a shared tag's is unknown */
-    val intervalKnown: Boolean get() = !isShared || (sharedAdmin && settingsReadAt > 0)
+    /** the app knows the tag's IDLE interval (it set it, or an LT3 report stated it in sched_cfg); else a shared tag's is unknown */
+    val intervalKnown: Boolean get() = !isShared || (sharedAdmin && settingsReadAt > 0) || positions.any { it.schedIntervalMin > 0 }
 
     /** the last report heard (fixes the tag kept while quiet were never sent) */
     val last: Position? get() = positions.lastOrNull { it.via != "usb-quiet" }
@@ -638,8 +670,6 @@ class TrackerStore(context: Context) : MeshSettings {
     /** Relays for public reports (trackers out of reach of your own nodes). */
     var relays: List<String>
         get() = prefs.getString("relays", null)?.let { json.decodeFromString<List<String>>(it) }
-            // 0.5.3: damus replaced by our own relay (which accepts kinds 4243/4244 from any key)
-            ?.map { if (it.trimEnd('/') == "wss://relay.damus.io") "wss://nostr.cypherpunk.today" else it }?.distinct()
             ?: DEFAULT_RELAYS
         set(v) { prefs.edit().putString("relays", json.encodeToString(v)).apply() }
 

@@ -63,10 +63,10 @@ def test_report_packet_shapes():
     r = Report(has_fix=True, fix_time=1, lat=48.1, lon=17.1)
     pkt = report_packet(KEYS, 3, 0, r)
     raw = pkt.to_bytes()
-    assert raw[0] == 0x19 and len(pkt.payload) == 51 and len(raw) == 53
+    assert raw[0] == 0x19 and len(pkt.payload) == 67 and len(raw) == 69
     assert report_payload(pkt) == lt2.seal_report_keys(KEYS, 3, 0, r)
     st = report_packet(KEYS, 3, 0, r, stealth=True)
-    assert len(st.payload) == 51 and report_payload(st) == lt2.seal_report_keys(KEYS, 3, 0, r, stealth=True)
+    assert len(st.payload) == 67 and report_payload(st) == lt2.seal_report_keys(KEYS, 3, 0, r, stealth=True)
     scoped = report_packet(KEYS, 3, 0, r, transport_codes=b"\x01\x02\x00\x00", path_hash_size=2)
     q = Packet.from_bytes(scoped.to_bytes())
     assert q.route_type == ROUTE_TRANSPORT_FLOOD and q.path_hash_size == 2 and report_payload(q)
@@ -78,7 +78,7 @@ def test_window_recognises_channel_and_stealth(tmp_path):
     assert (got.n, got.j, got.report.has_fix) == (0, 0, True)
     got = base.handle_raw(tr.make_report(None, 70, clock.t, stealth=True).to_bytes())
     assert got.n == 1 and not got.report.has_fix and abs(got.report.lat - 48.7000) < 1e-4  # last fix travels
-    assert base.handle_raw(Packet(ROUTE_FLOOD, PAYLOAD_GRP_DATA, bytes(51)).to_bytes()) is None
+    assert base.handle_raw(Packet(ROUTE_FLOOD, PAYLOAD_GRP_DATA, bytes(67)).to_bytes()) is None
     t = st.get_tracker("car")
     assert t.last_n == 1 and t.seen == {0, 1}
     # a restart reloads the window, seen counters stay closed
@@ -145,8 +145,11 @@ def test_ack_needs_cmd_ack_flag_matching_seq_and_later_n():
     st.mark_sent(p.id, 7)
     assert st.ack_commands("x", 7, Report(cmd_ack=True, cmd_seq=1)) == 0       # the report it answered
     assert st.ack_commands("x", 8, Report(cmd_ack=False, cmd_seq=1)) == 0      # no CMD_ACK flag
-    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=2)) == 0       # other seq
-    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1)) == 1
+    fp = Command.buzz(1, 1).fp()
+    assert st.ack_commands("x", 7, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp)) == 0  # the report it answered
+    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=2, cmd_fp=fp)) == 0  # other seq
+    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp ^ 1)) == 0  # other command
+    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp)) == 1
     assert st.pending_command("x") is None
 
 
@@ -200,14 +203,7 @@ def test_resent_seq_is_only_acked_again():
     assert tr.log == ["applied BUZZ seq=1"] and tr.pending_ack
 
 
-def test_store_refuses_lt1_database(tmp_path):
-    import sqlite3
-
-    db = sqlite3.connect(tmp_path / "old.db")
-    db.execute("CREATE TABLE trackers (name TEXT PRIMARY KEY, key BLOB NOT NULL)")
-    db.commit()
-    with pytest.raises(RuntimeError, match="v1"):
-        Store(tmp_path / "old.db")
+def test_store_refuses_short_k0():
     with pytest.raises(ValueError):
         Store(":memory:").add_tracker("short", b"\x01" * 16)
 
@@ -232,7 +228,7 @@ def test_packet_parse_roundtrip_with_transport_codes_and_2byte_hashes():
 
 
 def test_command_packet_copies_scope_and_hash_size():
-    rpt = Packet(ROUTE_TRANSPORT_FLOOD, PAYLOAD_GRP_DATA, bytes(51), path=[b"ab", b"cd"], path_hash_size=2,
+    rpt = Packet(ROUTE_TRANSPORT_FLOOD, PAYLOAD_GRP_DATA, bytes(67), path=[b"ab", b"cd"], path_hash_size=2,
                  transport_codes=b"\x01\x02\x03\x04")
     c = command_packet(bytes(29), rpt)
     assert c.path == [b"cd", b"ab"] and c.path_hash_size == 2 and c.transport_codes == b"\x01\x02\x03\x04"

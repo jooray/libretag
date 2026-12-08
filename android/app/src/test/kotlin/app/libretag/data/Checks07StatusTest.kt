@@ -12,7 +12,7 @@ class Checks07StatusTest {
 
     private fun quiet(agoMin: Long, n: Long, checks: Boolean, reason: String = "owner") = Position(
         fixTime = 0, receivedAt = now - agoMin * min, hasFix = false, lat = 0.0, lon = 0.0, altM = 0, battery = 80,
-        mode = "IDLE", hops = 0, snrDb = 0.0, n = n, quiet = true, quietReason = reason, nextInS = 8 * 3600L, sync = checks)
+        mode = "IDLE", hops = 0, snrDb = 0.0, n = n, quiet = true, quietReason = reason, nextInS = 8 * 3600L, anchorDelta = if (checks) 1 else 0)
 
     private fun plan(p: Position) = CheckPlan(p.n, p.receivedAt, 60, listOf(3500L, 7300L, 10700L))
 

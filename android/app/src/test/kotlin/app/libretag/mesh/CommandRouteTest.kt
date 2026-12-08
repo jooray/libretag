@@ -132,7 +132,7 @@ class CommandRouteTest {
     @Test fun bleConsoleCommandMatchesTheVectors() {
         val v = Json.parseToJsonElement(File("../../host/tests/vectors/lt2.json").readText()).jsonObject
         val c = Command.bleConsole(14)
-        assertEquals("220e0600", LibreTag.bytesToHex(c.encode()).substring(0, 8))
+        assertEquals("320e0600", LibreTag.bytesToHex(c.encode()).substring(0, 8))
         assertEquals(30, Command.bleConsole(1, 300).args[0].toInt() and 0xFF)
         val pts = (v["commands"]!!.jsonArray + v["ble_commands"]!!.jsonArray).map { it.jsonObject["pt"]!!.jsonPrimitive.content }
         assertTrue(LibreTag.bytesToHex(Command.bleConsole(14).encode()) in pts)

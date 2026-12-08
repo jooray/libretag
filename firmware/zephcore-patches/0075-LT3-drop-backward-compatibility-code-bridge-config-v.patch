@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Tue, 8 Dec 2026 09:02:12 +0100
+Subject: [PATCH] LT3: drop backward-compatibility code (bridge config v1
+ migration, old history ring file, stale version comments)
+
+---
+ zephcore/app/BridgeMesh.cpp    |  2 +-
+ zephcore/app/bridge_config.cpp | 71 ----------------------------------
+ zephcore/app/main_bridge.cpp   |  4 +-
+ zephcore/src/main_tracker.cpp  | 16 ++++----
+ 4 files changed, 10 insertions(+), 83 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 563fe5c..03bde2e 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -37,7 +37,7 @@ void bridge_diag(const char *fmt, ...)
+ 	s_diag_n++;
+ }
+ 
+-uint32_t g_br_cnt[6]; /* partial, parse, no_v2, badsig, anchors_new, anchors_merged */
++uint32_t g_br_cnt[6]; /* partial, parse, no_v3, badsig, anchors_new, anchors_merged */
+ 
+ void bridge_diag_dump(void (*println)(const char *))
+ {
+diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
+index 5b7faab..f9ccfcd 100644
+--- a/zephcore/app/bridge_config.cpp
++++ b/zephcore/app/bridge_config.cpp
+@@ -19,38 +19,6 @@ static uint32_t calc_crc(const struct BridgeConfig *cfg)
+ 	return crc32_ieee((const uint8_t *)cfg, offsetof(struct BridgeConfig, crc32));
+ }
+ 
+-/* Version 1 on-disk layout (BRIDGE_MAX_REGIONS = 4) for lossless upgrade to v2 (8 regions). */
+-#define BRIDGE_MAX_REGIONS_V1 4
+-struct BridgeConfigV1 {
+-	uint32_t magic;
+-	uint32_t version;
+-	char wifi_ssid[33];
+-	char wifi_psk[65];
+-	uint8_t nsec[32];
+-	uint8_t relay_count;
+-	char relays[BRIDGE_MAX_RELAYS][BRIDGE_RELAY_URL_LEN];
+-	char preset[8];
+-	float freq_mhz;
+-	float bw_khz;
+-	uint8_t sf;
+-	uint8_t cr;
+-	int8_t tx_power_dbm;
+-	uint8_t path_hash_size;
+-	uint8_t region_count;
+-	char regions[BRIDGE_MAX_REGIONS_V1][BRIDGE_REGION_NAME_LEN];
+-	bool road_uplink;
+-	bool road_downlink;
+-	bool lt2_open;
+-	bool dm4x_uplink;
+-	bool note_uplink;
+-	bool tls_verify;
+-	bool geo_enabled;
+-	int32_t geo_lat_e6;
+-	int32_t geo_lon_e6;
+-	uint16_t geo_radius_km;
+-	uint32_t crc32;
+-};
+-
+ static void generate_nsec(uint8_t nsec[32])
+ {
+ 	uint8_t pk[32];
+@@ -158,45 +126,6 @@ bool bridge_config_load(struct BridgeConfig *cfg, const char *base_path)
+ 	ssize_t n = fs_read(&f, cfg, sizeof(*cfg));
+ 	fs_close(&f);
+ 
+-	if (n == (ssize_t)sizeof(struct BridgeConfigV1)) {
+-		struct BridgeConfigV1 v1;
+-		memcpy(&v1, cfg, sizeof(v1));
+-		uint32_t want = crc32_ieee((const uint8_t *)&v1, offsetof(struct BridgeConfigV1, crc32));
+-		if (v1.magic == BRIDGE_CFG_MAGIC && v1.version == 1 && v1.crc32 == want) {
+-			memset(cfg, 0, sizeof(*cfg));
+-			cfg->magic = BRIDGE_CFG_MAGIC;
+-			cfg->version = BRIDGE_CFG_VERSION;
+-			memcpy(cfg->wifi_ssid, v1.wifi_ssid, sizeof(cfg->wifi_ssid));
+-			memcpy(cfg->wifi_psk, v1.wifi_psk, sizeof(cfg->wifi_psk));
+-			memcpy(cfg->nsec, v1.nsec, sizeof(cfg->nsec));
+-			cfg->relay_count = v1.relay_count;
+-			memcpy(cfg->relays, v1.relays, sizeof(cfg->relays));
+-			memcpy(cfg->preset, v1.preset, sizeof(cfg->preset));
+-			cfg->freq_mhz = v1.freq_mhz;
+-			cfg->bw_khz = v1.bw_khz;
+-			cfg->sf = v1.sf;
+-			cfg->cr = v1.cr;
+-			cfg->tx_power_dbm = v1.tx_power_dbm;
+-			cfg->path_hash_size = v1.path_hash_size;
+-			cfg->region_count = v1.region_count <= BRIDGE_MAX_REGIONS_V1 ? v1.region_count : BRIDGE_MAX_REGIONS_V1;
+-			memcpy(cfg->regions, v1.regions, sizeof(v1.regions));
+-			cfg->road_uplink = v1.road_uplink;
+-			cfg->road_downlink = v1.road_downlink;
+-			cfg->lt2_open = v1.lt2_open;
+-			cfg->dm4x_uplink = v1.dm4x_uplink;
+-			cfg->note_uplink = v1.note_uplink;
+-			cfg->tls_verify = v1.tls_verify;
+-			cfg->geo_enabled = v1.geo_enabled;
+-			cfg->geo_lat_e6 = v1.geo_lat_e6;
+-			cfg->geo_lon_e6 = v1.geo_lon_e6;
+-			cfg->geo_radius_km = v1.geo_radius_km;
+-			cfg->crc32 = calc_crc(cfg);
+-			bridge_config_save(cfg, base_path);
+-			LOG_INF("Migrated bridge_cfg v1 -> v2 (%u regions)", (unsigned)cfg->region_count);
+-			return true;
+-		}
+-	}
+-
+ 	if (n != (ssize_t)sizeof(*cfg) || cfg->magic != BRIDGE_CFG_MAGIC ||
+ 	    cfg->crc32 != calc_crc(cfg)) {
+ 		LOG_WRN("bridge_cfg invalid/corrupt, resetting to defaults");
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+index 3acf9e3..ce9292f 100644
+--- a/zephcore/app/main_bridge.cpp
++++ b/zephcore/app/main_bridge.cpp
+@@ -2,7 +2,7 @@
+  * SPDX-License-Identifier: MIT
+  * ZephCore Standalone LibreTag Nostr Bridge (Heltec WiFi LoRa 32 V4.3, ESP32-S3).
+  *
+- * Bridges #libretag (LT2 Quiet Mesh), #roadstr (0x0150), and #nostr (0xFF4E) directly
++ * Bridges #libretag (LT3 quiet mesh), #roadstr (0x0150), and #nostr (0xFF4E) directly
+  * over Wi-Fi + wss:// Nostr relays with no companion host.
+  * Configured over USB serial CLI (LibreTag Android app via USB-OTG or host CLI).
+  */
+@@ -293,7 +293,7 @@ static void cmd_stats(void)
+ 		 (unsigned long)ps.rx_dropped);
+ 	cli_println(line);
+ 	extern uint32_t g_br_cnt[6];
+-	snprintf(line, sizeof(line), "rx partial=%lu parse=%lu nov2=%lu badsig=%lu anc_new=%lu anc_merge=%lu",
++	snprintf(line, sizeof(line), "rx partial=%lu parse=%lu nov3=%lu badsig=%lu anc_new=%lu anc_merge=%lu",
+ 		 (unsigned long)g_br_cnt[0], (unsigned long)g_br_cnt[1], (unsigned long)g_br_cnt[2],
+ 		 (unsigned long)g_br_cnt[3], (unsigned long)g_br_cnt[4], (unsigned long)g_br_cnt[5]);
+ 	cli_println(line);
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index aa15fab..58d128c 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -820,7 +820,6 @@ static void hist_init(void)
+ 		fs_unlink(name);
+ 	}
+ 	hist_count = (uint16_t)MIN(sz[hist_seg], HIST_SEG_RECS);
+-	fs_unlink(STATE_DIR "/hist"); /* 0.5.1 ring file */
+ 	fs_unlink(STATE_DIR "/hist0"); /* LT2 segments (72 B records): unreadable under LT3 */
+ 	fs_unlink(STATE_DIR "/hist1");
+ 	hist_seq = 0;
+@@ -984,8 +983,7 @@ static void keys_new(const uint8_t *k0)
+ 	lt_keys_from_k0(keys.k0, &keys.k);
+ 	key_n_floor = 0; /* new keys: nothing sent with them yet */
+ #if NOSTR
+-	/* 0.7.8: a new K0 (unpair, newkey, key) has a new DM key: the npub `status` prints follows it
+-	 * (before, it stayed the boot's until a reboot) */
++	/* a new K0 (unpair, newkey, key) has a new DM key: the npub `status` prints follows it */
+ 	if (nostr_ok && !lt_secp_pubkey(keys.k.dm_sk, my_pk)) {
+ 		nostr_ok = false;
+ 	}
+@@ -2322,10 +2320,10 @@ static void add_low_battery_dm(uint8_t pct)
+ #endif
+ 
+ #if !NOSTR
+-#error "report sealing v2 commits to the mailbox key pk_n: the tracker needs CONFIG_LIBRETAG_NOSTR (libsecp256k1)"
++#error "report sealing commits to the mailbox key pk_n: the tracker needs CONFIG_LIBRETAG_NOSTR (libsecp256k1)"
+ #endif
+ 
+-/* 0.9.0, report sealing v2: one public key per sealed copy, timed for `selftest` (pk_us) */
++/* report sealing: one public key per sealed copy, timed for `selftest` (pk_us) */
+ static uint32_t mbpk_last_us;
+ 
+ static uint32_t cyc_us(uint32_t cyc)
+@@ -3629,7 +3627,7 @@ static void apply_command(const lt_command_t *c)
+ 
+ 		mode = (lt_mode_t)(m <= LT_MODE_LOST ? m : LT_MODE_IDLE);
+ 		if (interval) {
+-			track_interval_s = MAX((uint32_t)interval, (uint32_t)LT_TRACK_MIN_S); /* 0.7.6: was 30 s */
++			track_interval_s = MAX((uint32_t)interval, (uint32_t)LT_TRACK_MIN_S); /* LT_TRACK_MIN_S floor */
+ 		}
+ 		if (mode == LT_MODE_LOST && was != LT_MODE_LOST) {
+ 			lost_since_ms = k_uptime_get(); /* 0.7.6: the first 2 h at the set interval */
+@@ -7172,7 +7170,7 @@ static void print_boot(const struct bootrec *r)
+ 		    act_name(r->p_act), (unsigned)r->p_n, r->p_mode, r->p_quiet, r->p_flags, (unsigned)r->p_ev,
+ 		    r->p_batt_mv, (unsigned)r->p_unix_s);
+ 	} else {
+-		out("  before: no breadcrumb (power loss, or a run before 0.9.7)\r\n");
++		out("  before: no breadcrumb (power loss)\r\n");
+ 	}
+ 	if (r->crash) {
+ 		out("  crash: reason=%u pc=0x%08x lr=0x%08x thread=%.12s\r\n", (unsigned)r->c_reason, (unsigned)r->c_pc,
+@@ -7216,7 +7214,7 @@ static void print_diag_status(void)
+ 		    (unsigned)p.up_s, phase_name(p.phase), (unsigned)p.phase_s, act_name(p.act), (unsigned)p.n,
+ 		    p.batt_mv, p.flags);
+ 	} else {
+-		out("previous run: no breadcrumb (power loss, or before 0.9.7)\r\n");
++		out("previous run: no breadcrumb (power loss)\r\n");
+ 	}
+ 	if (lt_diag_wdt()) {
+ 		out("watchdog %u s%s, deadline in %d s (phase %s since %u s, act %s)\r\n", (unsigned)LT_WDT_TIMEOUT_S,
+@@ -7256,7 +7254,7 @@ static void print_selftest(void)
+ 	}
+ 	out(" empty_retried=%u", (unsigned)wscan_retries);
+ #endif
+-	/* 0.9.0: time of one mailbox public key (report sealing v2), on a fixed public test key, and of
++	/* time of one mailbox public key (report sealing), on a fixed public test key, and of
+ 	 * the last report's; no key material */
+ 	{
+ 		static const uint8_t zero_chain[32] = {0};

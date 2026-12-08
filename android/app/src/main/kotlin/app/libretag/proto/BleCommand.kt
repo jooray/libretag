@@ -2,7 +2,7 @@ package app.libretag.proto
 
 /**
  * A command in the phone's Bluetooth advertising (PROTOCOL.md 3.1, firmware 0.7.7): manufacturer
- * data with company id 0xFFFF, then 21 B: type 0x22, the command tag xc(n, k) (4 B), ciphertext
+ * data with company id 0xFFFF, then 21 B: type 0x32 (LT3), the command tag xc(n, k) (4 B), ciphertext
  * bytes 1..8 of the sealed command (seq, opcode, args 0..5) and its MAC (8 B). It is the same sealed
  * command the mesh carries; the constant type byte and the zero tail are left out, and the tag puts
  * their keystream back before it opens the command exactly like one from the mesh.

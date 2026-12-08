@@ -280,3 +280,16 @@ def test_plan_path_limit():
     heard = {"route": "tflood", "path": ["a5e1", "b7d2"]}
     assert q.plan("cmd", heard, "flood", max_hops=1)["send"] == "flood"
     assert q.plan("cmd", heard, "flood", max_hops=2)["send"] == "path"
+
+
+def test_claim_expires_when_the_announced_report_is_overdue():
+    """Formal model S21: a missed scheduled flood may have moved the anchor; stop claiming A half an
+    interval after the announced next report."""
+    H = 3600_000
+    st = q.AppAnchor()
+    st.on_report(100, 0, 0)
+    assert st.claims_schedule(0, 3 * 3600, 3600, 3 * H)
+    assert st.claims_schedule(0, 3 * 3600, 3600, 3 * H + 1800_000)
+    assert not st.claims_schedule(0, 3 * 3600, 3600, 3 * H + 1800_001)
+    st.on_report(101, 9, 3 * H, 1, live_ack=True)
+    assert not st.claims_schedule(3 * H, 3 * 3600, 3600, 3 * H + 1)  # a candidate is pending

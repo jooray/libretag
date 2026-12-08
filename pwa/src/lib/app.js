@@ -2,15 +2,15 @@
 // optional sealed cache. Reading reports needs only the trackers' keys, never a login.
 import { SimplePool } from 'nostr-tools/pool';
 import { normalizeURL } from 'nostr-tools/utils';
-import { b64decode, bytesToHex } from './bytes.js';
+import { b64decode, bytesToHex, hexToBytes } from './bytes.js';
 import { backupFilter, buildBackupEvent, derive, deriveFromS, restore } from './backup.js';
 import { buildBackupBEvent, buildDeletionB, findBackupB, ownerRelays, randomLocator } from './backupB.js';
 import { makeTag, tagsFromBackup } from './keys.js';
-import { FIRST_SYNC, NOSTR_REPORT_KIND, REPORT_P_LEN, REPORT_P_LEN_STEALTH, ReportWindow, WINDOW_AHEAD } from './lt2.js';
+import { FIRST_SYNC, J_ON_AIR, NOSTR_REPORT_KIND, ReportWindow, WINDOW_AHEAD, commandFp, epoch, isReportLen, reportTag } from './lt2.js';
 import { fetchAllReports, findBeyondWindow } from './sync.js';
 import { CHECK_S_DEFAULT } from './status.js';
-import { ackEntries, ackPlan, dueInGap, moreRepublish, still } from './acks.js';
-import { HOLD_DEFAULT, anchorOnConfirmed, anchorOnReport, emptyAnchor } from './quietmesh.js';
+import { ackEntries, ackPlan, foreignAckNote, moreRepublish, refreshAnchorVias } from './acks.js';
+import { SEEN_KEEP, anchorOnConfirmed, anchorOnForeignAck, anchorOnReport, emptyAnchor } from './quietmesh.js';
 import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut,
   pruneAnchors, sentOf, signEntry } from './mailbox.js';
 import { mergePayloads, plaintextOf } from './merge.js';
@@ -18,7 +18,7 @@ import { checkMnemonic, normalizeMnemonic } from './mnemonic.js';
 import { lazySigner, restoreSession } from './signer.js';
 import { cacheKey, clearCache, openCache, readCacheBlob, saveHandoff, serializeTag, takeHandoff } from './vault.js';
 import { clearSession, loadSession, saveSession } from './session.js';
-import { GUARD_M, guardOf, intervalMinOf, lastPos, mapTarget, reportEveryOf, reportPeriodMin, statusOf, sortTags } from './status.js';
+import { GUARD_M, guardOf, intervalMinOf, lastPos, mapTarget, reportEveryOf, statusOf, sortTags } from './status.js';
 import { exactNs, mergeReport, reportTimeMs, upgrades } from './reports.js';
 import { distanceM, zoneStep } from './geo.js';
 import { counterBack } from './gaps.js';
@@ -36,6 +36,23 @@ export const FETCH_ALL_MAX = 20_000;   // per relay and sync; above it, back to 
 export const RESYNC_BLOCK = 2048;
 export const RESYNC_CAP = 65_536;      // how far past the newest counter the resync looks
 const nowS = () => Math.floor(Date.now() / 1000);
+
+/** The tag's anchor state with `seen` filled in from the exact reports kept in positions (the last SEEN_KEEP
+ *  before n), so an anchor_delta that reaches past the anchor's own memory still finds its t0. */
+function withSeen(t, n) {
+  const a = t.anchor ?? emptyAnchor();
+  const seen = { ...a.seen };
+  for (const p of t.positions) {
+    if (p.n >= n - SEEN_KEEP && p.n < n && p.approxUntil == null && seen[p.n] == null && Number.isFinite(p.receivedAt)) seen[p.n] = p.receivedAt;
+  }
+  return { ...a, seen };
+}
+
+/** cmd_fp of the pending command's 17 B plaintext (PROTOCOL.md 3). */
+const pendingFp = (pend) => (pend?.body ? commandFp(hexToBytes(pend.body)) : null);
+
+/** A kind 38244 bridge announcement for this wire format: it must carry ["v", "3"]. */
+export const isLt3Bridge = (ev) => (ev?.tags ?? []).some((x) => x[0] === 'v' && x[1] === '3');
 
 const loadRelays = () => {
   try { const r = JSON.parse(localStorage.getItem('lt.relays')); if (Array.isArray(r) && r.length) return r; } catch { /* default */ }
@@ -65,6 +82,12 @@ export class App {
     this.queryMode = 'all';      // 'all': fetch every kind 4243 and match here; 'y': per-tag #y windows (fallback)
     this._saveTimer = null;
     this._claimSub = null;
+    this._bridgeSub = null;
+    this._knownBridges = new Set();
+    this._claimKey = '';
+    this._reportYs = new Map();   // y of a copy of a tag's newest or next reports -> { id, n } ("ack sent" notes)
+    this._ownAckIds = new Set();  // ids of this app's ACK entries, known before they are published
+    this._earlyAckNotes = new Map(); // `${id}:${n}` -> ms: a foreign ACK note that came before report n itself
     this._queues = new Map();
     this._anchoring = new Set();
   }
@@ -83,6 +106,7 @@ export class App {
     try { localStorage.setItem('lt.relays', JSON.stringify(list)); } catch { /* ignore */ }
     this.pool.close(old.filter((u) => !list.includes(u)));
     this._globalSub?.close(); this._globalSub = null;
+    this._bridgeSub?.close(); this._bridgeSub = null;
     // a new relay may hold older reports: read the whole span again
     for (const t of this.tags) { this._closeSub(t); t.syncedTo = null; this.syncTag(t); }
     this.emit();
@@ -498,6 +522,7 @@ export class App {
   async forgetAll() {
     for (const id of [...this._queues.keys()]) this._stopQueue(id);
     this._globalSub?.close(); this._globalSub = null;
+    this._bridgeSub?.close(); this._bridgeSub = null;
     for (const t of this.tags) this._closeSub(t);
     this.tags = [];
     this.stay = false;
@@ -576,13 +601,12 @@ export class App {
         : { shared: s.share, name: s.name, type: s.type, mark: s.mark };
       const { chain, tag } = makeTag(parsed, [], s.name);
       const positions = s.positions ?? [];
-      const needAnchor = !s.anchor?.a && positions.length > 0;
       this.tags.push({ ...tag, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions, lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
         pending: s.pending, lastCommand: s.lastCommand, modeUntil: s.modeUntil,
         modeIntervalS: s.modeIntervalS, intervalMin: s.intervalMin ?? null, updated: s.updated ?? 0, imported: !!s.imported,
         extra: s.extra ?? {}, zones: s.zones ?? [], alarm: s.alarm ?? null, inZone: s.inZone ?? null, syncedTo: s.syncedTo ?? null,
         mbAnchors: s.mbAnchors ?? {}, anchor: s.anchor ?? null, lastAck: s.lastAck ?? null, leftPlace: s.leftPlace ?? null, leftAt: s.leftAt ?? null, guardAlerted: !!s.guardAlerted,
-        counterBackAt: s.counterBackAt ?? null, ...(needAnchor ? { _needAnchorReplay: true } : {}) });
+        counterBackAt: s.counterBackAt ?? null });
     }
     this.emit();
     for (const t of this.tags) this.syncTag(t);
@@ -655,6 +679,7 @@ export class App {
             }
             for (const id of ids) this.syncing.delete(id);
             this._startLive();
+            this._watchClaims();
             this.emit();
           }
         } finally { this._syncP = null; }
@@ -666,7 +691,7 @@ export class App {
   async _syncTags(tags) {
     if (this.queryMode === 'all') {
       const now = nowS();
-      const since = Math.min(...tags.map((t) => (t.syncedTo && !t._needAnchorReplay ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
+      const since = Math.min(...tags.map((t) => (t.syncedTo ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
       const r = await fetchAllReports(this.pool, this.relays, Math.max(since, now - SYNC_BACK_S), { max: FETCH_ALL_MAX, page: FETCH_PAGE });
       if (!r.overflow) {
         await this._matchAll(tags, r.events);
@@ -685,11 +710,10 @@ export class App {
     for (const ev of events.sort((x, y) => x.created_at - y.created_at)) {
       let p;
       try { p = b64decode(ev.content); } catch { continue; }
-      if (p.length !== REPORT_P_LEN && p.length !== REPORT_P_LEN_STEALTH) continue;
+      if (!isReportLen(p.length)) continue; // 61 / 67 B: a report copy (Wi-Fi and BLE packets are not opened here)
       items.push({ ev, p, x: bytesToHex(p.slice(0, 4)), used: false });
     }
     for (const t of tags) {
-      if (t._needAnchorReplay) await this._replayAnchorFromItems(t, items);
       t._win = new ReportWindow(t.chain, t.lastN, exactNs(t.positions));
       // the window slides only on rebuild: repeat until a pass finds nothing new
       for (let pass = 0; pass < 40; pass++) {
@@ -774,6 +798,7 @@ export class App {
 
   /** Live: one subscription for all kind 4243 ('all' mode), or one #y subscription per tag ('y' mode). */
   _startLive() {
+    this._ensureBridgeSub();
     if (this.queryMode === 'all') {
       if (this._globalSub) return;
       this._globalSub = this.pool.subscribeMany(this.relays, { kinds: [NOSTR_REPORT_KIND], since: nowS() - 120 }, {
@@ -800,39 +825,11 @@ export class App {
     this._subs.set(t.id, sub);
   }
 
-  /**
-   * Reconstruct the quiet-mesh anchor after upgrading from a pre-0.5 cache (positions stored without j/anchor).
-   * Replays exact relay copies of already-known counters in chronological order without touching alarms or commands.
-   */
-  async _replayAnchorFromItems(t, items) {
-    const win = new ReportWindow(t.chain, t.lastN, []);
-    let a = emptyAnchor();
-    let prev = null;
-    for (const it of items) {
-      if (!win.table.has(it.x) && !win.second.has(it.x)) continue;
-      const tm = reportTimeMs(it.ev);
-      if (tm.until != null) continue;
-      const hit = (await win.open(it.p, false, false, tm.at)) ?? (await win.openSecond(it.p, tm.at));
-      if (!hit || hit.n > t.lastN) continue;
-      const pos = { n: hit.n, receivedAt: tm.at, ...hit.report, j: hit.j, x: it.x };
-      const standing = still(prev, pos);
-      const gap = prev ? tm.at - prev.receivedAt : 0;
-      const holdU = guardOf(t) ? 0 : HOLD_DEFAULT;
-      a = anchorOnReport(a, hit.n, hit.j, tm.at, !!hit.report.sync, false, standing, dueInGap(gap, holdU, reportPeriodMin(t) * 60));
-      for (const g of [a.a, ...(a.cands ?? [])]) if (g && g.n === hit.n && !(g.vias ?? []).includes(it.x)) g.vias = [...(g.vias ?? []), it.x].slice(-5);
-      const saved = t.positions.find((p) => p.n === hit.n);
-      if (saved && saved.j == null) { saved.j = hit.j; saved.x = it.x; }
-      if (!prev || hit.n > prev.n) prev = pos;
-    }
-    if (a.a || a.cands.length || Object.keys(a.seen).length) t.anchor = a;
-    delete t._needAnchorReplay;
-  }
-
   /** Opens one relay event for a tag. true when it carried a new report. */
   async _onEvent(t, ev, live, decoded = null) {
     let p = decoded;
     if (!p) { try { p = b64decode(ev.content); } catch { return false; } }
-    if (p.length !== REPORT_P_LEN && p.length !== REPORT_P_LEN_STEALTH) return false;
+    if (!isReportLen(p.length)) return false;
     const tm = reportTimeMs(ev);
     const win = this._window(t);
     const hit = await win.open(p, live, tm.until != null, tm.at);
@@ -843,13 +840,13 @@ export class App {
     if (tm.until != null) return false;
     const sec = await win.openSecond(p, tm.at);
     if (!sec) return false;
-    await this._onSecondCopy(t, sec.n, sec.j, tm.at, !!sec.report.sync, bytesToHex(p.slice(0, 4)));
+    await this._onSecondCopy(t, sec.n, sec.j, tm.at, sec.report, bytesToHex(p.slice(0, 4)));
     return true;
   }
 
   /** Second copy of an already-opened report (e.g. a flood copy after a hello copy): updates anchor and vias (P8). */
-  async _onSecondCopy(t, n, j, receivedAt, sync, x) {
-    t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, sync, false, true, false);
+  async _onSecondCopy(t, n, j, receivedAt, r, x) {
+    t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, r.anchorDelta, false, r.schedMismatch, r.mustFlood);
     for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) if (g && g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
     this.persist();
     this.emit();
@@ -859,7 +856,6 @@ export class App {
   /** approxUntil (ms): a bridge drained the report late, the time lies in [receivedAt, approxUntil] (0.8.1) */
   async _addReport(t, n, r, receivedAt, approxUntil = null, j = -1, x = null, live = false) {
     const isNew = n > t.lastN;
-    const prev = lastPos(t);
     const pos = { n, receivedAt, ...r, j, ...(x ? { x } : {}) };
     delete pos.neighbours; delete pos.wifi;
     pos.neighbourCount = r.neighbours.length;
@@ -886,10 +882,10 @@ export class App {
     }
     let confirmed = false;
     const pend = t.pending;
-    // R5 / P1.6: a newer report than the one the command was queued after, not older than queuedAt (15 s skew), the command's bits, and the mode it asked for
-    const modeOk = !pend || ({ LOST: 'LOST', TRACK: 'TRACK', NORMAL: 'IDLE' }[pend.kind] ?? r.mode) === r.mode;
-    const timeOk = !pend || !pend.queuedAt || heardBy + 15_000 >= pend.queuedAt;
-    if (pend && isNew && r.cmdAck && (pend.seq & 15) === r.cmdSeq && modeOk && timeOk && (pend.queuedAtN == null || n > pend.queuedAtN)) {
+    // LT3: CMD_ACK with the command's full cmd_seq and its cmd_fp, in a newer report than the one the command was
+    // queued after and not older than queuedAt (15 s skew)
+    const timeOk = !pend || heardBy + 15_000 >= pend.queuedAt;
+    if (pend && isNew && r.cmdAck && pend.seq === r.cmdSeq && pendingFp(pend) === r.cmdFp && timeOk && n > pend.queuedAtN) {
       confirmed = true;
       t.lastCommand = { kind: pend.kind, confirmedAt: receivedAt };
       if (pend.kind === 'LOST') { t.modeUntil = receivedAt + LOST_MIN * 60_000; t.modeIntervalS = 600; }
@@ -897,7 +893,10 @@ export class App {
       else if (pend.kind === 'NORMAL') { t.modeUntil = null; t.modeIntervalS = null; }
       else if (pend.kind === 'INTERVAL') this._intervalTaken(t, pend);
       // the send it answered was on one of the grids: that grid is the tag's (R32)
-      if (pend.sentForGrid != null && t.anchor) t.anchor = anchorOnConfirmed(t.anchor, pend.sentForGrid);
+      if (pend.sentForGrid != null && t.anchor) {
+        const gridN = [t.anchor.a, ...(t.anchor.cands ?? [])].find((g) => g && (g.n === pend.sentForGrid || g.viaN === pend.sentForGrid))?.n ?? pend.sentForGrid;
+        t.anchor = anchorOnConfirmed(t.anchor, gridN);
+      }
       // the tag took it: entries for later checks would only flood the mesh for nothing
       const rest = cancelEvents(pend.sent, t.chain);
       t.pending = null;
@@ -909,11 +908,13 @@ export class App {
       if (pend.reportsSince >= 2) { pend.notConfirmed = true; pend.sentAt = null; }
     }
     if (r.mode === 'IDLE' && isNew && !confirmed) { t.modeUntil = null; t.modeIntervalS = null; }
-    // Settle SYNC / gaps / flood / vias on the new report FIRST, then decide KEEP_ANCHOR against
-    // the post-report anchor, and only add n as a candidate when live ACK does NOT set KEEP_ANCHOR.
+    // Settle the anchor (anchor_delta, flood) and vias on the new report FIRST, then decide KEEP_ANCHOR against
+    // the post-report anchor, and only add n as the candidate when the live ACK does NOT set KEEP_ANCHOR.
     const updateVias = (anc) => {
+      const iv = intervalMinOf(t);
       for (const g of [anc.a, ...(anc.cands ?? [])]) {
         if (!g) continue;
+        if (g.intervalMin == null && iv > 0) g.intervalMin = iv;
         if (g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
         else if (!g.vias?.length) {
           const pv = [...new Set((t.positions ?? []).filter((p) => p.n === g.n && p.x).map((p) => p.x))].slice(-5);
@@ -921,22 +922,23 @@ export class App {
         }
       }
     };
-    const standing = still(prev, pos);
-    const gap = prev ? receivedAt - prev.receivedAt : 0;
-    const holdU = guardOf(t) ? 0 : HOLD_DEFAULT;
-    const due = dueInGap(gap, holdU, reportPeriodMin(t) * 60);
     if (approxUntil == null && (isNew || upgrade)) {
-      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, false, standing, due);
+      t.anchor = anchorOnReport(withSeen(t, n), n, j, receivedAt, r.anchorDelta, false, r.schedMismatch, r.mustFlood);
       updateVias(t.anchor);
     }
-    const ack = isNew && approxUntil == null && x != null && this.firstSyncDone.has(t.id) ? ackPlan(t, prev, pos, Date.now()) : null;
+    const ack = isNew && approxUntil == null && x != null && this.firstSyncDone.has(t.id) ? ackPlan(t, pos, Date.now()) : null;
     if (approxUntil == null && (isNew || upgrade) && ack?.live === true && !ack.keepAnchor) {
-      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, !!r.sync, true, standing, due);
+      t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, r.anchorDelta, true, r.schedMismatch, r.mustFlood);
       updateVias(t.anchor);
+    } else if (approxUntil == null && (isNew || upgrade) && ack?.live === true && ack.keepAnchor && x) {
+      t.anchor = refreshAnchorVias(t.anchor, n, x);
     }
+    // another controller's ACK for n whose "ack sent" note came before the report itself
+    if (approxUntil == null && (isNew || upgrade) && this._earlyAckNotes.delete(`${t.id}:${n}`)) this._applyForeignAck(t, n);
     this.persist();
     this.emit();
     if (ack) this.publishAck(t, ack).catch(() => {});
+    if (isNew && this.firstSyncDone.has(t.id)) this._watchClaims();
     // keep the mailbox ahead of the tag while a command waits
     if (t.pending && (isNew || upgrade) && this.firstSyncDone.has(t.id)) this.publishPending(t).catch(() => {});
     // and the anchors for the next reports (PROTOCOL.md 4.2), whether a command waits or not
@@ -974,8 +976,15 @@ export class App {
     if (!entries.length) return 0;
     const evs = [];
     for (const e of entries) { try { evs.push(signEntry(e, t.chain, nowSec)); } catch { /* no key */ } }
+    // known as ours before any bridge can answer for them
+    for (const ev of evs) this._ownAckIds.add(ev.id);
+    while (this._ownAckIds.size > 200) this._ownAckIds.delete(this._ownAckIds.values().next().value);
     const ok = evs.length ? await this.publish(evs) : 0;
-    if (ok) { t.lastAck = { n: plan.n, at: Date.now(), hold: plan.hold, form: plan.form, live: plan.live, keepAnchor: !!plan.keepAnchor }; this.persist(); }
+    if (ok) {
+      t.lastAck = { n: plan.n, at: Date.now(), hold: plan.hold, form: plan.form, live: plan.live,
+        keepAnchor: !!plan.keepAnchor, eventId: evs[0]?.id ?? '', x: plan.x ?? null };
+      this.persist();
+    }
     if (ok && !plan.live) {
       (this._timedAcks ??= new Map()).set(t.id, { plan, sent: sentOf(evs), lastAt: Math.max(...entries.map((e) => e.at ?? 0)) });
       if (t.pending) await this.timedAcksWithMore(t); // a command came in while they went out
@@ -1073,23 +1082,94 @@ export class App {
 
   _stopQueue(id) { this._queues.get(id)?.abort.abort(); this._queues.delete(id); }
 
+  recordKnownBridge(pk) {
+    if (pk) this._knownBridges.add(pk);
+  }
+
+  _ensureBridgeSub() {
+    if (this._bridgeSub || !this.relays.length) return;
+    this._bridgeSub = this.pool.subscribeMany(this.relays, { kinds: [38244], since: nowS() - 4 * 3600, limit: 32 }, {
+      // LT3: only a bridge that announces ["v", "3"] speaks this wire format
+      onevent: (ev) => { if (ev?.pubkey && isLt3Bridge(ev)) this.recordKnownBridge(ev.pubkey); },
+    });
+  }
+
   /**
-   * Bridges announce that they are about to transmit a command with an ephemeral kind 24244 claim (tag y).
-   * Seeing one for a y of ours means it is on its way: from then on it is "sent", and cannot be cancelled.
+   * Kind 24244 from bridges, by y: claims for the tags of our pending commands (a bridge is about to transmit, so
+   * it is "sent" and can no longer be cancelled), and "ack sent" notes for the copies of each tag's newest report
+   * and the next three (PROTOCOL.md 4.3): a note for an ACK that is not ours means another controller re-anchored
+   * the tag. Resubscribes only when the set of y changes.
    */
   _watchClaims() {
+    const cmdYs = this.tags.filter((t) => t.pending && !t.pending.sentAt).flatMap((t) => t.pending.ys ?? []);
+    const reportYs = new Map();
+    for (const t of this.tags) {
+      if (!(t.lastN >= 0) || !t.chain?.view) continue;
+      for (let n = t.lastN; n <= t.lastN + 3; n++) {
+        let v;
+        try { v = t.chain.view(epoch(n)); } catch { v = null; }
+        if (!v) continue;
+        for (const j of J_ON_AIR) reportYs.set(bytesToHex(reportTag(v, n, j)), { id: t.id, n });
+      }
+    }
+    this._reportYs = reportYs;
+    if (reportYs.size) this._ensureBridgeSub();
+    // the command claims last: they are kept when the filter is cut
+    const ys = [...new Set([...reportYs.keys(), ...cmdYs])].slice(-250);
+    // 'all' mode (audit 3.1): the report tags of every tag in one filter would tell a relay which tags are whose,
+    // so every kind 24244 is read and matched here
+    const all = this.queryMode === 'all' && reportYs.size > 0;
+    const key = all ? '*' : ys.join(',');
+    if (key === this._claimKey && this._claimSub) return;
     this._claimSub?.close(); this._claimSub = null;
-    const ys = [...new Set(this.tags.filter((t) => t.pending && !t.pending.sentAt).flatMap((t) => t.pending.ys ?? []))].slice(-250);
+    this._claimKey = key;
     if (!ys.length) return;
-    this._claimSub = this.pool.subscribeMany(this.relays, { kinds: [24244], '#y': ys, since: nowS() - 60 }, {
+    this._claimSub = this.pool.subscribeMany(this.relays, all ? { kinds: [24244], since: nowS() - 60 } : { kinds: [24244], '#y': ys, since: nowS() - 60 }, {
       onevent: (ev) => { if (this.markSentFromClaim(ev)) this._watchClaims(); },
     });
   }
 
-  /** A claim for one of our command tags: mark that command sent. Returns the tag id or null. */
+  /** Another controller's ACK for report n of tag t (its "ack sent" note): n becomes the candidate (anchorOnForeignAck). */
+  _applyForeignAck(t, n) {
+    const before = t.anchor ?? emptyAnchor();
+    const next = anchorOnForeignAck(before, n);
+    if (next === before) return false;
+    const iv = intervalMinOf(t);
+    const xs = [...new Set((t.positions ?? []).filter((p) => p.n === n && p.x && p.approxUntil == null).map((p) => p.x))].slice(-5);
+    for (const g of next.cands ?? []) {
+      if (g.n !== n) continue;
+      if (g.intervalMin == null && iv > 0) g.intervalMin = iv;
+      if (xs.length) g.vias = xs;
+    }
+    t.anchor = next;
+    return true;
+  }
+
+  /**
+   * A claim for one of our command tags, or an "ack sent" note (PROTOCOL.md 4.3) from a known bridge for a live ACK
+   * of a tag's newest report that is not this app's own: n becomes the candidate, whatever this app sent itself.
+   * Returns the tag id or null.
+   */
   markSentFromClaim(ev) {
-    // "ack sent", miss and done notes and ACK claims share kind 24244 and the y: not a command claim
-    if (ev.tags.some((x) => ['ack', 'miss', 'done'].includes(x[0]))) return null;
+    if (ev.tags.some((x) => x[0] === 'ack')) {
+      if (!ev.pubkey || !this._knownBridges.has(ev.pubkey)) return null;
+      if (!foreignAckNote(ev, (id) => this._ownAckIds.has(id) || this.tags.some((t) => t.lastAck?.eventId === id))) return null;
+      const hit = this._reportYs.get(ev.tags.find((x) => x[0] === 'y')?.[1]);
+      const t = hit ? this.tag(hit.id) : null;
+      if (!t) return null;
+      if (hit.n > (t.anchor?.lastN ?? -1)) {
+        // the note came before the report: applied when it arrives
+        const now = Date.now();
+        for (const [k, at] of this._earlyAckNotes) if (now - at > 300_000) this._earlyAckNotes.delete(k);
+        this._earlyAckNotes.set(`${t.id}:${hit.n}`, now);
+        return null;
+      }
+      if (!this._applyForeignAck(t, hit.n)) return null;
+      this.persist(); this.emit();
+      return t.id;
+    }
+    // miss and done notes share kind 24244 and the y: not a command claim
+    if (ev.tags.some((x) => ['miss', 'done'].includes(x[0]))) return null;
     const claimed = ev.tags.filter((x) => x[0] === 'y').map((x) => x[1]);
     const t = this.tags.find((x) => x.pending && !x.pending.sentAt && (x.pending.ys ?? []).some((y) => claimed.includes(y)));
     if (!t) return null;

@@ -1,4 +1,4 @@
-/* lt_core (LT2) against the Python reference vectors. Build: make -C firmware/lt_core/test */
+/* lt_core (LT3) against the Python reference vectors. Build: make -C firmware/lt_core/test */
 #include <stdio.h>
 #include <string.h>
 
@@ -19,7 +19,7 @@ static int fails;
 /* rebuild the report fields the Python vectors used (lt2.vectors()) */
 static void report_fields(size_t i, lt_report_t *r)
 {
-	memset(r, 0, sizeof(*r));
+	lt_report_init(r);
 	if (i == 0) {
 		r->has_fix = true; r->fix_time = 1763200000; r->lat_e7 = 487000000; r->lon_e7 = 212500000;
 		r->hacc_m = 7; r->battery = 88; r->mode = LT_MODE_IDLE; r->cmd_ack = true; r->cmd_seq = 3;
@@ -56,20 +56,26 @@ static void report_fields(size_t i, lt_report_t *r)
 		r->has_ble = true; r->ble_devices = 17; r->ble_stable = 5; r->ble_stable_rssi = -61;
 	} else if (i == 6) {
 		r->has_fix = true; r->fix_time = 1763400000; r->lat_e7 = 487150000; r->lon_e7 = 212650000;
-		r->hacc_m = 9; r->battery = 66; r->quiet = true; r->quiet_parked = true; r->sync = true;
+		r->hacc_m = 9; r->battery = 66; r->quiet = true; r->quiet_parked = true; r->anchor_delta = 1;
+		r->sched_interval_min = 60; r->sched_report_every = 3; r->link = LT_LINK_NEAR; r->hold_left_q = 40;
+		r->check_s = 30; r->idle_floods_left = 7; r->flood_lvl = 1; r->hold_cfg = 4; r->ack_patience = 1;
 		r->next_in = lt_next_in_encode(6 * 3600); r->energy = lt_energy_encode(410); r->nb_total = 2;
 		r->nb_count = 2;
 		r->nb[0].hash[0] = 0xa5; r->nb[0].hash[1] = 0xe1; r->nb[0].snr4 = 18;
 		r->nb[1].hash[0] = 0xb7; r->nb[1].hash[1] = 0xd2; r->nb[1].snr4 = -4;
 	} else if (i == 7) {
 		r->fix_time = 1763400000; r->lat_e7 = 487150000; r->lon_e7 = 212650000; r->hacc_m = 255;
-		r->battery = 65; r->quiet = true; r->quiet_owner = true; r->quiet_parked = true; r->sync = true;
+		lt_command_t buzz = {.seq = 173, .op = LT_OP_BUZZ, .args = {5}};
+		r->battery = 65; r->quiet = true; r->quiet_owner = true; r->anchor_delta = 5;
+		r->sched_interval_min = 30; r->sched_report_every = 3; r->link = LT_LINK_ROUTED; r->prev_active = true;
+		r->must_flood = true; r->check_s = 30; r->hold_cfg = 4; r->ack_patience = 2;
 		r->next_in = lt_next_in_encode(8 * 3600); r->energy = lt_energy_encode(420); r->cmd_ack = true;
-		r->cmd_seq = 6; r->nb_total = 1; r->nb_count = 1;
+		r->cmd_seq = 173; r->cmd_fp = lt_command_fp_of(&buzz); r->nb_total = 1; r->nb_count = 1;
 		r->nb[0].hash[0] = 0xa5; r->nb[0].hash[1] = 0xe1; r->nb[0].snr4 = 12;
 	} else if (i == 8) {
 		r->has_fix = true; r->fix_time = 1763410000; r->lat_e7 = 487005000; r->lon_e7 = 212500000;
-		r->hacc_m = 255; r->battery = 65; r->sync = true; r->next_in = lt_next_in_encode(3600);
+		r->hacc_m = 255; r->battery = 65; r->anchor_delta = 1; r->sched_interval_min = 60;
+		r->sched_report_every = 3; r->sched_mismatch = true; r->next_in = lt_next_in_encode(3600);
 		r->energy = lt_energy_encode(421);
 	} else {
 		static const uint8_t seed[6] = {0x00, 0x24, 0xa5, 0x11, 0x22, 0x33}, tail[3] = {0x44, 0xaa, 0x21};
@@ -152,9 +158,9 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 	for (size_t i = 0; i < sizeof(V_WIFI_NOFIX) / sizeof(V_WIFI_NOFIX[0]); i++) {
 		const struct vwifinofix *v = &V_WIFI_NOFIX[i];
 		lt_report_t r;
-		uint8_t pt[33], p[45], wpt[33];
+		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH], wpt[LT_WIFI_PT_LEN];
 		bool with;
-		memset(&r, 0, sizeof(r));
+		lt_report_init(&r);
 		lt_keys_t ke = *k;
 		lt_keys_advance(&ke, lt_epoch(v->n));
 		r.hacc_m = 255;
@@ -165,7 +171,7 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 		r.nb[0].hash[0] = 0xa1;
 		r.nb[0].hash[1] = 0xb2;
 		r.nb[0].snr4 = 25;
-		r.sync = true;
+		r.anchor_delta = 1;
 		r.next_in = lt_next_in_encode(3600);
 		CHECK(lt_wifi_select_ex(aps, na, v->n, true, &r, wpt, &with), "wifi nofix %zu select", i);
 		CHECK(r.wifi_has_seed2 && memcmp(r.wifi_seed2, v->seed2, 6) == 0 && r.wifi_seed2_rssi == v->seed2_rssi &&
@@ -173,8 +179,8 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 		CHECK(r.wifi_has_tail2 && memcmp(r.wifi_tail2, v->tail2, 3) == 0 && r.wifi_tail2_rssi == v->tail2_rssi,
 		      "wifi nofix %zu second tail", i);
 		lt_report_encode(&r, pt);
-		CHECK(memcmp(pt, v->pt, 33) == 0, "wifi nofix %zu plaintext", i);
-		CHECK(lt_seal_report(ke.view, v->pk, v->n, 0, &r, false, p) == 45 && memcmp(p, v->p, 45) == 0, "wifi nofix %zu P", i);
+		CHECK(memcmp(pt, v->pt, LT_REPORT_PT_LEN) == 0, "wifi nofix %zu plaintext", i);
+		CHECK(lt_seal_report(ke.view, v->pk, v->n, 0, &r, false, p) == 61 && memcmp(p, v->p, 61) == 0, "wifi nofix %zu P", i);
 		/* with a fix time the position bytes stay a position */
 		r.fix_time = 1700000000;
 		lt_report_encode(&r, pt);
@@ -187,7 +193,7 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 	{
 		lt_wifi_ap_t few[2];
 		lt_report_t r;
-		uint8_t pt[33], p[45], wpt[33];
+		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH], wpt[LT_WIFI_PT_LEN];
 		bool with;
 		for (size_t i = 0; i < 2; i++) {
 			memset(&few[i], 0, sizeof(few[i]));
@@ -195,7 +201,7 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 			few[i].rssi = V_WIFI_FEW_APS[i].rssi;
 			strncpy(few[i].ssid, V_WIFI_FEW_APS[i].ssid, sizeof(few[i].ssid) - 1);
 		}
-		memset(&r, 0, sizeof(r));
+		lt_report_init(&r);
 		lt_keys_t ke = *k;
 		lt_keys_advance(&ke, lt_epoch(V_WIFI_FEW_N));
 		r.hacc_m = 255;
@@ -206,13 +212,13 @@ static void test_06(const lt_keys_t *k, const uint8_t chan[16])
 		r.nb[0].hash[0] = 0xa1;
 		r.nb[0].hash[1] = 0xb2;
 		r.nb[0].snr4 = 25;
-		r.sync = true;
+		r.anchor_delta = 1;
 		r.next_in = lt_next_in_encode(3600);
 		CHECK(lt_wifi_select(few, 2, V_WIFI_FEW_N, &r, wpt, &with) && !r.wifi_has_tail2 && r.wifi_has_tail,
 		      "wifi few select");
 		lt_report_encode(&r, pt);
-		CHECK(memcmp(pt, V_WIFI_FEW_PT, 33) == 0 && pt[30] == 0 && (pt[15] & 0x70) == 0x10, "wifi few plaintext");
-		CHECK(lt_seal_report(ke.view, V_WIFI_FEW_PK, V_WIFI_FEW_N, 0, &r, false, p) == 45 && memcmp(p, V_WIFI_FEW_P, 45) == 0,
+		CHECK(memcmp(pt, V_WIFI_FEW_PT, LT_REPORT_PT_LEN) == 0 && pt[30] == 0 && (pt[15] & 0x70) == 0x10, "wifi few plaintext");
+		CHECK(lt_seal_report(ke.view, V_WIFI_FEW_PK, V_WIFI_FEW_N, 0, &r, false, p) == 61 && memcmp(p, V_WIFI_FEW_P, 61) == 0,
 		      "wifi few P");
 	}
 
@@ -271,27 +277,30 @@ static void test_095_bcon_wake(const lt_keys_t *k)
 	uint8_t p[LT_BCON_WAKE_LEN];
 	for (size_t i = 0; i < sizeof(V_BCON_WAKE) / sizeof(V_BCON_WAKE[0]); i++) {
 		const struct vbconwake *v = &V_BCON_WAKE[i];
-		lt_bcon_wake(k->usb_key, v->salt, p);
-		CHECK(memcmp(p, v->payload, 13) == 0, "bcon wake %zu", i);
-		CHECK(lt_bcon_wake_match(k->usb_key, p, 13), "bcon wake %zu match", i);
-		CHECK(!lt_bcon_wake_match(k->view, p, 13), "bcon wake %zu other key", i);
-		CHECK(!lt_bcon_adv_match(k->usb_key, p, 13), "bcon wake %zu not a console advert", i);
-		CHECK(lt_bcon_wake_find(v->ad, 17) == v->ad + 4, "bcon wake %zu find", i);
-		CHECK(!lt_ble_command_find(v->ad, 17), "bcon wake %zu not a command", i);
-		for (size_t b = 1; b < 13; b++) {
+		uint8_t op = 0xFF;
+		lt_bcon_wake(k->usb_key, v->op, v->salt, p);
+		CHECK(memcmp(p, v->payload, 14) == 0, "bcon wake %zu", i);
+		CHECK(lt_bcon_wake_match(k->usb_key, p, 14, &op) && op == v->op, "bcon wake %zu match", i);
+		CHECK(!lt_bcon_wake_match(k->view, p, 14, NULL), "bcon wake %zu other key", i);
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 14, NULL), "bcon wake %zu not a console advert", i);
+		CHECK(lt_bcon_wake_find(v->ad, 18) == v->ad + 4, "bcon wake %zu find", i);
+		CHECK(!lt_ble_command_find(v->ad, 18), "bcon wake %zu not a command", i);
+		for (size_t b = 1; b < 14; b++) {
 			p[b] ^= 0x80;
-			CHECK(!lt_bcon_wake_match(k->usb_key, p, 13), "bcon wake %zu bit %zu", i, b);
+			CHECK(!lt_bcon_wake_match(k->usb_key, p, 14, NULL), "bcon wake %zu bit %zu", i, b);
 			p[b] ^= 0x80;
 		}
+		lt_bcon_wake(k->usb_key, LT_BCON_WAKE_OP_HERE, v->salt, p);
+		CHECK(lt_bcon_wake_match(k->usb_key, p, 14, &op) && op == LT_BCON_WAKE_OP_HERE, "bcon wake %zu op here", i);
 	}
 	for (size_t i = 0; i < sizeof(V_BCON_WAKE_BAD) / sizeof(V_BCON_WAKE_BAD[0]); i++) {
-		CHECK(!lt_bcon_wake_match(k->usb_key, V_BCON_WAKE_BAD[i].payload, V_BCON_WAKE_BAD[i].len),
+		CHECK(!lt_bcon_wake_match(k->usb_key, V_BCON_WAKE_BAD[i].payload, V_BCON_WAKE_BAD[i].len, NULL),
 		      "bcon wake bad %zu", i);
 	}
 	for (size_t i = 0; i < sizeof(V_BCON_WAKE_FIND) / sizeof(V_BCON_WAKE_FIND[0]); i++) {
 		const struct vbconwakefind *f = &V_BCON_WAKE_FIND[i];
 		const uint8_t *m = lt_bcon_wake_find(f->ad, f->len);
-		CHECK(f->found ? (m && memcmp(m, f->payload, 13) == 0) : !m, "bcon wake find %zu", i);
+		CHECK(f->found ? (m && memcmp(m, f->payload, 14) == 0) : !m, "bcon wake find %zu", i);
 	}
 }
 
@@ -300,15 +309,30 @@ static void test_080_bcon(const lt_keys_t *k)
 {
 	uint8_t p[LT_BCON_ADV_LEN], pr[16], buf[260], pt[260];
 	for (size_t i = 0; i < sizeof(V_BCON_ADV) / sizeof(V_BCON_ADV[0]); i++) {
-		lt_bcon_adv(k->usb_key, V_BCON_SALT, V_BCON_ADV[i].left_s, p);
-		CHECK(memcmp(p, V_BCON_ADV[i].payload, 14) == 0, "bcon adv %zu", i);
-		CHECK(lt_bcon_adv_match(k->usb_key, p, 14), "bcon adv %zu match", i);
-		CHECK(!lt_bcon_adv_match(k->view, p, 14), "bcon adv %zu other key", i);
-		CHECK(!lt_bcon_adv_match(k->usb_key, p, 13), "bcon adv %zu short", i);
-		p[3] ^= 1;
-		CHECK(!lt_bcon_adv_match(k->usb_key, p, 14), "bcon adv %zu salt changed", i);
+		CHECK(lt_bcon_adv(k->usb_key, V_BCON_SALT, V_BCON_ADV[i].left_s, V_BCON_ADV[i].reason, NULL, p) &&
+		      memcmp(p, V_BCON_ADV[i].payload, 15) == 0, "bcon adv %zu", i);
+		CHECK(lt_bcon_adv_match(k->usb_key, p, 15, NULL), "bcon adv %zu match", i);
+		CHECK(!lt_bcon_adv_match(k->view, p, 15, NULL), "bcon adv %zu other key", i);
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 14, NULL), "bcon adv %zu short", i);
+		p[2] ^= 1;
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 15, NULL), "bcon adv %zu left changed", i);
+		p[2] ^= 1;
+		p[1] = LT_BCON_REASON_CMD;
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 15, NULL), "bcon adv %zu reason changed", i);
+		p[1] = 0;
+		p[4] ^= 1;
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 15, NULL), "bcon adv %zu salt changed", i);
 	}
-	CHECK(memcmp(V_BCON_ADV_AD + 4, V_BCON_ADV[0].payload, 14) == 0, "bcon adv AD");
+	{
+		const struct vbconadv *w = &V_BCON_ADV_WAKE;
+		CHECK(!lt_bcon_adv(k->usb_key, V_BCON_SALT, w->left_s, w->reason, NULL, p), "bcon adv wake needs wake_salt");
+		CHECK(lt_bcon_adv(k->usb_key, V_BCON_SALT, w->left_s, w->reason, V_BCON_WAKE_SALT, p) &&
+		      memcmp(p, w->payload, 15) == 0, "bcon adv wake");
+		CHECK(lt_bcon_adv_match(k->usb_key, p, 15, V_BCON_WAKE_SALT), "bcon adv wake match");
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 15, NULL), "bcon adv wake without wake_salt");
+		CHECK(!lt_bcon_adv_match(k->usb_key, p, 15, V_BCON_SALT), "bcon adv wake other wake_salt");
+	}
+	CHECK(memcmp(V_BCON_ADV_AD + 4, V_BCON_ADV[0].payload, 15) == 0, "bcon adv AD");
 	lt_bcon_proof(k->usb_key, 'a', V_BCON_TAG_NONCE, V_BCON_APP_NONCE, pr);
 	CHECK(memcmp(pr, V_BCON_PROOF_A, 16) == 0, "bcon proof_a");
 	lt_bcon_proof(k->usb_key, 't', V_BCON_TAG_NONCE, V_BCON_APP_NONCE, pr);
@@ -632,30 +656,31 @@ int main(void)
 		report_fields(i, &r);
 		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH], tag[4], pkt[LT_REPORT_PACKET_LEN];
 		lt_report_encode(&r, pt);
-		CHECK(memcmp(pt, v->pt, 33) == 0, "report %zu plaintext", i);
+		CHECK(memcmp(pt, v->pt, 46) == 0, "report %zu plaintext", i);
 		lt_report_tag(ke.view, v->n, v->j, tag);
 		CHECK(memcmp(tag, v->tag, 4) == 0, "report %zu tag", i);
-		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, false, p) == 45 && memcmp(p, v->p, 45) == 0,
+		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, false, p) == 61 && memcmp(p, v->p, 61) == 0,
 		      "report %zu P", i);
-		uint8_t opened[LT_REPORT_PT_LEN], c[3];
-		CHECK(lt_open_report_v2(ke.view, v->n, v->j, v->p, 45, opened) && memcmp(opened, v->pt, 33) == 0,
+		uint8_t opened[LT_REPORT_PT_LEN], c[LT_COMMIT_LEN];
+		CHECK(lt_open_report_v3(ke.view, v->n, v->j, v->p, 61, opened) && memcmp(opened, v->pt, 46) == 0,
 		      "report %zu open", i);
-		lt_report_commit(v->pk, v->p, 45, c);
-		CHECK(memcmp(c, v->p + 4, 3) == 0, "report %zu commitment", i);
-		memcpy(p, v->p, 45);
-		p[44] ^= 1;
-		CHECK(!lt_open_report_v2(ke.view, v->n, v->j, p, 45, opened), "report %zu tampered mac", i);
-		memcpy(p, v->p, 45);
-		p[5] ^= 1; /* c is outside the mac */
-		CHECK(lt_open_report_v2(ke.view, v->n, v->j, p, 45, opened), "report %zu changed c opens", i);
-		CHECK(!lt_open_report_v2(ke.view, v->n + 1, v->j, v->p, 45, opened), "report %zu wrong n", i);
-		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, true, p) == 51 && memcmp(p, v->ps, 51) == 0,
+		lt_report_commit(v->pk, v->p, 61, c);
+		CHECK(memcmp(c, v->p + 4, 4) == 0, "report %zu commitment", i);
+		memcpy(p, v->p, 61);
+		p[60] ^= 1;
+		CHECK(!lt_open_report_v3(ke.view, v->n, v->j, p, 61, opened), "report %zu tampered mac", i);
+		memcpy(p, v->p, 61);
+		p[7] ^= 1; /* c is outside the mac */
+		CHECK(lt_open_report_v3(ke.view, v->n, v->j, p, 61, opened), "report %zu changed c opens", i);
+		CHECK(!lt_open_report_v3(ke.view, v->n + 1, v->j, v->p, 61, opened), "report %zu wrong n", i);
+		CHECK(!lt_open_report_v3(ke.view, v->n, v->j, v->p, 45, opened), "report %zu LT2 length", i);
+		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, true, p) == 67 && memcmp(p, v->ps, 67) == 0,
 		      "report %zu stealth", i);
-		CHECK(lt_open_report_v2(ke.view, v->n, v->j, v->ps, 51, opened) && memcmp(opened, v->pt, 33) == 0,
+		CHECK(lt_open_report_v3(ke.view, v->n, v->j, v->ps, 67, opened) && memcmp(opened, v->pt, 46) == 0,
 		      "report %zu open stealth", i);
 		CHECK(lt_seal_report(ke.view, NULL, v->n, v->j, &r, false, p) == 0, "report %zu needs pk_n", i);
-		CHECK(lt_build_channel_report_packet(ke.view, v->pk, chan, v->n, v->j, &r, pkt) == 53 &&
-		      memcmp(pkt + 2, v->chan, 51) == 0, "report %zu channel packet", i);
+		CHECK(lt_build_channel_report_packet(ke.view, v->pk, chan, v->n, v->j, &r, pkt) == 69 &&
+		      memcmp(pkt + 2, v->chan, 67) == 0, "report %zu channel packet", i);
 	}
 	for (size_t i = 0; i < sizeof(V_MB_KEYS) / sizeof(V_MB_KEYS[0]); i++) {
 		lt_keys_t ke = k;
@@ -670,8 +695,8 @@ int main(void)
 		uint8_t p[LT_REPORT_P_LEN_STEALTH];
 		lt_keys_advance(&ke, lt_epoch(V_HIST[i].n));
 		report_fields(0, &r);
-		CHECK(lt_seal_report(ke.view, NULL, V_HIST[i].n, V_HIST[i].j, &r, false, p) == 45 &&
-		      memcmp(p, V_HIST[i].p, 45) == 0, "history j=%u plain seal", V_HIST[i].j);
+		CHECK(lt_seal_report(ke.view, NULL, V_HIST[i].n, V_HIST[i].j, &r, false, p) == LT_HIST_P_LEN &&
+		      memcmp(p, V_HIST[i].p, LT_HIST_P_LEN) == 0, "history j=%u plain seal", V_HIST[i].j);
 	}
 
 	/* 0.9.4: boot reports, the fields lt2.vector_boot_reports() used */
@@ -685,9 +710,8 @@ int main(void)
 		lt_keys_t ke = k;
 		lt_report_t r;
 		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH];
-		memset(&r, 0, sizeof(r));
+		lt_report_init(&r);
 		r.boot = true;
-		r.hacc_m = 255;
 		if (i == 0) {
 			r.fix_time = 1763400000; r.lat_e7 = 487010000; r.lon_e7 = 212510000; r.hacc_m = 8; r.battery = 21;
 			r.mode = LT_MODE_LOST; r.boot_info = lt_boot_info(lt_boot_cause(LT_RST_BROWNOUT), 4);
@@ -695,7 +719,7 @@ int main(void)
 			r.next_in = lt_next_in_encode(1800);
 		} else if (i == 1) {
 			r.has_fix = true; r.fix_time = 1763403600; r.lat_e7 = 487020000; r.lon_e7 = 212520000; r.hacc_m = 6;
-			r.battery = 93; r.boot_info = 0xAA; /* ignored with a fix */
+			r.battery = 93; r.boot_info = lt_boot_info(lt_boot_cause(LT_RST_POWER_ON), 1); /* byte 41 also with a fix */
 			r.next_in = lt_next_in_encode(3600);
 		} else if (i == 2) {
 			r.battery = 100; r.boot_info = lt_boot_info(lt_boot_cause(LT_RST_POWER_ON), 1);
@@ -709,17 +733,18 @@ int main(void)
 			static const uint8_t seed[6] = {0x00, 0x24, 0xa5, 0x11, 0x22, 0x33};
 			static const uint8_t seed2[6] = {0x6c, 0x3b, 0x6b, 0x44, 0xaa, 0x21};
 			static const uint8_t tail[3] = {0x77, 0x88, 0x99};
-			r.battery = 77; r.boot_info = lt_boot_info(1, 1); r.nb_total = 1; r.sync = true;
+			r.battery = 77; r.boot_info = lt_boot_info(1, 1); r.nb_total = 1; r.anchor_delta = 1;
 			r.next_in = lt_next_in_encode(3600);
 			r.has_wifi = true; memcpy(r.wifi_seed, seed, 6); r.wifi_seed_rssi = -58; r.wifi_ap_count = 3;
 			r.wifi_has_seed2 = true; memcpy(r.wifi_seed2, seed2, 6); r.wifi_seed2_rssi = -71;
 			r.wifi_has_tail = true; memcpy(r.wifi_tail, tail, 3); r.wifi_tail_rssi = -80;
 		}
 		lt_report_encode(&r, pt);
-		CHECK(memcmp(pt, v->pt, 33) == 0 && (pt[2] & LT_B2_BOOT) && (pt[2] & LT_B2_MODE) == (uint8_t)r.mode,
+		CHECK(memcmp(pt, v->pt, 46) == 0 && pt[41] == r.boot_info && (pt[2] & LT_B2_BOOT) && (pt[2] & LT_B2_MODE) == (uint8_t)r.mode,
 		      "boot %zu plaintext", i);
 		lt_keys_advance(&ke, lt_epoch(v->n));
-		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, false, p) == 45 && memcmp(p, v->p, 45) == 0,
+		size_t want = lt_j_report_on_air(v->j) ? 61 : LT_HIST_P_LEN;
+		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, false, p) == want && memcmp(p, v->p, want) == 0,
 		      "boot %zu sealed", i);
 	}
 
@@ -731,6 +756,7 @@ int main(void)
 		lt_command_t c;
 		CHECK(lt_open_command(ke.cmd, v->n, v->p, 29, &c) && c.seq == v->pt[1] && c.op == v->pt[2] &&
 		      memcmp(c.args, v->pt + 3, 14) == 0, "command %zu open", i);
+		CHECK(c.fp == v->fp && lt_command_fp(v->pt) == v->fp && lt_command_fp_of(&c) == v->fp, "command %zu fp", i);
 		uint8_t p[29];
 		lt_seal_command(ke.cmd, v->n, &c, p);
 		CHECK(memcmp(p, v->p, 29) == 0, "command %zu seal", i);

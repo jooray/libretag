@@ -43,7 +43,7 @@ class ResyncTest {
     @Test fun openAtMovesTheWindow() {
         val w = TagWindow(chain, 100)
         val n = 100L + 2048 + 5000
-        val pt = ByteArray(33).also { it[0] = 0x21; it[3] = 55 }
+        val pt = ByteArray(LibreTag.REPORT_PT_LEN).also { it[0] = LibreTag.TYPE_REPORT.toByte(); it[3] = 55 }
         val p = keys.sealReport(n, 0, pt)
         val (fn, fj, _) = w.searchForward({ it == LibreTag.bytesToHex(p.copyOf(LibreTag.TAG_LEN)) })!!
         assertNotNull(w.openAt(p, fn, fj))

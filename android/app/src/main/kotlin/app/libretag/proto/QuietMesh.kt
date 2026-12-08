@@ -4,7 +4,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /**
- * Quiet mesh (LT2, firmware 0.10.0, app 0.14.0): the wire-level parts the app needs. Mirrors
+ * Quiet mesh (LT3, firmware 0.11.0): the wire-level parts the app needs. Mirrors
  * host/src/libretag/quietmesh.py; tests check it against docs/vectors/quiet-mesh-v1.json.
  * PROTOCOL.md 2.6 (anchor and slots), 3.3 (ACK), 4.3 (ACK entries); SPEC.md 3.2.
  */
@@ -22,10 +22,10 @@ object QuietMesh {
     const val ACK_INFO_ROUTED = 0x20
     const val ACK_INFO_KEEP_ANCHOR = 0x40
     const val ACK_INFO_RESERVED = 0x80
-    /** Minimum tracker firmware that accepts KEEP_ANCHOR (bit 6 of ACK info). Older firmware rejects bits 6..7. */
-    const val KEEP_ANCHOR_MIN_FW = "0.10.7"
-    /** Refresh the anchor at least this often (well under the 25 h bridge `via` plausibility window). */
-    const val KEEP_ANCHOR_MAX_AGE_MS = 12 * 3600_000L
+    /** Refresh the anchor at least this often (6 h; short enough to heal drift and stay well under the 25 h bridge window). */
+    const val KEEP_ANCHOR_MAX_AGE_MS = 6 * 3600_000L
+    /** Anchor age + next_in must stay below this (20 h) so a 24 h heartbeat cannot push the anchor past the 25 h bridge window. */
+    const val KEEP_ANCHOR_BRIDGE_BUDGET_MS = 20 * 3600_000L
     const val HOLD_UNIT_S = 3 * 3600L
     /** 12 h; the app offers 0, 2, 4, 8 (0, 6, 12, 24 h) */
     const val HOLD_DEFAULT = 4
@@ -35,9 +35,15 @@ object QuietMesh {
     const val MOVE_M = 300.0
     const val SLOT_SEND_AFTER_S = 1L
     const val SLOT_GUARD_BASE_MS = 2000L
-    const val MAX_CANDIDATES = 2
+    /** LT3: the confirmed grid and at most one candidate (the next report's exact anchor_delta resolves it) */
+    const val MAX_CANDIDATES = 1
+    /** LT3: exact receive times of the last 64 reports, so an anchor_delta up to 64 finds its t0 */
+    const val SEEN_KEEP = 64
     /** a report older than this by its radio time gets a timed ACK instead of a live one */
     const val LIVE_ACK_MAX_AGE_MS = 40_000L
+    /** anchor_delta (report bytes 33..34): 0 no anchor, 1..65534 exact n - n_a, 65535 stale */
+    const val ANCHOR_DELTA_NONE = 0
+    const val ANCHOR_DELTA_STALE = 65535
     const val TIMED_ACK_SLOTS_NEAR = 2
     const val TIMED_ACK_SLOTS_ROUTED = 1
     /** untimed command entries reach at least this many counters ahead (R34) */
@@ -50,11 +56,11 @@ object QuietMesh {
 
     private fun ck(n: Long, k: Int): ByteArray = LibreTag.u32(n) + LibreTag.u16(k)
 
-    fun ackKey(cmdE: ByteArray, n: Long, k: Int): ByteArray = LibreTag.hmac(cmdE, "LT2-a".toByteArray(), ck(n, k))
+    fun ackKey(cmdE: ByteArray, n: Long, k: Int): ByteArray = LibreTag.hmac(cmdE, "LT3-a".toByteArray(), ck(n, k))
 
     /** xa: the 4 B the tag compares before any other work. */
     fun ackTag(cmdE: ByteArray, n: Long, k: Int): ByteArray =
-        LibreTag.hmac(cmdE, "LT2-ax".toByteArray(), ck(n, k)).copyOf(LibreTag.TAG_LEN)
+        LibreTag.hmac(cmdE, "LT3-ax".toByteArray(), ck(n, k)).copyOf(LibreTag.TAG_LEN)
 
     fun ackInfo(hold: Int, more: Boolean = false, routed: Boolean = false, keepAnchor: Boolean = false): Int {
         require(hold in 0..ACK_INFO_HOLD) { "hold is 0..15 (units of 3 h)" }
@@ -150,13 +156,13 @@ object QuietMesh {
 
     // ---------------------------------------------------------------- slots (PROTOCOL.md 2.6)
 
-    /** ks = HMAC(C_e(n_a), "LT2-slot" || u32(n_a)). */
-    fun slotKey(cmdE: ByteArray, nA: Long): ByteArray = LibreTag.hmac(cmdE, "LT2-slot".toByteArray(), LibreTag.u32(nA))
+    /** ks = HMAC(C_e(n_a), "LT3-slot" || u32(n_a)). */
+    fun slotKey(cmdE: ByteArray, nA: Long): ByteArray = LibreTag.hmac(cmdE, "LT3-slot".toByteArray(), LibreTag.u32(nA))
 
-    private fun slotKd(ks: ByteArray, k: Int) = LibreTag.hmac(ks, "LT2-c".toByteArray(), LibreTag.u16(k))
+    private fun slotKd(ks: ByteArray, k: Int) = LibreTag.hmac(ks, "LT3-c".toByteArray(), LibreTag.u16(k))
 
     fun slotCommandTag(ks: ByteArray, k: Int): ByteArray =
-        LibreTag.hmac(ks, "LT2-cx".toByteArray(), LibreTag.u16(k)).copyOf(LibreTag.TAG_LEN)
+        LibreTag.hmac(ks, "LT3-cx".toByteArray(), LibreTag.u16(k)).copyOf(LibreTag.TAG_LEN)
 
     /** A command for slot k >= 1 of the anchor's grid (k = 0 keeps [LibreTag.sealCommand] with C_e(n)). */
     fun sealSlotCommand(ks: ByteArray, k: Int, cmd: Command): ByteArray {
@@ -172,7 +178,7 @@ object QuietMesh {
     fun slotJitter(ks: ByteArray, i: Int, baseS: Long): Long {
         val span = baseS / 5
         if (span <= 0) return 0
-        val h = LibreTag.hmac(ks, "LT2-w".toByteArray(), LibreTag.u16(i))
+        val h = LibreTag.hmac(ks, "LT3-w".toByteArray(), LibreTag.u16(i))
         val v = (h[0].toInt() and 0xFF) or ((h[1].toInt() and 0xFF) shl 8)
         return (v % span) - span / 2
     }
@@ -229,18 +235,17 @@ object QuietMesh {
         return out
     }
 
-    /** SYNC (flags bit 7, 0.10.0): the tag's anchor at the moment report n was built is report n - 1. */
-    const val F_SYNC = 0x80
-
-    // ---------------------------------------------------------------- the app's anchor (PROTOCOL.md 2.6, R1, R32)
+    // ---------------------------------------------------------------- the app's anchor (PROTOCOL.md 2.6, LT3)
 
     /** A grid: the anchor report [n] and its time [t0] (ms). */
     data class Grid(val n: Long, val t0: Long)
 
     /**
-     * The app's view of a tag's anchor: one confirmed grid [a] and at most two candidates, three
-     * grids at most. [known] false: "schedule not known" (grids are still used for sends).
-     * Immutable; every rule returns the next state. Mirrors quietmesh.AppAnchor.
+     * The app's view of a tag's anchor (LT3): one confirmed grid [a] and at most one candidate (while it waits
+     * for the next report after a re-anchoring live ACK). Every LT3 report carries the exact anchor_delta
+     * (n - n_a) and SCHED_MISMATCH, so the state resolves without gap heuristics. [known] false: "schedule not
+     * known" (grids are still used for sends). Immutable; every rule returns the next state. Mirrors
+     * quietmesh.AppAnchor.
      */
     data class AppAnchor(
         val a: Grid? = null,
@@ -252,47 +257,47 @@ object QuietMesh {
         fun grids(): List<Grid> = listOfNotNull(a) + cands
 
         /**
-         * Report [n], copy [j], exact time [t] (ms; approximate reports are not passed in). [liveAck]:
-         * the app sent a live ACK for it; [still]: a fix within MOVE_M of the last one and no BOOT;
-         * [dueInGap]: a heartbeat or hold flood fell due between the last report and this one.
+         * Report [n], copy [j], exact time [t] (ms; approximate reports are not passed in). [anchorDelta]: the
+         * report's exact n - n_a (0 none, 65535 stale). [liveAck]: the app sent a live ACK WITHOUT KEEP_ANCHOR
+         * for it. [schedMismatch]: byte 2 bit 7, the tag's anchor grid runs an older interval or report_every.
+         * [mustFlood]: MUST_FLOOD of a hello or routed copy. The tag moves its anchor to n either way (by the
+         * ACK, which never keeps the anchor then, or by its flood, which the app may miss), so n becomes the
+         * candidate exactly as after a re-anchoring live ACK (formal model S19).
          */
-        fun onReport(n: Long, j: Int, t: Long, sync: Boolean, liveAck: Boolean = false, still: Boolean = true,
-                     dueInGap: Boolean = false): AppAnchor {
+        fun onReport(n: Long, j: Int, t: Long, anchorDelta: Int = 0, liveAck: Boolean = false,
+                     schedMismatch: Boolean = false, mustFlood: Boolean = false): AppAnchor {
             val flood = j in J_FLOODS
-            if (n < lastN) return this
+            @Suppress("NAME_SHADOWING") val liveAck = liveAck || (mustFlood && !flood)
+            if (n < lastN) return this // older than the newest: history only
             if (n == lastN) {
                 // the tag's t0 is its first flood copy: an A already on n keeps its time (copy 10, copy 1)
                 if (flood) return copy(a = if (a?.n == n) a else Grid(n, t), cands = emptyList(), known = true)
-                if (liveAck && cands.none { it.n == n } && a?.n != n) return addCand(Grid(n, seen[n] ?: t))
+                if (liveAck && cands.none { it.n == n } && a?.n != n) return copy(cands = listOf(Grid(n, seen[n] ?: t)))
                 return this
             }
-            var s = this
-            val m = lastN
-            if (sync) {
-                val g = grids().firstOrNull { it.n == n - 1 } ?: seen[n - 1]?.let { Grid(n - 1, it) }
-                s = s.copy(a = g, cands = emptyList(), known = g != null)
-            } else if (m >= 0) {
-                if (n == m + 1) s = s.copy(cands = s.cands.filter { it.n != m })
-                else if (n == m + 2) {
-                    // Missed m+1: if m+1 was a flood (e.g. hold expiry or movement) the tag
-                    // re-anchored on m+1 and cleared SYNC on n=m+2; unless m itself is already
-                    // confirmed as a (so a missed non-flood m+1 could not shift it), mark unknown.
-                    if (s.a?.n != m) s = s.copy(known = false)
-                } else if (n > m + 2) {
-                    // Two or more unseen reports: an unseen flood or re-anchor could have happened.
-                    s = s.copy(known = false)
-                }
+            val seen2 = (seen + (n to t)).filterKeys { it >= n - SEEN_KEEP }
+            val s = copy(seen = seen2, lastN = n)
+            if (flood) return s.copy(a = Grid(n, t), cands = emptyList(), known = true)
+            // a hello or routed copy: the tag says exactly which report its grid is on
+            var g: Grid? = null
+            if (!schedMismatch && anchorDelta in 1 until ANCHOR_DELTA_STALE) {
+                val nA = n - anchorDelta
+                g = grids().firstOrNull { it.n == nA } ?: seen2[nA]?.let { Grid(nA, it) }
             }
-            s = s.copy(seen = (s.seen + (n to t)).filterKeys { it >= n - 8 }, lastN = n)
-            return when {
-                flood -> s.copy(a = Grid(n, t), cands = emptyList(), known = true)
-                liveAck -> s.addCand(Grid(n, t))
-                else -> s
-            }
+            val c = if (liveAck && g?.n != n) listOf(Grid(n, t)) else emptyList()
+            return s.copy(a = g, cands = c, known = g != null)
         }
 
-        private fun addCand(g: Grid): AppAnchor =
-            if (cands.size >= MAX_CANDIDATES) copy(known = false) else copy(cands = cands + g)
+        /**
+         * May the UI show A as the tag's exact schedule at [now] (ms)? Only while known, with no candidate, and
+         * until the report the newest one announced ([nextInS] after its time [lastT]) is overdue by more than
+         * half an interval ([intervalS]): a flood the app missed entirely may have moved the anchor (formal
+         * model S21). Sends may still use the grids.
+         */
+        fun claimsSchedule(lastT: Long, nextInS: Long, intervalS: Long, now: Long): Boolean {
+            if (!known || a == null || cands.isNotEmpty()) return false
+            return now <= lastT + (nextInS + intervalS / 2) * 1000
+        }
 
         /** A confirmed command settles the grids: the send it answered was on grid [nGrid]. */
         fun onCommandConfirmed(nGrid: Long): AppAnchor {

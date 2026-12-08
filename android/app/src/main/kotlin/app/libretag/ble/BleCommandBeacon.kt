@@ -83,7 +83,7 @@ class BleCommandBeacon(private val app: LibreTagApp) {
         val wanted = sortedMapOf<String, ByteArray>()
         var anyLate = false
         for (t in app.store.trackers.value) {
-            val target = BleBeaconPlan.target(t, Status.checkPlan(t), now) ?: continue
+            val target = BleBeaconPlan.target(t, Status.gridPlan(t, now), now) ?: continue
             val payload = payloadFor(t, target) ?: continue
             wanted[t.id] = payload
             target.untilMs?.let { wakeAt = minOf(wakeAt, it) }

@@ -24,8 +24,8 @@ o.append(f"static const uint8_t QV_VIEW4[] = {arr(v['view4'])};")
 o.append(f"static const uint8_t QV_CMD4[] = {arr(v['cmd4'])};")
 o.append(f"static const uint8_t QV_K0[] = {arr(v['k0'])};")
 # copies
-o.append("struct qcopy { uint32_t n; uint8_t pt[33]; uint8_t pk[32]; uint8_t tags[5][4]; uint8_t j; const char *scope;"
-         " uint8_t path_n; uint8_t path[4]; uint8_t p[45]; uint8_t packet[64]; uint8_t plen; uint8_t header; };")
+o.append("struct qcopy { uint32_t n; uint8_t pt[46]; uint8_t pk[32]; uint8_t tags[5][4]; uint8_t j; const char *scope;"
+         " uint8_t path_n; uint8_t path[4]; uint8_t p[61]; uint8_t packet[80]; uint8_t plen; uint8_t header; };")
 o.append("static const struct qcopy QV_COPIES[] = {")
 for c in v["copies"]:
     tags = "{" + ", ".join(arr(c["tags"][str(j)]) for j in (0, 1, 9, 10, 11)) + "}"
@@ -33,7 +33,7 @@ for c in v["copies"]:
         path = "".join(x["path"])
         pk = bytes.fromhex(x["packet"])
         o.append(f"\t{{{c['n']}, {arr(c['pt'])}, {arr(c['pk'])}, {tags}, {x['j']}, {cs(x['scope'])}, {len(x['path'])}, "
-                 f"{arr(path, 4)}, {arr(x['p'])}, {arr(pk.hex(), 64)}, {len(pk)}, {x['header']}}},")
+                 f"{arr(path, 4)}, {arr(x['p'])}, {arr(pk.hex(), 80)}, {len(pk)}, {x['header']}}},")
 o.append("};")
 # acks
 o.append("struct qack { uint32_t n; uint16_t k; uint8_t hold, more, routed, keep_anchor; uint8_t tag[4]; uint8_t pa[13];"
@@ -81,7 +81,7 @@ o.append("static const struct qslotack QV_SLOT_ACKS[] = {" + ", ".join(
     f"{{{a['n_a']}, {a['n']}, {a['k']}, {arr(a['pa'])}, {arr(a['tag'])}}}" for a in s["acks_at_slot"]) + "};")
 # tag schedule: events kind 0 flood, 1 ack, 2 prev_slot, 3 reboot, 4 sync
 o.append("struct qsched { uint8_t scen; uint8_t kind; uint32_t n; int64_t t; uint8_t has_first; int64_t t_first;"
-         " uint8_t sync; uint8_t a_valid; uint32_t a_n; int64_t a_t0; uint8_t a_early; uint8_t p_valid; uint32_t p_n;"
+         " uint8_t sync; uint16_t anchor_delta; uint8_t a_valid; uint32_t a_n; int64_t a_t0; uint8_t a_early; uint8_t p_valid; uint32_t p_n;"
          " int64_t p_t0; uint8_t p_early; uint8_t left; };")
 o.append("static const struct qsched QV_SCHED[] = {")
 kinds = {"flood": 0, "ack": 1, "prev_slot": 2, "reboot": 3, "sync": 4}
@@ -94,7 +94,7 @@ for i, sc in enumerate(v["tag_schedule"]):
         hf = 1 if len(ev) > 3 else 0
         tf = ev[3] if len(ev) > 3 else 0
         a, p = st.get("anchor"), st.get("prev")
-        o.append(f"\t{{{i}, {k}, {n}, {t}, {hf}, {tf}, {int(st.get('sync', False))}, {int(a is not None)}, "
+        o.append(f"\t{{{i}, {k}, {n}, {t}, {hf}, {tf}, {int(st.get('sync', False))}, {st.get('anchor_delta', 0)}, {int(a is not None)}, "
                  f"{a[0] if a else 0}, {a[1] if a else 0}, {a[2] if a else 0}, {int(p is not None)}, {p[0] if p else 0}, "
                  f"{p[1] if p else 0}, {p[2] if p else 0}, {st.get('prev_slots_left', 0)}}},")
 o.append("};")

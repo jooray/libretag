@@ -25,7 +25,7 @@ class StatusLinesTest {
                     quiet: Boolean = false, reason: String? = null, checks: Boolean = false, nextInS: Long? = null,
                     approxUntil: Long? = null) =
         Position(fixTime = 0, receivedAt = now - agoMin * min, hasFix = fix, lat = 48.70, lon = 21.25, altM = 0, battery = batt,
-            mode = mode, hops = 0, snrDb = 0.0, n = n, quiet = quiet, quietReason = reason, sync = checks, nextInS = nextInS,
+            mode = mode, hops = 0, snrDb = 0.0, n = n, quiet = quiet, quietReason = reason, anchorDelta = if (checks) 1 else 0, nextInS = nextInS,
             approxUntil = approxUntil)
 
     private fun tag(vararg p: Position, type: String = "thing") =

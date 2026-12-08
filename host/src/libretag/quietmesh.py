@@ -1,14 +1,15 @@
-"""Quiet mesh (LT2, firmware 0.10.0): the shared wire-level parts every component implements against.
+"""Quiet mesh (LT3, firmware 0.11.0): the shared wire-level parts every component implements against.
 
 PROTOCOL.md 2.6, 2.7, 3.3 to 3.5 and 4.3; design and reasoning in docs/design/quiet-mesh.md. This module is
 the reference for the encodings and the pure rules; the vectors it writes are the contract:
 
     uv run python -m libretag.quietmesh vectors > ../docs/vectors/quiet-mesh-v1.json
 
-What is here: report copies 9, 10, 11 and their packets (zero-hop, along a path, scoped flood), the
-SYNC flag, the 13 B ACK sealed with C_e(n) in its near and routed forms, the second channel data type of
-a command, schedule anchors (slot key, slot offsets, windows, the tag's and the app's anchor rules),
-bridge areas and the scope ladder, the hold field, and the bridge's route plan per packet.
+What is here: LT3 report copies 9, 10, 11 and their packets (zero-hop, along a path, scoped flood),
+exact anchor_delta schedule reporting, the 13 B ACK sealed with C_e(n) in its near and routed forms
+(with unconditional KEEP_ANCHOR bit 6), the second channel data type of a command, schedule anchors
+(slot key, slot offsets, windows, the tag's and the app's anchor rules), bridge areas and the scope
+ladder, the hold field, and the bridge's route plan per packet.
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ FALLBACK_AFTER_S = 12                        # bridge: flood fallback of a comma
 SLOT_SEND_AFTER_S = 1                        # senders aim at t_k + 1 s (never earlier)
 SLOT_GUARD_BASE_MS = 2000
 PREV_GRID_SLOTS = 3                          # previous grid kept for 3 slots after a flood moved the anchor
-MAX_CANDIDATES = 2                           # app: confirmed anchor plus at most two candidates
+MAX_CANDIDATES = 1                           # LT3 app: confirmed anchor plus at most one candidate (exact anchor_delta resolves on next report)
+SEEN_KEEP = 64                               # LT3 app: remember exact t0 of last 64 reports so anchor_delta resolves across long gaps
 LATE_MAX_S = 40
 MOVE_M = 300
 IDLE_FLOOD_BUDGET_24H = 8
@@ -138,12 +140,12 @@ def _ck(n: int, k: int) -> bytes:
 
 
 def ack_key(cmd_e: bytes, n: int, k: int) -> bytes:
-    return hmac_sha256(cmd_e, b"LT2-a" + _ck(n, k))
+    return hmac_sha256(cmd_e, b"LT3-a" + _ck(n, k))
 
 
 def ack_tag(cmd_e: bytes, n: int, k: int) -> bytes:
     """xa: the 4 B the tag compares before any other work."""
-    return hmac_sha256(cmd_e, b"LT2-ax" + _ck(n, k))[:TAG_LEN]
+    return hmac_sha256(cmd_e, b"LT3-ax" + _ck(n, k))[:TAG_LEN]
 
 
 def ack_info(hold: int, more: bool = False, routed: bool = False, keep_anchor: bool = False) -> int:
@@ -272,16 +274,16 @@ def command_from_channel(payload: bytes) -> tuple[bytes, int] | None:
 # ---------------------------------------------------------------- schedule anchor and slots (PROTOCOL.md 2.1)
 
 def slot_key(cmd_e: bytes, n_a: int) -> bytes:
-    """ks = HMAC(C_e(n_a), "LT2-slot" || u32(n_a)): kept by the tag, so the ratchet may move on."""
-    return hmac_sha256(cmd_e, b"LT2-slot" + struct.pack("<I", n_a & 0xFFFFFFFF))
+    """ks = HMAC(C_e(n_a), "LT3-slot" || u32(n_a)): kept by the tag, so the ratchet may move on."""
+    return hmac_sha256(cmd_e, b"LT3-slot" + struct.pack("<I", n_a & 0xFFFFFFFF))
 
 
 def _slot_kd(ks: bytes, k: int) -> bytes:
-    return hmac_sha256(ks, b"LT2-c" + struct.pack("<H", k & 0xFFFF))
+    return hmac_sha256(ks, b"LT3-c" + struct.pack("<H", k & 0xFFFF))
 
 
 def slot_command_tag(ks: bytes, k: int) -> bytes:
-    return hmac_sha256(ks, b"LT2-cx" + struct.pack("<H", k & 0xFFFF))[:TAG_LEN]
+    return hmac_sha256(ks, b"LT3-cx" + struct.pack("<H", k & 0xFFFF))[:TAG_LEN]
 
 
 def seal_slot_command(ks: bytes, k: int, cmd: Command) -> bytes:
@@ -305,11 +307,11 @@ def open_slot_command(ks: bytes, k: int, pc: bytes) -> Command | None:
 
 
 def slot_jitter(ks: bytes, i: int, base_s: int) -> int:
-    """jit_i = (u16_le(HMAC(ks, "LT2-w" || u16(i))[0:2]) mod span) - floor(span / 2), span = base / 5."""
+    """jit_i = (u16_le(HMAC(ks, "LT3-w" || u16(i))[0:2]) mod span) - floor(span / 2), span = base / 5."""
     span = base_s // 5
     if span == 0:
         return 0
-    h = hmac_sha256(ks, b"LT2-w" + struct.pack("<H", i & 0xFFFF))
+    h = hmac_sha256(ks, b"LT3-w" + struct.pack("<H", i & 0xFFFF))
     return (h[0] | h[1] << 8) % span - span // 2
 
 
@@ -354,9 +356,15 @@ class TagSchedule:
     prev: Grid | None = None
     prev_slots_left: int = 0
 
+    def anchor_delta_for(self, n: int) -> int:
+        """LT3 anchor_delta carried in report n (before n is transmitted): 0 = no anchor, 1..65534 = n - n_a, 65535 = stale."""
+        if self.anchor is None or self.anchor.n >= n:
+            return 0
+        return min(n - self.anchor.n, 65535)
+
     def sync_for(self, n: int) -> bool:
-        """SYNC of report n: the anchor before n went out is n - 1."""
-        return self.anchor is not None and self.anchor.n == n - 1
+        """True iff anchor_delta == 1 (anchor before n went out is n - 1)."""
+        return self.anchor_delta_for(n) == 1
 
     def on_flood_sent(self, n: int, t_flood: int, t_first: int | None = None) -> None:
         if self.anchor is not None and self.anchor.n == n:
@@ -385,8 +393,10 @@ class TagSchedule:
 
 @dataclass
 class AppAnchor:
-    """The app's view of a tag's anchor (R1, R32): one confirmed grid A and at most two candidates,
-    so three grids at most. `known` False: show "schedule not known" (grids are still used for sends)."""
+    """The app's view of a tag's anchor (LT3): one confirmed grid A and at most one candidate (while
+    awaiting the next report after a re-anchoring live ACK). Every LT3 report carries exact
+    `anchor_delta` (n - n_a) and `sched_mismatch`, so schedule state resolves directly without gap
+    heuristics. `known` False: show "schedule not known" (grids are still used for sends)."""
     a: Grid | None = None
     cands: list[Grid] = field(default_factory=list)
     last_n: int = -1
@@ -396,55 +406,54 @@ class AppAnchor:
     def grids(self) -> list[Grid]:
         return ([self.a] if self.a else []) + list(self.cands)
 
-    def on_report(self, n: int, j: int, t: int, sync: bool, live_ack: bool = False, still: bool = True,
-                  due_in_gap: bool = False) -> None:
-        """Report n, copy j, exact time t (ms; approximate reports are not passed in). `live_ack`: the app
-        sent a live ACK for it; `still`: a fix within MOVE_M of the last one and no BOOT flag;
-        `due_in_gap`: a heartbeat or hold flood fell due between the last report and this one."""
+    def on_report(self, n: int, j: int, t: int, anchor_delta: int = 0, live_ack: bool = False,
+                  sched_mismatch: bool = False, must_flood: bool = False) -> None:
+        """Report n, copy j, exact time t (ms; approximate reports are not passed in).
+        `anchor_delta`: exact n - n_a reported by the tag (0 = no anchor, 1..65534 = n - n_a, 65535 = stale).
+        `live_ack`: the app sent a live ACK WITHOUT KEEP_ANCHOR for this report.
+        `sched_mismatch`: tag reports its active anchor runs an older interval/report_every than current cfg.
+        `must_flood`: MUST_FLOOD of a hello or routed copy. The tag moves its anchor to n either way (by the
+        ACK, which never keeps the anchor then, or by its flood, which the app may miss), so n becomes the
+        candidate exactly as after a re-anchoring live ACK (formal model S19)."""
         flood = j in J_FLOODS
+        live_ack = live_ack or (must_flood and not flood)
         if n < self.last_n:
             return  # older than the newest: history only (R8)
         if n == self.last_n:  # second sighting of the newest report
             if flood:
-                # the tag's t0 is its first flood copy (copy 10 or 1 does not move it): an A already on
-                # n (set by an earlier flood copy) keeps its time; a hello or routed copy seen first does not
                 if not (self.a and self.a.n == n):
                     self.a = Grid(n, t)
                 self.cands, self.known = [], True
             elif live_ack and not any(c.n == n for c in self.cands) and not (self.a and self.a.n == n):
-                self._add_cand(Grid(n, self.seen.get(n, t)))
+                self.cands = [Grid(n, self.seen.get(n, t))]
             return
-        m = self.last_n
-        if sync:
-            g = next((x for x in self.grids() if x.n == n - 1), None)
-            if g is None and n - 1 in self.seen:
-                g = Grid(n - 1, self.seen[n - 1])
-            self.a, self.cands = g, []
-            self.known = g is not None
-        elif m >= 0:
-            if n == m + 1:
-                self.cands = [c for c in self.cands if c.n != m]
-            elif n == m + 2:
-                # Formal model S04: if m was not already confirmed as A, m could have flooded and m+1 (SYNC)
-                # could have been lost; keep grids for sending, but schedule is no longer known with certainty.
-                if self.a is None or self.a.n != m:
-                    self.known = False
-            elif n > m + 2:
-                # Formal model S05: across >= 2 missed reports another client or event may have moved the anchor.
-                self.known = False
         self.seen[n] = t
-        self.seen = {k: v for k, v in self.seen.items() if k >= n - 8}
+        self.seen = {k: v for k, v in self.seen.items() if k >= n - SEEN_KEEP}
         self.last_n = n
         if flood:
             self.a, self.cands, self.known = Grid(n, t), [], True
-        elif live_ack:
-            self._add_cand(Grid(n, t))
-
-    def _add_cand(self, g: Grid) -> None:
-        if len(self.cands) >= MAX_CANDIDATES:
-            self.known = False
             return
-        self.cands.append(g)
+        # Hello or routed copy: exact ground truth from anchor_delta!
+        if sched_mismatch or anchor_delta <= 0 or anchor_delta >= 65535:
+            self.a, self.cands, self.known = None, [], False
+        else:
+            n_a = n - anchor_delta
+            g = next((x for x in self.grids() if x.n == n_a), None)
+            if g is None and n_a in self.seen:
+                g = Grid(n_a, self.seen[n_a])
+            self.a, self.cands = g, []
+            self.known = g is not None
+        if live_ack and not (self.a and self.a.n == n):
+            self.cands = [Grid(n, t)]
+
+    def claims_schedule(self, last_t: int, next_in_s: int, interval_s: int, now: int) -> bool:
+        """May the UI show A as the tag's exact schedule at `now` (ms)? Only while known, with no candidate,
+        and until the report the newest one announced (`next_in_s` after its time `last_t`) is overdue by
+        more than half an interval: a flood the app missed entirely may have moved the anchor (formal
+        model S21). Sends may still use the grids."""
+        if not self.known or self.a is None or self.cands:
+            return False
+        return now <= last_t + (next_in_s + interval_s // 2) * 1000
 
     def on_command_confirmed(self, n_grid: int) -> None:
         """A confirmed command settles the grids: the send it answered was on grid n_grid."""
@@ -630,7 +639,9 @@ def _hexs(b: bytes) -> str:
 
 def vector_copies(keys: Keys) -> list[dict]:
     rep = Report(has_fix=True, fix_time=1763500000, lat=48.701000, lon=21.252000, hacc_m=6, battery_pct=80,
-                 sync=True, next_in_s=3 * 3600, energy_mah=120, nb_total=1,
+                 anchor_delta=1, sched_interval_min=60, sched_report_every=3, link=lt2.LINK_NEAR,
+                 hold_left_q=40, check_s=30, idle_floods_left=8, flood_lvl=0, hold_cfg=4, ack_patience=1,
+                 next_in_s=3 * 3600, energy_mah=120, nb_total=1,
                  neighbours=[(bytes.fromhex("a5e1"), 8.5)])
     out = []
     p1, p2 = [bytes.fromhex("a5e1")], [bytes.fromhex("a5e1"), bytes.fromhex("b7d2")]
@@ -759,7 +770,8 @@ def vector_tag_schedule() -> list[dict]:
             elif kind == "reboot":
                 st.on_reboot()
             elif kind == "sync":
-                steps.append({"event": list(ev), "sync": st.sync_for(ev[1])})
+                steps.append({"event": list(ev), "sync": st.sync_for(ev[1]),
+                              "anchor_delta": st.anchor_delta_for(ev[1])})
                 continue
             a, p = st.anchor, st.prev
             steps.append({"event": list(ev), "anchor": None if a is None else [a.n, a.t0, a.early_s],
@@ -783,8 +795,8 @@ def vector_tag_schedule() -> list[dict]:
 
 
 def vector_app_anchor() -> list[dict]:
-    """The app's anchor rule (R1, R32) over report sequences. Each step: report (n, j, t, sync, live_ack,
-    still, due_in_gap) or ("confirmed", n_grid); expected A, candidates, known."""
+    """The LT3 app anchor rule over report sequences. Each step: report ("r", n, j, t, anchor_delta,
+    live_ack[, sched_mismatch[, must_flood]]) or ("confirmed", n_grid); expected A, candidates, known."""
     H = 3600_000
     scen = []
 
@@ -795,35 +807,38 @@ def vector_app_anchor() -> list[dict]:
             if ev[0] == "confirmed":
                 st.on_command_confirmed(ev[1])
             else:
-                n, j, t, sync, live = ev[1:6]
-                still = ev[6] if len(ev) > 6 else True
-                due = ev[7] if len(ev) > 7 else False
-                st.on_report(n, j, t, sync, live, still, due)
+                n, j, t, delta, live = ev[1:6]
+                mismatch = ev[6] if len(ev) > 6 else False
+                must = ev[7] if len(ev) > 7 else False
+                st.on_report(n, j, t, delta, live, mismatch, must)
             steps.append({"event": list(ev), "a": None if st.a is None else [st.a.n, st.a.t0],
                           "cands": [[c.n, c.t0] for c in st.cands], "known": st.known})
         scen.append({"name": name, "steps": steps})
 
-    run("flood sets A; ACKed hello is a candidate; SYNC in the next report confirms it",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 102, 9, 6 * H, True, True)])
-    run("next report without SYNC drops the candidate",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 102, 9, 6 * H, False, False)])
-    run("one report lost after the candidate: both grids kept, unknown until settled (S04)",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 103, 9, 9 * H, False, False)])
-    run("gap of two while standing still: grids kept, unknown until settled (S05)",
-        [("r", 100, 0, 0, False, False), ("r", 104, 9, 12 * H, False, False, True, False)])
-    run("gap of two after a move: schedule not known",
-        [("r", 100, 0, 0, False, False), ("r", 104, 9, 12 * H, False, False, False, False)])
-    run("SYNC names a report the app never got: not known until a flood",
-        [("r", 100, 0, 0, False, False), ("r", 103, 9, 9 * H, True, False), ("r", 104, 0, 12 * H, False, False)])
-    run("three grids at most, a fourth makes it unknown; a confirmed command settles them",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 103, 9, 9 * H, False, True),
-         ("r", 105, 9, 15 * H, False, True), ("confirmed", 103)])
+    run("flood sets A; ACKed hello is a candidate; anchor_delta=1 in next report confirms it",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 102, 9, 6 * H, 1, False)])
+    run("next report with anchor_delta=2 drops the candidate and keeps A=100",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 102, 9, 6 * H, 2, False)])
+    run("gap of 2 reports: anchor_delta=3 recovers A=100 directly (no gap guessing)",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 103, 9, 9 * H, 3, False)])
+    run("gap of 4 reports where tag moved to 101: anchor_delta=3 confirms A=101 directly",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 104, 9, 12 * H, 3, False)])
+    run("anchor_delta points to unseen report 102: unknown until a flood",
+        [("r", 100, 0, 0, 0, False), ("r", 103, 9, 9 * H, 1, False), ("r", 104, 0, 12 * H, 1, False)])
+    run("sched_mismatch marks schedule unknown until re-anchor confirmed",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True, True), ("r", 102, 9, 6 * H, 1, False, False)])
+    run("confirmed command settles candidate immediately",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("confirmed", 101)])
     run("hello then its flood copy: A is the flood",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 101, 0, 3 * H + 12_000, False, False)])
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 101, 0, 3 * H + 12_000, 1, False)])
     run("flood copy 0 then copy 10 of the same report: A keeps the time of copy 0 (the tag's t0)",
-        [("r", 100, 0, 0, False, False), ("r", 101, 0, 3 * H, False, False), ("r", 101, 10, 3 * H + 8_000, False, False)])
+        [("r", 100, 0, 0, 0, False), ("r", 101, 0, 3 * H, 1, False), ("r", 101, 10, 3 * H + 8_000, 1, False)])
+    run("MUST_FLOOD hello not ACKed: n is the candidate; its missed flood is resolved by the next anchor_delta",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, False, False, True), ("r", 102, 9, 6 * H, 1, False)])
+    run("MUST_FLOOD hello, but the tag kept the old anchor (ACK by another app): anchor_delta=2 drops the candidate",
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, False, False, True), ("r", 102, 9, 6 * H, 2, False)])
     run("an older report changes nothing",
-        [("r", 100, 0, 0, False, False), ("r", 101, 9, 3 * H, False, True), ("r", 99, 0, 4 * H, False, False)])
+        [("r", 100, 0, 0, 0, False), ("r", 101, 9, 3 * H, 1, True), ("r", 99, 0, 4 * H, 0, False)])
     return scen
 
 
@@ -922,13 +937,13 @@ def vector_ack_entries(keys: Keys) -> list[dict]:
 def vectors() -> dict:
     keys = Keys(bytes(range(32)))
     return {
-        "description": ("Quiet mesh (LT2, firmware 0.10.0): report copies 9, 10, 11 and their packets, the SYNC flag, "
-                        "the 13 B ACK (near and routed forms), the second command data type 0xFF6C, schedule anchors "
-                        "and slots, the tag's and the app's anchor rules, bridge areas and the scope ladder, transport "
-                        "codes, the bridge's route plan, hold. K0 = bytes 0..31 as in lt2.json. Synthetic places and "
-                        "repeater hashes only. Generated by `uv run python -m libretag.quietmesh vectors`; do not "
-                        "edit by hand. PROTOCOL.md 2.6, 2.7, 3.3 to 3.5, 4.3."),
-        "version": 1,
+        "description": ("Quiet mesh (LT3, firmware 0.11.0): 61 B report copies 9, 10, 11 and their packets, exact "
+                        "anchor_delta schedule reporting, the 13 B ACK (near and routed forms, unconditional KEEP_ANCHOR), "
+                        "the second command data type 0xFF6C, schedule anchors and slots, the tag's and the app's anchor "
+                        "rules, bridge areas and the scope ladder, transport codes, the bridge's route plan, hold. "
+                        "K0 = bytes 0..31 as in lt2.json. Synthetic places and repeater hashes only. Generated by "
+                        "`uv run python -m libretag.quietmesh vectors`; do not edit by hand. PROTOCOL.md 2.6, 2.7, 3.3 to 3.5, 4.3."),
+        "version": 3,
         "k0": bytes(range(32)).hex(),
         "view4": keys.view(epoch(300)).hex(),
         "cmd4": keys.cmd(epoch(300)).hex(),
