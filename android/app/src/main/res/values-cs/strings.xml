@@ -625,6 +625,11 @@
     <string name="wz_reset_failed">Vynulování se nepodařilo. Odpoj lokátor, připoj ho znovu a zkus to ještě jednou.</string>
     <string name="wz_not_tag_title">Není to lokátor LibreTag</string>
     <string name="wz_not_tag">Zařízení na kabelu neodpovídá jako lokátor LibreTag. Běží na něm firmware LibreTag (0.5 nebo novější)?</string>
+    <string name="wz_flash_foreign">Je to Wio Tracker L1, MeshTracker X1 nebo Heltec WiFi LoRa 32 V3 s jiným firmwarem, například MeshCore nebo Meshtastic? Aplikace do něj umí nainstalovat LibreTag a nahradit současný firmware.</string>
+    <string name="wz_flash_foreign_btn">Nainstalovat LibreTag</string>
+    <string name="wz_flash_board_title">Jaká je to deska?</string>
+    <string name="wz_flash_confirm">Nainstalovat LibreTag %1$s na %2$s? Současný firmware i jeho nastavení se nahradí. Nech kabel zapojený, dokud aplikace neoznámí, že je hotovo.</string>
+    <string name="wz_flash_go">Nainstalovat</string>
     <string name="wz_name_ph">Batoh, Auto, Max…</string>
     <string name="wz_new_tag">Nový lokátor</string>
     <string name="wz_pair">Spárovat</string>

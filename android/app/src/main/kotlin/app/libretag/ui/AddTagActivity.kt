@@ -33,6 +33,11 @@ import app.libretag.usb.ConsoleParsers
 import app.libretag.usb.TagOps
 import app.libretag.usb.UsbFind
 import app.libretag.usb.UsbState
+import app.libretag.usb.UsbSerial
+import app.libretag.usb.dfu.BundledFirmware
+import app.libretag.usb.dfu.DfuDevices
+import app.libretag.usb.dfu.FirmwareUpdate
+import android.hardware.usb.UsbManager
 import app.libretag.usb.WifiZoneEntry
 import app.libretag.usb.WriteResult
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -234,12 +239,53 @@ class AddTagActivity : AppCompatActivity() {
                     cardText(getString(R.string.wz_foreign_text))
                     addView(hbox { addView(button(getString(if (resetting) R.string.working else R.string.wz_reset), Btn.CRIT_OUTLINED) { resetDialog() }.apply { isEnabled = !resetting }) })
                 })
-                else -> addView(card(getString(R.string.wz_not_tag_title), R.drawable.ic_alert, "warn") { cardText(getString(R.string.wz_not_tag)) })
+                else -> addView(card(getString(R.string.wz_not_tag_title), R.drawable.ic_alert, "warn") {
+                    cardText(getString(R.string.wz_not_tag))
+                    // an nRF board with other firmware (MeshCore, ZephCore, Meshtastic): LibreTag can go on it from here
+                    if (BundledFirmware.version != null && foreignBoardOnCable()) {
+                        cardText(getString(R.string.wz_flash_foreign))
+                        addView(hbox { addView(button(getString(R.string.wz_flash_foreign_btn), Btn.FILLED, R.drawable.ic_usb) { flashForeignDialog() }) })
+                    }
+                })
             }
             addView(button(getString(R.string.empty_scan_shared), Btn.TEXT, R.drawable.ic_qr) {
                 ShareImport.scan(this@AddTagActivity); finish()
             }, lp(WRAP, WRAP).margins(t = dp(8)))
         })
+    }
+
+    /** A USB serial (CDC) device that is neither a CP210x Heltec nor a bootloader: what an nRF board with other firmware looks like. */
+    private fun foreignBoardOnCable(): Boolean = getSystemService(UsbManager::class.java)?.deviceList?.values
+        ?.any { (UsbSerial.isCdc(it) || UsbSerial.isCp210x(it)) && !FirmwareUpdate.isBootloader(it) } == true
+
+    /** A CP2102 on the cable: a Heltec (ESP32), so only the ESP32 builds fit. */
+    private fun heltecOnCable(): Boolean = getSystemService(UsbManager::class.java)?.deviceList?.values?.any { UsbSerial.isCp210x(it) } == true
+
+    private fun flashForeignDialog() {
+        val boards = (if (heltecOnCable()) listOf("heltec_wifi_lora32_v3") else listOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1))
+            .filter { BundledFirmware.availableFor(it) }
+        if (boards.isEmpty()) return
+        val names = boards.map {
+            when (it) {
+                DfuDevices.BOARD_X1 -> getString(R.string.board_x1)
+                "heltec_wifi_lora32_v3" -> getString(R.string.board_heltec_v3)
+                else -> getString(R.string.board_wio)
+            }
+        }.toTypedArray()
+        val product = (app.usb.state.value as? UsbState.Connected)?.tag?.productName ?: ""
+        var pick = boards.indexOfFirst { if (it == DfuDevices.BOARD_X1) product.contains("X1", true) else product.contains("L1", true) }.coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.wz_flash_board_title)
+            .setSingleChoiceItems(names, pick) { _, i -> pick = i }
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.wz_flash_foreign_btn) { _, _ ->
+                MaterialAlertDialogBuilder(this).setTitle(R.string.wz_flash_foreign_btn)
+                    .setMessage(getString(R.string.wz_flash_confirm, BundledFirmware.version ?: "", names[pick]))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.wz_flash_go) { _, _ ->
+                        FirmwareUpdate.startForeign(this, boards[pick])
+                        startActivity(Intent(this, FirmwareUpdateActivity::class.java))
+                    }.show()
+            }.show()
     }
 
     private fun resetDialog() {

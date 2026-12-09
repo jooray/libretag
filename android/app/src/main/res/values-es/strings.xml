@@ -612,6 +612,11 @@
     <string name="wz_reset_failed">No se pudo restablecer. Desconecta el localizador, vuelve a conectarlo y reintenta.</string>
     <string name="wz_not_tag_title">No es un localizador LibreTag</string>
     <string name="wz_not_tag">El dispositivo del cable no responde como un localizador LibreTag. ¿Tiene el firmware de LibreTag (0.5 o posterior)?</string>
+    <string name="wz_flash_foreign">¿Es un Wio Tracker L1, un MeshTracker X1 o un Heltec WiFi LoRa 32 V3 con otro firmware, como MeshCore o Meshtastic? La app puede instalar LibreTag en él y reemplazar el firmware actual.</string>
+    <string name="wz_flash_foreign_btn">Instalar LibreTag</string>
+    <string name="wz_flash_board_title">¿Qué placa es?</string>
+    <string name="wz_flash_confirm">¿Instalar LibreTag %1$s en el %2$s? Se reemplazan el firmware actual y sus ajustes. Deja el cable conectado hasta que la app diga que ha terminado.</string>
+    <string name="wz_flash_go">Instalar</string>
     <string name="wz_name_ph">Mochila, Coche, Max…</string>
     <string name="wz_new_tag">Localizador nuevo</string>
     <string name="wz_pair">Emparejar</string>

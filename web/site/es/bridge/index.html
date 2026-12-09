@@ -35,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-es.png">
 <link rel="preload" href="../../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../../style.css?v=2">
+<link rel="stylesheet" href="../../style.css?v=3">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -45,7 +45,6 @@
     <a class="logo" href="../"><img src="../../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
     <nav aria-label="Principal">
       <a href="#what">Qué hace</a>
-      <a href="#why">Por qué</a>
       <a href="#phone">Teléfono</a>
       <a href="#computer">Ordenador</a>
       <a href="#standalone">ESP32-S3</a>
@@ -65,13 +64,13 @@
     <div>
       <p class="crumb"><a href="../">Volver a LibreTag</a></p>
       <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h1>Opera tu propio puente</h1></div>
-      <p class="lede">Un puente es un nodo de radio MeshCore y un pequeño programa, o una placa ESP32-S3 independiente que hace las dos cosas. Lleva los informes de LibreTag desde la malla a relays de Nostr y devuelve al localizador las confirmaciones y los comandos del propietario. Cualquiera puede operar uno, y cada puente nuevo significa menos inundaciones en la malla comunitaria.</p>
+      <p class="lede">Un puente es un nodo de radio MeshCore y un programa pequeño, o una placa ESP32-S3 independiente que ejecuta ambos. Lleva los informes de LibreTag de la malla a los relays de Nostr y devuelve al localizador las confirmaciones y los comandos del propietario. Cualquiera puede operar uno, y cada puente nuevo hace la red más sólida y la malla compartida más tranquila.</p>
       <div class="cta">
         <a class="btn" href="#phone">Montarlo en un teléfono</a>
         <a class="btn ghost" href="#computer">Montarlo en un ordenador</a>
         <a class="btn ghost" href="#standalone">ESP32-S3 independiente</a>
       </div>
-      <p class="status">Versiones actuales: puente Android 0.6.0, puente Python 0.7.0 (ambos en versión preliminar) y un firmware experimental independiente para ESP32-S3.</p>
+      <p class="status">Versiones actuales: puente Android 0.7.0, puente Python 0.8.0 (ambos en versión preliminar) y un firmware experimental independiente para ESP32-S3.</p>
     </div>
   </div>
 </section>
@@ -85,26 +84,22 @@
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Devuelve las respuestas</h3><p>Cuando la app del propietario confirma un informe, el puente que lo oyó envía la confirmación de vuelta con cero saltos, así que ningún repetidor la reenvía. Para un localizador a uno o dos repetidores de distancia, responde por ese camino corto. Los comandos esperan en un buzón de Nostr y salen cuando el localizador escucha.</p></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Comprueba lo que envía</h3><p>Solo envía comandos firmados con la clave a la que apunta el propio informe del localizador, así que un desconocido no puede usar tu puente para hablar con el localizador de otra persona. Mantiene sus propios límites de tiempo de aire. Cuando varios puentes oyen el mismo informe, responde uno solo: antes de enviar, cada uno escucha un momento en el aire por si ya sale la misma respuesta.</p></li>
     </ul>
-  </div>
-</section>
-
-<section id="why">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Por qué operar uno</h2></div>
-    <p class="sec-intro">Casi todo el tiempo un localizador no envía nada que los repetidores transporten. Su informe es un saludo discreto de cero saltos que solo oyen las radios al alcance. Cuando hay un puente o el nodo del propietario al alcance, la confirmación vuelve por el mismo camino y el localizador vuelve a dormir. El localizador inunda la malla con un informe a través de los repetidores solo cuando nadie lo confirmó, y eso debe seguir siendo un recurso de reserva poco frecuente.</p>
-    <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Menos inundaciones</h3><p>Cada puente es un sitio más donde un localizador recibe su respuesta sin inundar. Cuantos más puentes haya, menos tráfico ponen los localizadores en la malla comunitaria que comparte todo el mundo en MeshCore.</p></div></li>
+    <div class="testing" id="why">
+      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Por qué operar uno</h3></div>
+      <ul class="feat">
+        <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Una malla más tranquila</h3><p>Cada puente es un sitio más donde un localizador recibe su respuesta sin tener que mandar el informe más lejos por los repetidores. Cuantos más puentes haya, menos tráfico ponen los localizadores en la malla comunitaria que comparte todo el mundo en MeshCore.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Los localizadores se pueden encontrar</h3><p>Por Nostr, la app solo oye un localizador donde algún puente lo oye. Un puente en tu ciudad significa que los localizadores de tu ciudad llegan a sus propietarios, estén donde estén.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Sin nada a lo que apuntarse</h3><p>No hay cuenta que crear. El puente no guarda las claves de ningún localizador y no descifra nada. Su única identidad es una clave de puente que se genera él mismo, usada para anunciarse en Nostr y para acordar con otros puentes quién envía.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Cualquiera puede operar uno</h3><p>Ninguna empresa opera los puentes. Se anuncian en Nostr, y la app dirige los comandos a los que oyeron a un localizador. Si tienes un nodo MeshCore y un teléfono u ordenador que se quede encendido, puedes añadir uno.</p></div></li>
-    </ul>
+      </ul>
+    </div>
   </div>
 </section>
 
 <section id="setup" class="tint">
   <div class="wrap">
     <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Elige una configuración</h2></div>
-    <p class="sec-intro">Las tres siguen las mismas reglas de puente. Un teléfono es más rápido de montar. En un ordenador el puente corre como servicio, vigila la radio y se reinicia tras un fallo. Una placa ESP32-S3 independiente no necesita ordenador anfitrión ni teléfono, y por ahora es experimental.</p>
+    <p class="sec-intro">Los tres siguen las mismas reglas de puente. Un teléfono se configura más rápido. En un ordenador el puente funciona como un servicio que se reinicia solo tras un fallo. Una placa ESP32-S3 independiente no necesita ordenador anfitrión ni teléfono y por ahora es experimental.</p>
     <div class="hw three">
       <article>
         <span class="role">Opción A</span>
@@ -182,7 +177,7 @@ sf = 7
 bw_hz = 62500
 cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div><ul class="plain"><li><code>regions</code> lista los scopes de inundación que sirve el puente, el más estrecho primero: tu kraj y los vecinos, la macrorregión si el país la tiene, y el país. En Eslovaquia los scopes de kraj son <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), y el del país es <code>sk</code>. En Chequia son <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> y <code>cz-msk</code>, y el del país es <code>cz</code>. Incluye tu propio kraj, los vecinos de los que oyes localizadores, tu macrorregión y el país. El puente los lista en su anuncio y responde a un informe en el scope de ese informe.</li><li><code>[airtime]</code> tiene que coincidir con el preset del nodo. El ejemplo es SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. Con <code>local_api</code> el puente lee el preset del nodo y avisa cuando la configuración difiere.</li><li><code>[relays]</code>: los valores por defecto son los mismos relays que usan la app y el puente Android.</li></ul></li>
         <li><h3>Ejecútalo una vez a mano</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div><p>Mira el registro durante uno o dos minutos (lo que debes buscar está <a href="#check">más abajo</a>) y luego páralo con Ctrl-C.</p></li>
-        <li><h3>Ejecútalo como servicio</h3><p><code>host/deploy/</code> tiene dos plantillas; nada las instala por ti. La unidad de systemd reinicia el puente 30&nbsp;s después de un fallo y nunca se rinde. En Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
+        <li><h3>Ejecútalo como servicio</h3><p><code>host/deploy/</code> tiene dos plantillas; nada las instala por ti. La unidad de systemd reinicia el puente tras un fallo y nunca se rinde. En Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
 # check the uv path in ExecStart against: command -v uv
 systemctl --user daemon-reload
@@ -210,13 +205,18 @@ uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in br
       <p>Esta opción experimental ejecuta el puente directamente en una placa LoRa ESP32-S3 + SX1262 con el rol <code>nostr_bridge</code> de <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. No hace falta Raspberry Pi, servidor ni teléfono: alimenta la placa por USB y dale Wi-Fi.</p>
       <ul class="plain"><li><b>Placas compatibles.</b> Heltec WiFi LoRa 32 V4.3 (con 2&nbsp;MB de PSRAM), Heltec WiFi LoRa 32 V3 y Heltec Wireless Stick Lite V3.</li><li><b>Wi-Fi y Nostr directos.</b> Se conecta directamente a tu Wi-Fi y a relays de Nostr por <code>wss://</code>, sin anfitrión companion ni teléfono en medio.</li><li><b>Qué pasa por el puente.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) y <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
       <ol class="steps">
-        <li><h3>Compila y graba el firmware</h3><div class="code"><pre><code># Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+        <li><h3>Graba el firmware</h3><div class="code"><pre><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+pip install esptool
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v43.bin
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v3.bin
+
+# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
 west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
 west flash -d build-esp-bridge
 
 # Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
 west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div><p>Compila la imagen <code>nostr_bridge</code> de ZephCore con <code>west</code> y grábala por USB. Usa el destino V4.3 para la placa con 2&nbsp;MB de PSRAM, o el destino V3 para Heltec WiFi LoRa 32 V3 y Wireless Stick Lite V3.</p></li>
+west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div><p>Descarga la imagen del puente para tu placa desde la <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">última versión</a> y grábala por USB con <code>esptool</code>: el archivo <code>heltec_wifi_lora32_v43</code> para la V4.3, el archivo <code>heltec_wifi_lora32_v3</code> para la Heltec WiFi LoRa 32 V3 y la Wireless Stick Lite V3. Si prefieres compilarla tú, los comandos de <code>west</code> están más abajo.</p></li>
         <li><h3>Configura Wi-Fi, preset y regiones por USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
@@ -239,8 +239,8 @@ connected wss://relay.primal.net
 bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div>
-      <ul class="plain"><li><b>La radio.</b> <code>companion ready, channels</code> con <code>#libretag</code> en la lista. Con la Local API ves en su lugar el preset y las regiones encontradas en el catálogo del nodo.</li><li><b>Los relays.</b> <code>connected wss://…</code> para cada uno.</li><li><b>El anuncio.</b> <code>announcement … accepted by N relay(s)</code>. Es un evento de Nostr (kind 38244) firmado con la clave del puente, con tus regiones y el estado de la radio. El puente lo envía al arrancar, cada hora y en cuanto la radio se cae o vuelve. La app lo lee para decirle a un propietario que el puente cercano a su localizador está desconectado, antes de dar una alarma.</li><li><b>Avisos que conviene leer.</b> <code>the node runs SF… but [airtime] says …</code> significa que la configuración no coincide con el preset del nodo. <code>radio down (…)</code> significa que el puente perdió el nodo. Sigue funcionando, lo dice en su anuncio e intenta recuperar el nodo.</li></ul>
-      <p>Cada hora el puente escribe un latido: lo que oyó y publicó, el tiempo de aire usado y el estado de la radio. Esto lo imprime y sale con 1 cuando tiene más de dos horas, así que un cron job puede avisarte:</p>
+      <ul class="plain"><li><b>La radio.</b> <code>companion ready, channels</code> con <code>#libretag</code> en la lista. Con la Local API ves en su lugar el preset y las regiones encontradas en el catálogo del nodo.</li><li><b>Los relays.</b> <code>connected wss://…</code> para cada uno.</li><li><b>El anuncio.</b> <code>announcement … accepted by N relay(s)</code>. Es un evento de Nostr (kind 38244) firmado con la clave del puente, con tus regiones y el estado de la radio. El puente lo envía al arrancar, de forma periódica y en cuanto la radio se cae o vuelve. La app lo lee para decirle a un propietario que el puente cercano a su localizador está desconectado, antes de dar una alarma.</li><li><b>Avisos que conviene leer.</b> <code>the node runs SF… but [airtime] says …</code> significa que la configuración no coincide con el preset del nodo. <code>radio down (…)</code> significa que el puente perdió el nodo. Sigue funcionando, lo dice en su anuncio e intenta recuperar el nodo.</li></ul>
+      <p>El puente escribe un latido periódico: lo que oyó y publicó, el tiempo de aire usado y el estado de la radio. Esto lo imprime y sale con 1 cuando está desactualizado, así que un cron job puede avisarte:</p>
       <div class="code"><pre><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copiado">Copiar</button></div>
       <p class="note">En Android, la app del puente muestra lo mismo en su pantalla principal: estado de MeshCore Hub y de los relays, estadísticas y una lista de actividad. En una placa ESP32-S3 independiente, conéctala por USB y ejecuta <code>uv run nostrmesh hw status</code>.</p>
     </div>
@@ -312,7 +312,7 @@ Rules:
    macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
    In the service log, look for the same lines as in step 7.
 
-9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
     </div>
     <p class="more">La referencia completa del puente, con todos los ajustes y el formato de transmisión, está en <a href="https://github.com/jooray/libretag/blob/main/docs/nostr-mesh-bridge.md" rel="noopener" target="_blank">docs/nostr-mesh-bridge.md</a>.</p>
   </div>
@@ -326,6 +326,6 @@ Rules:
     <div class="row"><span>Hardware abierto, firmware abierto, protocolo abierto.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=es&amp;ref=web" rel="noopener" target="_blank">Apoya el proyecto</a><a href="../../bridge/" hreflang="en" lang="en">English</a><a href="../../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../../cs/bridge/" hreflang="cs" lang="cs">Čeština</a><a href="../../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../../nl/bridge/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
-<script src="../../main.js?v=2" defer></script>
+<script src="../../main.js?v=3" defer></script>
 </body>
 </html>

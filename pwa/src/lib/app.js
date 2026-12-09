@@ -79,6 +79,7 @@ export class App {
     this._needSync = new Set();
     this._syncP = null;
     this._globalSub = null;
+    this.queryWaitMs = 8000; // how long a relay has for its EOSE in a catch-up
     this.queryMode = 'all';      // 'all': fetch every kind 4243 and match here; 'y': per-tag #y windows (fallback)
     this._saveTimer = null;
     this._claimSub = null;
@@ -692,16 +693,28 @@ export class App {
     if (this.queryMode === 'all') {
       const now = nowS();
       const since = Math.min(...tags.map((t) => (t.syncedTo ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
-      const r = await fetchAllReports(this.pool, this.relays, Math.max(since, now - SYNC_BACK_S), { max: FETCH_ALL_MAX, page: FETCH_PAGE });
+      const r = await fetchAllReports(this.pool, this.relays, Math.max(since, now - SYNC_BACK_S), { max: FETCH_ALL_MAX, page: FETCH_PAGE, maxWait: this.queryWaitMs });
+      if (r.stale.length) this._dropStale(r.stale);
       if (!r.overflow) {
         await this._matchAll(tags, r.events);
-        for (const t of tags) t.syncedTo = now;
+        // only a fetch some relay answered in full covers the range: otherwise the next catch-up asks again
+        if (r.answered) for (const t of tags) t.syncedTo = now;
         this.persist();
         return;
       }
       this.queryMode = 'y';
     }
     for (const t of tags) await this._syncTagByY(t);
+  }
+
+  /**
+   * Relays that count as connected but did not answer: their socket is dead (the computer slept). Close
+   * them so the next query connects anew, and renew the live subscriptions that ran over them.
+   */
+  _dropStale(urls) {
+    try { this.pool.close(urls); } catch { /* gone already */ }
+    this._globalSub?.close(); this._globalSub = null;
+    for (const t of this.tags) this._closeSub(t);
   }
 
   /** Match a batch of relay events against tags locally; stale tags search further (resync in blocks). */
@@ -803,7 +816,8 @@ export class App {
       if (this._globalSub) return;
       this._globalSub = this.pool.subscribeMany(this.relays, { kinds: [NOSTR_REPORT_KIND], since: nowS() - 120 }, {
         onevent: async (ev) => {
-          for (const t of this.tags) if (this.firstSyncDone.has(t.id) && await this._onEvent(t, ev, true)) { t.syncedTo = nowS(); break; }
+          // no sync mark here: a live report says nothing about the ones a missed catch-up did not fetch
+          for (const t of this.tags) if (this.firstSyncDone.has(t.id) && await this._onEvent(t, ev, true)) break;
         },
       });
       return;

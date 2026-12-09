@@ -48,26 +48,36 @@ describe('resync past the window, in blocks', () => {
 });
 
 /** A pool whose relays hold given events and answer filters like a relay (since, until, limit, #y). */
-function fakePool(byRelay) {
+function fakePool(byRelay, { dead = [] } = {}) {
   const filters = [];
+  const answer = (r, f) => {
+    let evs = (byRelay[r] ?? []).filter((e) => f.kinds.includes(e.kind) && (f.since == null || e.created_at >= f.since)
+      && (f.until == null || e.created_at <= f.until) && (!f['#y'] || e.tags.some((t) => t[0] === 'y' && f['#y'].includes(t[1]))));
+    evs = evs.sort((a, b) => b.created_at - a.created_at);
+    if (f.limit) evs = evs.slice(0, f.limit);
+    return evs;
+  };
+  const closed = [];
   return {
     filters,
+    closed,
     querySync: async (relays, f) => {
       filters.push(f);
-      const out = [];
-      for (const r of relays) {
-        let evs = (byRelay[r] ?? []).filter((e) => f.kinds.includes(e.kind) && (f.since == null || e.created_at >= f.since)
-          && (f.until == null || e.created_at <= f.until) && (!f['#y'] || e.tags.some((t) => t[0] === 'y' && f['#y'].includes(t[1]))));
-        evs = evs.sort((a, b) => b.created_at - a.created_at);
-        if (f.limit) evs = evs.slice(0, f.limit);
-        out.push(...evs);
-      }
-      return out;
+      return relays.flatMap((r) => (dead.includes(r) ? [] : answer(r, f)));
     },
+    // a dead relay counts as connected and never says EOSE (a socket the sleeping computer left behind)
+    ensureRelay: async (url) => ({
+      connected: true,
+      subscribe: ([f], p) => {
+        filters.push(f);
+        if (!dead.includes(url)) setTimeout(() => { for (const e of answer(url, f)) p.onevent(e); p.oneose(); }, 0);
+        return { close() {} };
+      },
+    }),
     subscribeMany: (_r, f) => { filters.push(f); return { close() {} }; },
     publish: () => [Promise.resolve('ok')],
     listConnectionStatus: () => new Map(),
-    close() {},
+    close(urls) { closed.push(...urls); },
   };
 }
 
@@ -86,6 +96,34 @@ describe('fetching every report since the last sync', () => {
     const a = Array.from({ length: 300 }, (_, i) => ({ id: 'a' + i, kind: 4243, created_at: 1000 + i, tags: [], content: '' }));
     const r = await fetchAllReports(fakePool({ 'wss://a': a }), ['wss://a'], 1000, { page: 100, max: 250 });
     expect(r.overflow).toBe(true);
+  });
+});
+
+describe('a relay that does not answer', () => {
+  it('is not an answer: fetch says not answered and names the stale relay', async () => {
+    const a = [{ id: 'a1', kind: 4243, created_at: 1500, tags: [], content: '' }];
+    const r = await fetchAllReports(fakePool({ 'wss://a': a }, { dead: ['wss://a'] }), ['wss://a'], 1000, { maxWait: 50 });
+    expect(r.answered).toBe(false);
+    expect(r.stale).toEqual(['wss://a']);
+    const r2 = await fetchAllReports(fakePool({ 'wss://a': a, 'wss://b': [] }, { dead: ['wss://b'] }), ['wss://a', 'wss://b'], 1000, { maxWait: 50 });
+    expect(r2.answered).toBe(true);
+    expect(r2.events).toHaveLength(1);
+  });
+  it('keeps the sync mark, so the next catch-up asks for the same range again', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const app = new App();
+    app.pool = fakePool({ 'wss://a': [] }, { dead: ['wss://a'] });
+    app.relays = ['wss://a'];
+    const { tag, chain: c } = makeTag({ k0: V.k0, name: 'T', type: 'thing' }, []);
+    const rec = { ...tag, chain: c, positions: [], lastN: 9, pending: null, zones: [], extra: {}, syncedTo: now - 3600 };
+    app.tags.push(rec);
+    app.queryWaitMs = 50;
+    await app.syncTag(rec);
+    expect(rec.syncedTo).toBe(now - 3600);
+    expect(app.pool.closed).toEqual(['wss://a']);
+    app.pool = fakePool({ 'wss://a': [] });
+    await app.syncTag(rec);
+    expect(rec.syncedTo).toBeGreaterThanOrEqual(now);
   });
 });
 

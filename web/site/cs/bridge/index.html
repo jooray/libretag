@@ -35,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-cs.png">
 <link rel="preload" href="../../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../../style.css?v=2">
+<link rel="stylesheet" href="../../style.css?v=3">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -45,7 +45,6 @@
     <a class="logo" href="../"><img src="../../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
     <nav aria-label="Hlavní navigace">
       <a href="#what">Co dělá</a>
-      <a href="#why">Proč</a>
       <a href="#phone">Telefon</a>
       <a href="#computer">Počítač</a>
       <a href="#standalone">ESP32-S3</a>
@@ -65,13 +64,13 @@
     <div>
       <p class="crumb"><a href="../">Zpět na LibreTag</a></p>
       <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h1>Provozuj vlastní most</h1></div>
-      <p class="lede">Most je rádiový uzel MeshCore a&nbsp;malý program, nebo samostatná deska ESP32-S3, která zvládne obojí. Přenáší hlášení LibreTagu z&nbsp;mesh sítě na relaye Nostr a&nbsp;potvrzení a&nbsp;příkazy majitele vrací lokátoru. Může ho provozovat kdokoli a&nbsp;každý další most znamená méně plošných rozeslání v&nbsp;komunitní síti.</p>
+      <p class="lede">Most je rádiový uzel MeshCore a&nbsp;malý program, nebo samostatná deska ESP32-S3, která zvládne obojí. Přenáší hlášení LibreTagu z&nbsp;mesh sítě na relaye Nostru a&nbsp;potvrzení a&nbsp;příkazy majitele vrací lokátoru. Provozovat ho může kdokoli a&nbsp;každý další most dělá síť odolnější a&nbsp;komunitní mesh tišší.</p>
       <div class="cta">
         <a class="btn" href="#phone">Nastavit na telefonu</a>
         <a class="btn ghost" href="#computer">Nastavit na počítači</a>
         <a class="btn ghost" href="#standalone">Samostatné ESP32-S3</a>
       </div>
-      <p class="status">Aktuální verze: most pro Android 0.6.0, most v&nbsp;Pythonu 0.7.0 (obě zatím ukázkové) a&nbsp;experimentální firmware pro samostatné ESP32-S3.</p>
+      <p class="status">Aktuální verze: most pro Android 0.7.0, most v&nbsp;Pythonu 0.8.0 (obě zatím ukázkové) a&nbsp;experimentální firmware pro samostatné ESP32-S3.</p>
     </div>
   </div>
 </section>
@@ -85,26 +84,22 @@
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Vrací odpovědi</h3><p>Když aplikace majitele hlášení potvrdí, most, který ho slyšel, pošle potvrzení zpátky bez skoků, takže ho žádný repeater neposílá dál. Lokátoru, který je jeden nebo dva repeatery daleko, odpoví po té krátké cestě. Příkazy čekají ve schránce na Nostru a&nbsp;odejdou, když lokátor poslouchá.</p></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Kontroluje, co posílá</h3><p>Posílá jen příkazy podepsané klíčem, na který odkazuje hlášení samotného lokátoru, takže přes tvůj most nemůže cizí člověk mluvit s&nbsp;cizím lokátorem. Drží si vlastní limity vysílacího času. Když stejné hlášení slyší víc mostů, odpoví jeden z&nbsp;nich: každý před odesláním krátce poslouchá, jestli stejnou odpověď už nevysílá někdo jiný.</p></li>
     </ul>
-  </div>
-</section>
-
-<section id="why">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Proč ho provozovat</h2></div>
-    <p class="sec-intro">Lokátor většinu času nevysílá nic, co by repeatery přenášely. Hlášení je tichý pozdrav bez skoků, který slyší jen rádia v&nbsp;dosahu. Když je v&nbsp;dosahu most nebo uzel majitele, potvrzení se vrátí stejnou cestou a&nbsp;lokátor zase usne. Přes repeatery lokátor hlášení rozesílá, jen když ho nikdo nepotvrdil, a&nbsp;to má zůstat vzácná záložní cesta.</p>
-    <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Méně plošných rozeslání</h3><p>Každý most je další místo, kde lokátor dostane odpověď bez plošného rozeslání. Čím víc je mostů, tím méně provozu lokátory přidávají do komunitní mesh sítě, kterou sdílejí všichni na MeshCore.</p></div></li>
+    <div class="testing" id="why">
+      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Proč ho provozovat</h3></div>
+      <ul class="feat">
+        <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Tišší mesh</h3><p>Každý most je další místo, kde lokátor dostane odpověď, aniž by hlášení posílal dál přes repeatery. Čím víc mostů, tím méně provozu lokátory kladou na komunitní mesh, který sdílí každý uživatel MeshCore.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Lokátory se dají najít</h3><p>Přes Nostr aplikace slyší lokátor jen tam, kde ho slyší nějaký most. Most ve tvém městě znamená, že lokátory z&nbsp;tvého města se dostanou k&nbsp;majitelům, ať jsou kdekoli.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Bez registrace</h3><p>Nezakládáš si žádný účet. Most nedrží klíče žádného lokátoru a&nbsp;nic nedešifruje. Jeho jedinou identitou je klíč mostu, který si vytvoří sám. Ohlašuje jím sebe na Nostru a&nbsp;domlouvá se jím s&nbsp;ostatními mosty, kdo odpoví.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Může ho mít kdokoli</h3><p>Mosty nespravuje žádná firma. Ohlašují se na Nostru a&nbsp;aplikace adresuje příkazy těm, které lokátor slyšely. Pokud máš uzel MeshCore a&nbsp;telefon nebo počítač, který zůstává zapnutý, můžeš přidat další.</p></div></li>
-    </ul>
+      </ul>
+    </div>
   </div>
 </section>
 
 <section id="setup" class="tint">
   <div class="wrap">
     <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Vyber si způsob</h2></div>
-    <p class="sec-intro">Všechny tři fungují podle stejných pravidel mostu. Telefon se nastaví rychleji. Na počítači běží most jako služba, hlídá rádio a&nbsp;po poruše se sám restartuje. Samostatná deska ESP32-S3 nepotřebuje počítač ani telefon a&nbsp;zatím je experimentální.</p>
+    <p class="sec-intro">Všechny tři se řídí stejnými pravidly mostů. Telefon se nastaví rychleji. Na počítači běží most jako služba, která se po poruše sama restartuje. Samostatná deska ESP32-S3 nepotřebuje počítač ani telefon a&nbsp;zatím je experimentální.</p>
     <div class="hw three">
       <article>
         <span class="role">Možnost A</span>
@@ -182,7 +177,7 @@ sf = 7
 bw_hz = 62500
 cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div><ul class="plain"><li><code>regions</code> uvádí oblasti rozeslání, které most obsluhuje, od nejužší: nejdřív kraj a&nbsp;sousední kraje, pak makroregion (pokud jej země má), nakonec zemi. Na Slovensku jsou kraje <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (oblast <code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>) a&nbsp;země je <code>sk</code>. V Česku jsou to <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> a <code>cz-msk</code> a&nbsp;země je <code>cz</code>. Uveď svůj kraj, sousední, ze kterých slyšíš lokátory, oblast a&nbsp;zemi. Most je uvádí ve svém ohlášení a&nbsp;na hlášení odpovídá v&nbsp;jeho oblasti.</li><li><code>[airtime]</code> se musí shodovat s&nbsp;presetem uzlu. Příklad má SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. S <code>local_api</code> si most preset přečte z&nbsp;uzlu a&nbsp;upozorní, když se konfigurace liší.</li><li><code>[relays]</code>: výchozí jsou stejné relaye, které používá aplikace a&nbsp;most pro Android.</li></ul></li>
         <li><h3>Spusť ho jednou ručně</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div><p>Sleduj log minutu nebo dvě (co hledat, je <a href="#check">níže</a>) a&nbsp;pak ho zastav přes Ctrl-C.</p></li>
-        <li><h3>Spusť ho jako službu</h3><p><code>host/deploy/</code> obsahuje dvě šablony. Nic je za tebe nenainstaluje. Jednotka systemd restartuje most 30&nbsp;s po poruše a&nbsp;nikdy to nevzdá. Na Linuxu:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
+        <li><h3>Spusť ho jako službu</h3><p><code>host/deploy/</code> obsahuje dvě šablony. Nic je za tebe nenainstaluje. Jednotka systemd po poruše most restartuje a&nbsp;nikdy to nevzdá. Na Linuxu:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
 # check the uv path in ExecStart against: command -v uv
 systemctl --user daemon-reload
@@ -210,13 +205,18 @@ uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in br
       <p>Tato experimentální možnost spouští most přímo na desce ESP32-S3 + SX1262 LoRa s&nbsp;rolí <code>nostr_bridge</code> ze <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. Raspberry Pi, server ani telefon není potřeba: desku stačí napájet přes USB a&nbsp;připojit na Wi-Fi.</p>
       <ul class="plain"><li><b>Podporované desky.</b> Heltec WiFi LoRa 32 V4.3 (s 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 a&nbsp;Heltec Wireless Stick Lite V3.</li><li><b>Přímo na Wi-Fi a&nbsp;Nostr.</b> Připojuje se přímo na Wi-Fi a&nbsp;k&nbsp;relayím Nostr přes <code>wss://</code>, bez počítače nebo telefonu mezi nimi.</li><li><b>Co přemosťuje.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) a <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
       <ol class="steps">
-        <li><h3>Sestav a&nbsp;nahraj firmware</h3><div class="code"><pre><code># Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+        <li><h3>Nahraj firmware</h3><div class="code"><pre><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+pip install esptool
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v43.bin
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v3.bin
+
+# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
 west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
 west flash -d build-esp-bridge
 
 # Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
 west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div><p>Sestav obraz ZephCore s&nbsp;rolí <code>nostr_bridge</code> přes <code>west</code> a&nbsp;nahraj ho přes USB. Pro desku s&nbsp;2&nbsp;MB PSRAM vyber cíl V4.3, pro Heltec WiFi LoRa 32 V3 a&nbsp;Wireless Stick Lite V3 cíl V3.</p></li>
+west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div><p>Stáhni obraz mostu pro svou desku z&nbsp;<a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">posledního vydání</a> a&nbsp;nahraj ho přes USB nástrojem <code>esptool</code>: soubor <code>heltec_wifi_lora32_v43</code> pro V4.3, soubor <code>heltec_wifi_lora32_v3</code> pro Heltec WiFi LoRa 32 V3 a&nbsp;Wireless Stick Lite V3. Pokud si ho chceš sestavit sám, příkazy pro <code>west</code> jsou níže.</p></li>
         <li><h3>Nastav Wi-Fi, preset a&nbsp;oblasti přes USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
@@ -239,8 +239,8 @@ connected wss://relay.primal.net
 bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div>
-      <ul class="plain"><li><b>Rádio.</b> <code>companion ready, channels</code> a&nbsp;v&nbsp;seznamu <code>#libretag</code>. S Local API uvidíš místo toho preset a&nbsp;oblasti nalezené v&nbsp;katalogu uzlu.</li><li><b>Relaye.</b> <code>connected wss://…</code> pro každý z&nbsp;nich.</li><li><b>Ohlášení.</b> <code>announcement … accepted by N relay(s)</code>. Je to událost Nostr (kind 38244) podepsaná klíčem mostu, s&nbsp;oblastmi a&nbsp;stavem rádia. Most ji pošle při startu, každou hodinu a&nbsp;hned, jakmile rádio vypadne nebo se vrátí. Aplikace z&nbsp;ní zjistí, že most blízko lokátoru je offline, a&nbsp;řekne to majiteli dřív, než spustí alarm.</li><li><b>Varování, která stojí za přečtení.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurace nesedí s&nbsp;presetem uzlu. <code>radio down (…)</code> znamená, že most uzel ztratil. Běží dál, napíše to ve svém ohlášení a&nbsp;snaží se uzel obnovit.</li></ul>
-      <p>Most každou hodinu zapíše kontrolní záznam: co slyšel a&nbsp;publikoval, použitý vysílací čas a&nbsp;stav rádia. Tento příkaz ho vypíše a&nbsp;skončí s&nbsp;kódem 1, když je starší než dvě hodiny, takže tě může upozornit úloha v&nbsp;cronu:</p>
+      <ul class="plain"><li><b>Rádio.</b> <code>companion ready, channels</code> a&nbsp;v&nbsp;seznamu <code>#libretag</code>. S Local API uvidíš místo toho preset a&nbsp;oblasti nalezené v&nbsp;katalogu uzlu.</li><li><b>Relaye.</b> <code>connected wss://…</code> pro každý z&nbsp;nich.</li><li><b>Ohlášení.</b> <code>announcement … accepted by N relay(s)</code>. Je to událost Nostr (kind 38244) podepsaná klíčem mostu, s&nbsp;oblastmi a&nbsp;stavem rádia. Most ji pošle při startu, pravidelně a&nbsp;hned, jakmile rádio vypadne nebo se vrátí. Aplikace z&nbsp;ní zjistí, že most blízko lokátoru je offline, a&nbsp;řekne to majiteli dřív, než spustí alarm.</li><li><b>Varování, která stojí za přečtení.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurace nesedí s&nbsp;presetem uzlu. <code>radio down (…)</code> znamená, že most uzel ztratil. Běží dál, napíše to ve svém ohlášení a&nbsp;snaží se uzel obnovit.</li></ul>
+      <p>Most pravidelně zapisuje kontrolní záznam: co slyšel a&nbsp;publikoval, použitý vysílací čas a&nbsp;stav rádia. Tento příkaz ho vypíše a&nbsp;skončí s&nbsp;kódem 1, když je záznam zastaralý, takže tě může upozornit úloha v&nbsp;cronu:</p>
       <div class="code"><pre><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Zkopírováno">Kopírovat</button></div>
       <p class="note">Na Androidu ukazuje aplikace mostu totéž na hlavní obrazovce: stav MeshCore Hub a&nbsp;relayí, statistiky a&nbsp;seznam událostí. Na samostatné desce ESP32-S3 ji připoj přes USB a&nbsp;spusť <code>uv run nostrmesh hw status</code>.</p>
     </div>
@@ -312,7 +312,7 @@ Rules:
    macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
    In the service log, look for the same lines as in step 7.
 
-9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
     </div>
     <p class="more">Úplný popis mostu, se všemi nastaveními a&nbsp;formátem zpráv, je v&nbsp;<a href="https://github.com/jooray/libretag/blob/main/docs/nostr-mesh-bridge.md" rel="noopener" target="_blank">docs/nostr-mesh-bridge.md</a>.</p>
   </div>
@@ -326,6 +326,6 @@ Rules:
     <div class="row"><span>Otevřený hardware, otevřený firmware, otevřený protokol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=cs&amp;ref=web" rel="noopener" target="_blank">Podpořit projekt</a><a href="../../bridge/" hreflang="en" lang="en">English</a><a href="../../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../../es/bridge/" hreflang="es" lang="es">Español</a><a href="../../nl/bridge/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
-<script src="../../main.js?v=2" defer></script>
+<script src="../../main.js?v=3" defer></script>
 </body>
 </html>

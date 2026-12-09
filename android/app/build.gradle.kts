@@ -33,8 +33,17 @@ val dfuZips: Map<String, File> = dfuBoards.associateWith { File(dfuDir, "libreta
 val dfuPackages: String = dfuZips.entries.joinToString(";") { (board, zip) ->
     "$board:" + MessageDigest.getInstance("SHA-256").digest(zip.readBytes()).joinToString("") { "%02x".format(it) } + ":" + dfuVersionOf(zip)
 }
+// ESP32 boards (Heltec): the merged flash image written at 0x0 by the app's ROM loader client
+// (usb/esp/EspLoader.kt). dist/libretag-tracker-<board>.bin, the version is firmware/VERSION.
+val espBoards = listOf("heltec_wifi_lora32_v3")
+val espImages: Map<String, File> = espBoards.associateWith { File(dfuDir, "libretag-tracker-$it.bin") }.filterValues { it.isFile }
+val firmwareVersion = File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"
+val espPackages: String = espImages.entries.joinToString(";") { (board, bin) ->
+    "$board:" + MessageDigest.getInstance("SHA-256").digest(bin.readBytes()).joinToString("") { "%02x".format(it) } + ":" + firmwareVersion
+}
 val bundleDfuFirmware = tasks.register<Sync>("bundleDfuFirmware") {
     dfuZips.forEach { (board, zip) -> from(zip) { rename { "tracker-dfu-$board.zip" } } }
+    espImages.forEach { (board, bin) -> from(bin) { rename { "tracker-esp-$board.bin" } } }
     into(dfuAssetsDir.map { it.dir("firmware") })
 }
 
@@ -46,10 +55,11 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 60
-        versionName = "0.17.0"
+        versionCode = 61
+        versionName = "0.17.1"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
+        buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")
         buildConfigField("String", "FIRMWARE_LATEST", "\"${File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"}\"")
     }
 

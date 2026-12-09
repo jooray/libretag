@@ -62,7 +62,12 @@ bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)""",
     "code_status": """uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml""",
-    "code_esp_flash": """# Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+    "code_esp_flash": """# Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+pip install esptool
+esptool --chip esp32s3 -p <port> write-flash 0x0 libretag-bridge-<version>-heltec_wifi_lora32_v43.bin
+esptool --chip esp32s3 -p <port> write-flash 0x0 libretag-bridge-<version>-heltec_wifi_lora32_v3.bin
+
+# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
 west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
 west flash -d build-esp-bridge
 
@@ -113,7 +118,7 @@ Rules:
    macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
    In the service log, look for the same lines as in step 7.
 
-9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues."""
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues."""
 
 A = 'rel="noopener" target="_blank"'
 
@@ -131,11 +136,11 @@ B["en"] = {
     "b_back": "Back to LibreTag",
 
     "b_h1": "Run your own bridge",
-    "b_lede": "A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and each new bridge means fewer floods on the community mesh.",
+    "b_lede": "A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and every new bridge makes the network sturdier and the shared mesh quieter.",
     "b_cta_phone": "Set up on a phone",
     "b_cta_pc": "Set up on a computer",
     "b_cta_esp": "Standalone ESP32-S3",
-    "b_status": "Current versions: Android bridge 0.6.0, Python bridge 0.7.0 (both previews), and an experimental standalone ESP32-S3 firmware.",
+    "b_status": "Current versions: Android bridge 0.7.0, Python bridge 0.8.0 (both previews), and an experimental standalone ESP32-S3 firmware.",
 
     "b_what_h": "What a bridge does",
     "b_what_p": "It sits between the MeshCore LoRa mesh and the Nostr relays on the internet, and it passes traffic both ways.",
@@ -149,14 +154,14 @@ B["en"] = {
     "b_why_h": "Why run one",
     "b_why_p": "Most of the time a tag sends nothing that repeaters carry. Its report is a quiet zero-hop hello that only radios in range hear. When a bridge or the owner's own node is in range, the confirmation comes back the same way and the tag goes back to sleep. The tag floods a report through the repeaters only when nobody confirmed it, and that is meant to stay the rare fallback.",
     "b_why": [
-        ("Fewer floods", "Every bridge is one more place where a tag gets its answer without a flood. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares."),
+        ("A quieter mesh", "Every bridge is one more place where a tag gets its answer without sending the report further through the repeaters. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares."),
         ("Tags can be found", "Over Nostr the app hears a tag only where some bridge hears it. A bridge in your town means the tags in your town reach their owners, wherever the owners are."),
         ("Nothing to sign up for", "There is no account to create. The bridge holds no tag's keys and decrypts nothing. Its only identity is a bridge key it makes for itself, used to announce itself on Nostr and to agree with other bridges on who sends."),
         ("Anyone can run one", "No company runs the bridges. They announce themselves on Nostr, and the app addresses commands to the ones that heard a tag. If you have a MeshCore node and a phone or computer that stays on, you can add one."),
     ],
 
     "b_need_h": "Pick a setup",
-    "b_need_p": "All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service, watches the radio and restarts after a failure. A standalone ESP32-S3 board needs no host computer or phone, and is currently experimental.",
+    "b_need_p": "All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service that restarts itself after a failure. A standalone ESP32-S3 board needs no host computer or phone and is still experimental.",
     "b_need_phone_role": "Option A",
     "b_need_phone_h": "Android phone",
     "b_need_phone_p": "A MeshCore companion node over Bluetooth, an Android phone that stays on near it, MeshCore Hub and the Nostr bridge app. The radio stays in MeshCore Hub, so you can keep chatting.",
@@ -203,7 +208,7 @@ B["en"] = {
     "b_pc_s5_h": "Run it once by hand",
     "b_pc_s5_p": "Watch the log for a minute or two (what to look for is <a href=\"#check\">below</a>), then stop it with Ctrl-C.",
     "b_pc_s6_h": "Run it as a service",
-    "b_pc_s6_p": "<code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge 30&nbsp;s after a failure and never gives up. On Linux:",
+    "b_pc_s6_p": "<code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge after a failure and never gives up. On Linux:",
     "b_pc_s6_mac": "On macOS, with launchd (it doesn't expand <code>~</code>, so write the full path):",
     "b_pc_adb_h": "Through MeshCore Hub on a phone",
     "b_pc_adb_p": "Plug the phone into the computer and forward the Local API port. MeshCore Hub asks whether to allow the bridge and shows a fingerprint; <code>nostrmesh pairing</code> prints the same one.",
@@ -213,19 +218,16 @@ B["en"] = {
     "b_esp_facts": "<li><b>Supported boards.</b> Heltec WiFi LoRa 32 V4.3 (with 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 and Heltec Wireless Stick Lite V3.</li>"
                    "<li><b>Direct Wi-Fi and Nostr.</b> Connects straight to your Wi-Fi and to Nostr relays over <code>wss://</code>, with no companion host or phone in between.</li>"
                    "<li><b>What it bridges.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) and <code>#nostr</code> (<code>dm4x.full</code>).</li>",
-    "b_esp_s1_h": "Build and flash the firmware",
-    "b_esp_s1_p": "Build the ZephCore <code>nostr_bridge</code> image with <code>west</code> and flash it over USB. Use the V4.3 target for the 2&nbsp;MB PSRAM board, or the V3 target for Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3.",
+    "b_esp_s1_h": "Flash the firmware",
+    "b_esp_s1_p": "Download the bridge image for your board from the <a href=\"https://github.com/jooray/libretag/releases/latest\" " + A + ">latest release</a> and write it over USB with <code>esptool</code>: the <code>heltec_wifi_lora32_v43</code> file for the V4.3, the <code>heltec_wifi_lora32_v3</code> file for the Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3. If you prefer to build it yourself, the <code>west</code> commands are below.",
     "b_esp_s2_h": "Configure Wi-Fi, preset and regions over USB",
     "b_esp_s2_p": "Configure the board once over USB serial with <code>nostrmesh hw</code> from <code>~/libre-tag/host</code>: scan for Wi-Fi networks, save your Wi-Fi credentials, set the radio preset and flood regions, then check the live status. After that, unplug it and power it from any USB charger.",
     "b_esp_note": "Status: experimental. Expect rougher edges and firmware updates while this role matures. USB-OTG setup directly from the LibreTag Android app is planned, so you won't need a computer for initial setup either.",
 
     "b_check_h": "Check that it works",
     "b_check_p": "When the bridge starts, its log should show the node, the relays and the announcement:",
-    "b_check_list": "<li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li>"
-                    "<li><b>The relays.</b> <code>connected wss://…</code> for each one.</li>"
-                    "<li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, every hour and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li>"
-                    "<li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li>",
-    "b_check_status": "Every hour the bridge writes a heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is more than two hours old, so a cron job can alert you:",
+    "b_check_list": "<li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li><li><b>The relays.</b> <code>connected wss://…</code> for each one.</li><li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, regularly and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li><li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li>",
+    "b_check_status": "The bridge writes a regular heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is stale, so a cron job can alert you:",
     "b_check_android": "On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list. On a standalone ESP32-S3 board, plug it into USB and run <code>uv run nostrmesh hw status</code>.",
 
     "b_tell_h": "Tell us you run one",
@@ -253,11 +255,11 @@ B["sk"] = {
     "b_back": "Späť na LibreTag",
 
     "b_h1": "Prevádzkuj vlastný most",
-    "b_lede": "Most je rádiový uzol MeshCore a malý program, alebo samostatná doska ESP32-S3, ktorá zvládne oboje. Prenáša hlásenia LibreTagu z mesh siete na relaye Nostru a potvrdenia a príkazy majiteľa vracia tagu. Môže ho prevádzkovať ktokoľvek a každý ďalší most znamená menej zaplavení komunitnej siete.",
+    "b_lede": "Most je rádiový uzol MeshCore a malý program, alebo samostatná doska ESP32-S3, ktorá zvládne oboje. Prenáša hlásenia LibreTagu z mesh siete na relaye Nostru a potvrdenia a príkazy majiteľa vracia tagu. Môže ho prevádzkovať ktokoľvek a každý ďalší most robí sieť odolnejšou a komunitný mesh tichším.",
     "b_cta_phone": "Nastaviť na telefóne",
     "b_cta_pc": "Nastaviť na počítači",
     "b_cta_esp": "Samostatné ESP32-S3",
-    "b_status": "Aktuálne verzie: most pre Android 0.6.0, most v Pythone 0.7.0 (obe zatiaľ ukážkové) a experimentálny firmvér pre samostatné ESP32-S3.",
+    "b_status": "Aktuálne verzie: most pre Android 0.7.0, most v Pythone 0.8.0 (obe zatiaľ ukážkové) a experimentálny firmvér pre samostatné ESP32-S3.",
 
     "b_what_h": "Čo most robí",
     "b_what_p": "Stojí medzi LoRa mesh sieťou MeshCore a relayami Nostru na internete a premáva medzi nimi oboma smermi.",
@@ -271,14 +273,14 @@ B["sk"] = {
     "b_why_h": "Prečo ho prevádzkovať",
     "b_why_p": "Tag väčšinu času nevysiela nič, čo by opakovače prenášali. Hlásenie je tichý pozdrav bez skokov, ktorý počujú len rádiá v dosahu. Keď je v dosahu most alebo uzol majiteľa, potvrdenie sa vráti rovnakou cestou a tag zasa zaspí. Cez opakovače tag hlásenie rozosiela, len keď ho nikto nepotvrdil, a toto má zostať zriedkavá záložná cesta.",
     "b_why": [
-        ("Menej zaplavení", "Každý most je ďalšie miesto, kde tag dostane odpoveď bez zaplavenia siete. Čím je mostov viac, tým menej prevádzky tagy pridávajú do komunitnej mesh siete, ktorú zdieľajú všetci na MeshCore."),
+        ("Tichší mesh", "Každý most je ďalšie miesto, kde tag dostane odpoveď bez toho, aby hlásenie posielal ďalej cez opakovače. Čím viac mostov, tým menej prevádzky tagy kladú na komunitný mesh, ktorý zdieľa každý používateľ MeshCore."),
         ("Tagy sa dajú nájsť", "Cez Nostr počuje aplikácia tag len tam, kde ho počuje nejaký most. Most v tvojom meste znamená, že tagy z tvojho mesta sa dostanú k majiteľom, nech sú kdekoľvek."),
         ("Bez registrácie", "Nezakladáš si žiadny účet. Most nedrží kľúče žiadneho tagu a nič nedešifruje. Jeho jedinou identitou je kľúč mosta, ktorý si vytvorí sám. Ohlasuje ním seba na Nostri a dohaduje sa ním s ostatnými mostmi, kto odpovie."),
         ("Môže ho mať ktokoľvek", "Mosty nespravuje žiadna firma. Ohlasujú sa na Nostri a aplikácia adresuje príkazy tým, ktoré tag počuli. Ak máš uzol MeshCore a telefón či počítač, ktorý zostáva zapnutý, môžeš pridať ďalší."),
     ],
 
     "b_need_h": "Vyber si spôsob",
-    "b_need_p": "Všetky tri fungujú podľa rovnakých pravidiel mosta. Telefón sa nastaví rýchlejšie. Na počítači beží most ako služba, sleduje rádio a po poruche sa sám reštartuje. Samostatná doska ESP32-S3 nepotrebuje počítač ani telefón a zatiaľ je experimentálna.",
+    "b_need_p": "Všetky tri sa riadia rovnakými pravidlami mostov. Telefón sa nastaví rýchlejšie. Na počítači beží most ako služba, ktorá sa po poruche sama reštartuje. Samostatná doska ESP32-S3 nepotrebuje počítač ani telefón a zatiaľ je experimentálna.",
     "b_need_phone_role": "Možnosť A",
     "b_need_phone_h": "Telefón s Androidom",
     "b_need_phone_p": "Uzol MeshCore (companion) cez Bluetooth, telefón s Androidom, ktorý zostáva zapnutý nablízku, MeshCore Hub a aplikácia Nostr most. Rádio zostáva v MeshCore Hub, takže môžeš ďalej chatovať.",
@@ -325,7 +327,7 @@ B["sk"] = {
     "b_pc_s5_h": "Spusti ho raz ručne",
     "b_pc_s5_p": "Sleduj log minútu či dve (čo hľadať, je <a href=\"#check\">nižšie</a>) a potom ho zastav cez Ctrl-C.",
     "b_pc_s6_h": "Spusti ho ako službu",
-    "b_pc_s6_p": "<code>host/deploy/</code> obsahuje dve šablóny. Nič ich za teba nenainštaluje. Jednotka systemd reštartuje most 30&nbsp;s po poruche a nikdy to nevzdá. Na Linuxe:",
+    "b_pc_s6_p": "<code>host/deploy/</code> obsahuje dve šablóny. Nič ich za teba nenainštaluje. Jednotka systemd po poruche most reštartuje a nikdy to nevzdá. Na Linuxe:",
     "b_pc_s6_mac": "Na macOS cez launchd (ten nerozbaľuje <code>~</code>, takže napíš celú cestu):",
     "b_pc_adb_h": "Cez MeshCore Hub na telefóne",
     "b_pc_adb_p": "Pripoj telefón k počítaču a presmeruj port Local API. MeshCore Hub sa spýta, či povoliť most, a ukáže odtlačok. Ten istý vypíše <code>nostrmesh pairing</code>.",
@@ -335,19 +337,16 @@ B["sk"] = {
     "b_esp_facts": "<li><b>Podporované dosky.</b> Heltec WiFi LoRa 32 V4.3 (s 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 a Heltec Wireless Stick Lite V3.</li>"
                    "<li><b>Priamo na Wi-Fi a Nostr.</b> Pripája sa priamo na Wi-Fi a k relayom Nostru cez <code>wss://</code>, bez počítača alebo telefónu medzi nimi.</li>"
                    "<li><b>Čo premosťuje.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) a <code>#nostr</code> (<code>dm4x.full</code>).</li>",
-    "b_esp_s1_h": "Zostav a nahraj firmvér",
-    "b_esp_s1_p": "Zostav obraz ZephCore s rolou <code>nostr_bridge</code> cez <code>west</code> a nahraj ho cez USB. Pre dosku s 2&nbsp;MB PSRAM vyber cieľ V4.3, pre Heltec WiFi LoRa 32 V3 a Wireless Stick Lite V3 cieľ V3.",
+    "b_esp_s1_h": "Nahraj firmvér",
+    "b_esp_s1_p": "Stiahni obraz bridge pre svoju dosku z <a href=\"https://github.com/jooray/libretag/releases/latest\" " + A + ">posledného vydania</a> a nahraj ho cez USB nástrojom <code>esptool</code>: súbor <code>heltec_wifi_lora32_v43</code> pre V4.3, súbor <code>heltec_wifi_lora32_v3</code> pre Heltec WiFi LoRa 32 V3 a Wireless Stick Lite V3. Ak si ho chceš zostaviť sám, príkazy pre <code>west</code> sú nižšie.",
     "b_esp_s2_h": "Nastav Wi-Fi, preset a oblasti cez USB",
     "b_esp_s2_p": "Dosku raz nastav cez USB sériovú linku príkazom <code>nostrmesh hw</code> z priečinka <code>~/libre-tag/host</code>: vyhľadaj Wi-Fi siete, ulož prihlasovacie údaje, nastav rádiový preset a oblasti zaplavenia a over stav. Potom ju odpoj a napájaj z bežnej USB nabíjačky.",
     "b_esp_note": "Stav: experimentálne. Počítaj s drobnými muškami a aktualizáciami firmvéru, kým táto rola dozrie. Plánujeme aj nastavenie cez USB-OTG priamo z aplikácie LibreTag na Androide, takže na prvé nastavenie nebude treba ani počítač.",
 
     "b_check_h": "Over, že funguje",
     "b_check_p": "Po spustení mosta by log mal ukázať uzol, relaye a ohlásenie:",
-    "b_check_list": "<li><b>Rádio.</b> <code>companion ready, channels</code> a v zozname <code>#libretag</code>. S Local API uvidíš namiesto toho preset a oblasti nájdené v katalógu uzla.</li>"
-                    "<li><b>Relaye.</b> <code>connected wss://…</code> pre každý z nich.</li>"
-                    "<li><b>Ohlásenie.</b> <code>announcement … accepted by N relay(s)</code>. Je to udalosť Nostru (kind 38244) podpísaná kľúčom mosta, s oblasťami a stavom rádia. Most ju pošle pri štarte, každú hodinu a hneď, ako rádio vypadne alebo sa vráti. Aplikácia z nej zistí, že most blízko tagu je offline, a povie to majiteľovi skôr, než spustí alarm.</li>"
-                    "<li><b>Varovania, ktoré stoja za prečítanie.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurácia nesedí s presetom uzla. <code>radio down (…)</code> znamená, že most uzol stratil. Beží ďalej, napíše to vo svojom ohlásení a snaží sa uzol obnoviť.</li>",
-    "b_check_status": "Most každú hodinu zapíše kontrolný záznam: čo počul a publikoval, použitý vysielací čas a stav rádia. Tento príkaz ho vypíše a skončí s kódom 1, keď je starší ako dve hodiny, takže ťa môže upozorniť úloha v cron-e:",
+    "b_check_list": "<li><b>Rádio.</b> <code>companion ready, channels</code> a v zozname <code>#libretag</code>. S Local API uvidíš namiesto toho preset a oblasti nájdené v katalógu uzla.</li><li><b>Relaye.</b> <code>connected wss://…</code> pre každý z nich.</li><li><b>Ohlásenie.</b> <code>announcement … accepted by N relay(s)</code>. Je to udalosť Nostru (kind 38244) podpísaná kľúčom mosta, s oblasťami a stavom rádia. Most ju pošle pri štarte, pravidelne a hneď, ako rádio vypadne alebo sa vráti. Aplikácia z nej zistí, že most blízko tagu je offline, a povie to majiteľovi skôr, než spustí alarm.</li><li><b>Varovania, ktoré stoja za prečítanie.</b> <code>the node runs SF… but [airtime] says …</code> znamená, že konfigurácia nesedí s presetom uzla. <code>radio down (…)</code> znamená, že most uzol stratil. Beží ďalej, napíše to vo svojom ohlásení a snaží sa uzol obnoviť.</li>",
+    "b_check_status": "Most pravidelne zapisuje kontrolný záznam: čo počul a publikoval, použitý vysielací čas a stav rádia. Tento príkaz ho vypíše a skončí s kódom 1, keď je záznam zastaraný, takže ťa môže upozorniť úloha v cron-e:",
     "b_check_android": "Na Androide ukazuje aplikácia mosta to isté na hlavnej obrazovke: stav MeshCore Hub a relayov, štatistiky a zoznam udalostí. Na samostatnej doske ESP32-S3 ju pripoj cez USB a spusti <code>uv run nostrmesh hw status</code>.",
 
     "b_tell_h": "Daj nám vedieť, že ho prevádzkuješ",

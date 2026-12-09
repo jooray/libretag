@@ -35,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-en.png">
 <link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../style.css?v=2">
+<link rel="stylesheet" href="../style.css?v=3">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -45,7 +45,6 @@
     <a class="logo" href="../"><img src="../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
     <nav aria-label="Main">
       <a href="#what">What it does</a>
-      <a href="#why">Why</a>
       <a href="#phone">Phone</a>
       <a href="#computer">Computer</a>
       <a href="#standalone">ESP32-S3</a>
@@ -65,13 +64,13 @@
     <div>
       <p class="crumb"><a href="../">Back to LibreTag</a></p>
       <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h1>Run your own bridge</h1></div>
-      <p class="lede">A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and each new bridge means fewer floods on the community mesh.</p>
+      <p class="lede">A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and every new bridge makes the network sturdier and the shared mesh quieter.</p>
       <div class="cta">
         <a class="btn" href="#phone">Set up on a phone</a>
         <a class="btn ghost" href="#computer">Set up on a computer</a>
         <a class="btn ghost" href="#standalone">Standalone ESP32-S3</a>
       </div>
-      <p class="status">Current versions: Android bridge 0.6.0, Python bridge 0.7.0 (both previews), and an experimental standalone ESP32-S3 firmware.</p>
+      <p class="status">Current versions: Android bridge 0.7.0, Python bridge 0.8.0 (both previews), and an experimental standalone ESP32-S3 firmware.</p>
     </div>
   </div>
 </section>
@@ -85,26 +84,22 @@
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Passes answers back</h3><p>When the owner's app confirms a report, the bridge that heard it sends the confirmation back zero-hop, so no repeater forwards it. For a tag one or two repeaters away it answers along that short path. Commands wait in a Nostr mailbox and go out when the tag listens.</p></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Checks what it sends</h3><p>It sends only commands signed with the key the tag's own report points to, so a stranger can't use your bridge to talk to someone's tag. It keeps its own airtime limits. When several bridges hear the same report, one of them answers: before sending, each listens briefly for the same answer on air.</p></li>
     </ul>
-  </div>
-</section>
-
-<section id="why">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Why run one</h2></div>
-    <p class="sec-intro">Most of the time a tag sends nothing that repeaters carry. Its report is a quiet zero-hop hello that only radios in range hear. When a bridge or the owner's own node is in range, the confirmation comes back the same way and the tag goes back to sleep. The tag floods a report through the repeaters only when nobody confirmed it, and that is meant to stay the rare fallback.</p>
-    <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Fewer floods</h3><p>Every bridge is one more place where a tag gets its answer without a flood. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares.</p></div></li>
+    <div class="testing" id="why">
+      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Why run one</h3></div>
+      <ul class="feat">
+        <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>A quieter mesh</h3><p>Every bridge is one more place where a tag gets its answer without sending the report further through the repeaters. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Tags can be found</h3><p>Over Nostr the app hears a tag only where some bridge hears it. A bridge in your town means the tags in your town reach their owners, wherever the owners are.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Nothing to sign up for</h3><p>There is no account to create. The bridge holds no tag's keys and decrypts nothing. Its only identity is a bridge key it makes for itself, used to announce itself on Nostr and to agree with other bridges on who sends.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Anyone can run one</h3><p>No company runs the bridges. They announce themselves on Nostr, and the app addresses commands to the ones that heard a tag. If you have a MeshCore node and a phone or computer that stays on, you can add one.</p></div></li>
-    </ul>
+      </ul>
+    </div>
   </div>
 </section>
 
 <section id="setup" class="tint">
   <div class="wrap">
     <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Pick a setup</h2></div>
-    <p class="sec-intro">All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service, watches the radio and restarts after a failure. A standalone ESP32-S3 board needs no host computer or phone, and is currently experimental.</p>
+    <p class="sec-intro">All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service that restarts itself after a failure. A standalone ESP32-S3 board needs no host computer or phone and is still experimental.</p>
     <div class="hw three">
       <article>
         <span class="role">Option A</span>
@@ -182,7 +177,7 @@ sf = 7
 bw_hz = 62500
 cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><ul class="plain"><li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your kraj and neighbouring kraje, the macro-region if the country has one, then the country. In Slovakia the kraj scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), and the country is <code>sk</code>. In Czechia they are <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> and <code>cz-msk</code>, and the country is <code>cz</code>. List your own kraj, neighbouring ones you hear tags from, your macro-region, and the country. The bridge lists them in its announcement and answers a report in that report's scope.</li><li><code>[airtime]</code> has to match the node's preset. The example is SF7 / 62.5&nbsp;kHz / CR&nbsp;4/5. With <code>local_api</code> the bridge reads the preset from the node and warns when the config differs.</li><li><code>[relays]</code>: the defaults are the same relays the app and the Android bridge use.</li></ul></li>
         <li><h3>Run it once by hand</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Watch the log for a minute or two (what to look for is <a href="#check">below</a>), then stop it with Ctrl-C.</p></li>
-        <li><h3>Run it as a service</h3><p><code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge 30&nbsp;s after a failure and never gives up. On Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
+        <li><h3>Run it as a service</h3><p><code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge after a failure and never gives up. On Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
 # check the uv path in ExecStart against: command -v uv
 systemctl --user daemon-reload
@@ -210,13 +205,18 @@ uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in br
       <p>This experimental option runs the bridge directly on an ESP32-S3 + SX1262 LoRa board using the <code>nostr_bridge</code> role in <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. No Raspberry Pi, server or phone is needed: power the board over USB and give it Wi-Fi.</p>
       <ul class="plain"><li><b>Supported boards.</b> Heltec WiFi LoRa 32 V4.3 (with 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 and Heltec Wireless Stick Lite V3.</li><li><b>Direct Wi-Fi and Nostr.</b> Connects straight to your Wi-Fi and to Nostr relays over <code>wss://</code>, with no companion host or phone in between.</li><li><b>What it bridges.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) and <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
       <ol class="steps">
-        <li><h3>Build and flash the firmware</h3><div class="code"><pre><code># Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+        <li><h3>Flash the firmware</h3><div class="code"><pre><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+pip install esptool
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v43.bin
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v3.bin
+
+# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
 west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
 west flash -d build-esp-bridge
 
 # Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
 west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Build the ZephCore <code>nostr_bridge</code> image with <code>west</code> and flash it over USB. Use the V4.3 target for the 2&nbsp;MB PSRAM board, or the V3 target for Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3.</p></li>
+west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Download the bridge image for your board from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest release</a> and write it over USB with <code>esptool</code>: the <code>heltec_wifi_lora32_v43</code> file for the V4.3, the <code>heltec_wifi_lora32_v3</code> file for the Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3. If you prefer to build it yourself, the <code>west</code> commands are below.</p></li>
         <li><h3>Configure Wi-Fi, preset and regions over USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
@@ -239,8 +239,8 @@ connected wss://relay.primal.net
 bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
-      <ul class="plain"><li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li><li><b>The relays.</b> <code>connected wss://…</code> for each one.</li><li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, every hour and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li><li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li></ul>
-      <p>Every hour the bridge writes a heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is more than two hours old, so a cron job can alert you:</p>
+      <ul class="plain"><li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li><li><b>The relays.</b> <code>connected wss://…</code> for each one.</li><li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, regularly and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li><li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li></ul>
+      <p>The bridge writes a regular heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is stale, so a cron job can alert you:</p>
       <div class="code"><pre><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
       <p class="note">On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list. On a standalone ESP32-S3 board, plug it into USB and run <code>uv run nostrmesh hw status</code>.</p>
     </div>
@@ -312,7 +312,7 @@ Rules:
    macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
    In the service log, look for the same lines as in step 7.
 
-9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
     </div>
     <p class="more">The full bridge reference, with every setting and the wire format, is in <a href="https://github.com/jooray/libretag/blob/main/docs/nostr-mesh-bridge.md" rel="noopener" target="_blank">docs/nostr-mesh-bridge.md</a>.</p>
   </div>
@@ -326,6 +326,6 @@ Rules:
     <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=en&amp;ref=web" rel="noopener" target="_blank">Support the project</a><a href="../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/bridge/" hreflang="cs" lang="cs">Čeština</a><a href="../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../es/bridge/" hreflang="es" lang="es">Español</a><a href="../nl/bridge/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
-<script src="../main.js?v=2" defer></script>
+<script src="../main.js?v=3" defer></script>
 </body>
 </html>

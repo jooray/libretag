@@ -67,20 +67,29 @@ class RelayPool(
     private val eoses = ConcurrentHashMap<String, MutableSet<String>>()
 
     /** Events matching [filters] from the connected relays, waiting for EOSE (or [timeoutMs]). */
-    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 8_000): List<JsonObject> {
+    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 8_000): List<JsonObject> = queryAnswered(filters, timeoutMs).first
+
+    /**
+     * Like [query], plus how many relays really sent EOSE in time. 0 means nobody answered (no relay,
+     * or sockets that died without a close while the phone dozed): the result says nothing about the
+     * range, and a sync mark must not move past it. Relays that refuse or time out are normal; one
+     * answer is enough.
+     */
+    suspend fun queryAnswered(filters: List<JsonObject>, timeoutMs: Long = 8_000): Pair<List<JsonObject>, Int> {
         val id = "q" + System.nanoTime().toString(36)
         val got = java.util.Collections.synchronizedList(mutableListOf<JsonObject>())
         val done = CompletableDeferred<Unit>()
         queries[id] = got to done
-        eoses[id] = java.util.Collections.synchronizedSet(mutableSetOf())
+        val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        eoses[id] = seen
         val targets = relays.values.filter { it.isConnected }
-        if (targets.isEmpty()) { queries.remove(id); eoses.remove(id); return emptyList() }
+        if (targets.isEmpty()) { queries.remove(id); eoses.remove(id); return emptyList<JsonObject>() to 0 }
         targets.forEach { it.sendReq(id, filters) }
         withTimeoutOrNull(timeoutMs) { done.await() }
         targets.forEach { it.sendClose(id) }
         queries.remove(id)
         eoses.remove(id)
-        return got.toList()
+        return got.toList() to seen.size
     }
     var publishUrls: List<String> = emptyList()
         private set

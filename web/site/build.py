@@ -102,6 +102,10 @@ def build(lang):
     t = dict(T[lang]); t.update(SHARED)
     lang_keys(t, lang, "")
     t["map"] = MAP
+    # the hero lede is long: the first two sentences lead, the rest is a quieter second paragraph
+    sents = re.split(r"(?<=[.!?])\s+", t["lede"])
+    assert len(sents) >= 3, lang
+    t["lede_a"], t["lede_b"] = " ".join(sents[:2]), " ".join(sents[2:])
     t["plate1"] = plate("red", "stripe", t["p1_name"], t["p1_kind"], t["p1_st"], "GPS ±8&nbsp;m · 48.70120, 21.25410", t["p1_age"], 82, t["p1_ticket"])
     t["plate2"] = plate("blue", "triangle", t["p2_name"], t["p2_kind"], t["p2_st"], t["p2_pos"], t["p2_age"], 64)
     t["features_html"] = feature_items(t["features"])

@@ -15,6 +15,7 @@ import app.libretag.DiagLog
 import app.libretag.LibreTagApp
 import app.libretag.usb.UsbFind
 import app.libretag.usb.UsbSerial
+import app.libretag.usb.esp.EspLoader
 import app.libretag.usb.UsbState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,12 +41,34 @@ object BundledFirmware {
 
     fun assetFor(board: String) = "firmware/tracker-dfu-$board.zip"
 
-    val available: Boolean get() = entries.isNotEmpty()
+    val available: Boolean get() = entries.isNotEmpty() || BuildConfig.FIRMWARE_ESP_IMAGES.isNotBlank()
     /** The version this app ships (the same for every board). */
     val version: String? get() = entries.firstOrNull()?.version
+        ?: BuildConfig.FIRMWARE_ESP_IMAGES.split(';').firstOrNull()?.split(':')?.getOrNull(2)
 
-    fun availableFor(board: String?): Boolean = board != null && entries.any { it.board == board }
-    fun versionFor(board: String?): String? = entries.firstOrNull { it.board == board }?.version
+    /** ESP32 boards (Heltec): a merged flash image for the ROM loader, "board:sha256:version;…". */
+    private val espEntries: List<Entry> = BuildConfig.FIRMWARE_ESP_IMAGES.split(';').filter { it.isNotBlank() }
+        .mapNotNull { e -> e.split(':').takeIf { it.size == 3 }?.let { Entry(it[0], it[1], it[2]) } }
+
+    fun isEsp(board: String?): Boolean = board != null && espEntries.any { it.board == board }
+
+    fun availableFor(board: String?): Boolean = board != null && (entries.any { it.board == board } || isEsp(board))
+    fun versionFor(board: String?): String? = (entries + espEntries).firstOrNull { it.board == board }?.version
+
+    /** Flash size of an ESP32 board, for the ROM loader's SPI parameters. */
+    fun espFlashBytes(board: String): Int = when (board) {
+        "heltec_wifi_lora32_v3" -> 8 * 1024 * 1024
+        else -> 4 * 1024 * 1024
+    }
+
+    /** The ESP32 image and its version, checked against the SHA-256 pinned at build time. */
+    fun loadEsp(ctx: Context, board: String): Pair<ByteArray, String> {
+        val e = espEntries.firstOrNull { it.board == board } ?: throw DfuPackageException("this build carries no firmware for $board")
+        val bin = ctx.assets.open("firmware/tracker-esp-$board.bin").use { it.readBytes() }
+        if (!DfuPackage.sha256Hex(bin).equals(e.sha256, ignoreCase = true))
+            throw DfuPackageException("bundled firmware does not match its pinned SHA-256")
+        return bin to e.version
+    }
 
     fun load(ctx: Context, board: String): DfuPackage {
         val e = entries.firstOrNull { it.board == board } ?: throw DfuPackageException("this build carries no firmware for $board")
@@ -117,6 +140,19 @@ object FirmwareUpdate {
 
     fun reset() { if (!active) _state.value = DfuStep.Idle }
 
+    /** The board the owner picked for a board with other firmware (MeshCore, ZephCore, Meshtastic); kept for a retry from the bootloader. */
+    @Volatile private var foreignBoard: String? = null
+
+    /**
+     * Install LibreTag on a board running other firmware: the 1200 baud touch takes it to its bootloader,
+     * then the usual transfer. [board] is the owner's pick; a bootloader that names its board wins.
+     */
+    fun startForeign(ctx: Context, board: String) {
+        if (active) return
+        foreignBoard = board
+        start(ctx, fromBootloader = false, foreign = true)
+    }
+
     /** A tag in its bootloader on the cable now (double-tap reset, or an update that stopped). */
     fun bootloaderOnCable(ctx: Context): UsbDevice? =
         ctx.getSystemService(UsbManager::class.java)?.deviceList?.values?.firstOrNull { isBootloader(it) }
@@ -126,12 +162,18 @@ object FirmwareUpdate {
 
     /** [fromBootloader]: the tag is already in its bootloader, skip the console part. */
     fun start(ctx: Context, fromBootloader: Boolean) {
+        // an update of a LibreTag tag forgets an earlier pick; going on from the bootloader keeps it
+        if (!fromBootloader) foreignBoard = null
+        start(ctx, fromBootloader, foreign = false)
+    }
+
+    private fun start(ctx: Context, fromBootloader: Boolean, foreign: Boolean) {
         if (active) return
         active = true
         val c = ctx.applicationContext
         job = app.scope.launch {
             try {
-                run(c, fromBootloader)
+                run(c, fromBootloader, foreign)
             } catch (e: CancellationException) {
                 _state.value = DfuStep.Idle
             } catch (e: Exception) {
@@ -150,29 +192,42 @@ object FirmwareUpdate {
 
     private fun fail(why: DfuFail, detail: String? = null): Nothing = throw Stop(DfuStep.Failed(why, detail))
 
-    private suspend fun run(ctx: Context, fromBootloader: Boolean) {
+    private suspend fun run(ctx: Context, fromBootloader: Boolean, foreign: Boolean) {
         try {
-            flow(ctx, fromBootloader)
+            flow(ctx, fromBootloader, foreign)
         } catch (s: Stop) {
             DiagLog.w(TAG, "update failed: ${s.step.why} ${s.step.detail ?: ""}")
             _state.value = s.step
         }
     }
 
-    private suspend fun flow(ctx: Context, fromBootloader: Boolean) {
+    private suspend fun flow(ctx: Context, fromBootloader: Boolean, foreign: Boolean) {
         val usb = ctx.getSystemService(UsbManager::class.java) ?: fail(DfuFail.NOT_CONNECTED)
         // which build: the bootloader on the cable says (X1, Wio), else the tag's own `version` line
         val board = (if (fromBootloader) bootloaderOnCable(ctx)?.let { DfuDevices.boardOf(it.vendorId, it.productId, runCatching { it.productName }.getOrNull()) } else null)
-            ?: app.usb.connected?.board
+            ?: (if (!foreign) app.usb.connected?.board else null)
+            ?: foreignBoard
             ?: fail(DfuFail.NO_FIRMWARE, "unknown board")
+        if (BundledFirmware.isEsp(board)) return espFlow(ctx, usb, board, fresh = foreign || foreignBoard != null)
         val pkg = try { withContext(Dispatchers.IO) { BundledFirmware.load(ctx, board) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
         DiagLog.i(TAG, "update to ${pkg.version} (${pkg.image.size} B, sha256 ${pkg.imageSha256.take(16)}…), from bootloader: $fromBootloader")
-        val tagId = app.usb.connected?.tagId
+        val fresh = foreign || foreignBoard != null // a board with other firmware belongs to no tag yet
+        val tagId = if (fresh) null else app.usb.connected?.tagId
         // 0.12: the diagnosis links a silent tag to an update that did not finish (UPDATE_UNFINISHED)
         val started = System.currentTimeMillis()
-        (tagId ?: app.cableTagId())?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = started, dfuNotified = false) } }
+        (tagId ?: if (fresh) null else app.cableTagId())?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = started, dfuNotified = false) } }
 
-        if (!fromBootloader) {
+        if (foreign && !fromBootloader) {
+            _state.value = DfuStep.Rebooting
+            val dev = usb.deviceList.values.firstOrNull { UsbSerial.isCdc(it) && !UsbSerial.isCp210x(it) && !isBootloader(it) }
+                ?: fail(DfuFail.NOT_CONNECTED)
+            app.usb.disconnected()
+            withContext(Dispatchers.IO) {
+                val port = try { UsbSerial.open(usb, dev) } catch (e: Exception) { fail(DfuFail.NOT_CONNECTED, e.message) }
+                try { port.touch1200() } finally { runCatching { port.close() } }
+            }
+            DiagLog.i(TAG, "1200 baud touch on %04x:%04x %s".format(dev.vendorId, dev.productId, runCatching { dev.productName }.getOrNull() ?: ""))
+        } else if (!fromBootloader) {
             val tag = app.usb.connected?.takeIf { it.via == Via.USB } ?: fail(DfuFail.NOT_CONNECTED) // never over Bluetooth
             if (tag.find != UsbFind.MINE && tag.find != UsbFind.NEW) fail(DfuFail.LOCKED, tag.find.name)
             _state.value = DfuStep.Rebooting
@@ -247,8 +302,80 @@ object FirmwareUpdate {
         }
         DiagLog.i(TAG, "tag back on $v, find ${tag.find}")
         (tag.tagId ?: tagId)?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = null, dfuNotified = false) } }
+        foreignBoard = null
         _state.value = DfuStep.Done(v, paired)
     }
+
+    /**
+     * An ESP32 board (Heltec V3) on its CP2102: reset into the ROM loader, write the merged image at 0x0
+     * (the storage partition with the tag's keys lies far above it and stays), check its MD5, reset
+     * into the new firmware and read `version`.
+     */
+    private suspend fun espFlow(ctx: Context, usb: UsbManager, board: String, fresh: Boolean) {
+        val (image, version) = try { withContext(Dispatchers.IO) { BundledFirmware.loadEsp(ctx, board) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
+        DiagLog.i(TAG, "ESP update to $version (${image.size} B) on $board")
+        val tagId = if (fresh) null else app.usb.connected?.tagId
+        tagId?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = System.currentTimeMillis(), dfuNotified = false) } }
+        val dev = usb.deviceList.values.firstOrNull { UsbSerial.isCp210x(it) } ?: fail(DfuFail.NOT_CONNECTED)
+        if (!usb.hasPermission(dev)) {
+            _state.value = DfuStep.Permission(bootloader = false)
+            if (!permission(ctx, usb, dev)) fail(DfuFail.PERMISSION)
+        }
+        app.usb.disconnected()
+        _state.value = DfuStep.WaitingBootloader
+        withContext(Dispatchers.IO) {
+            val port = try { UsbSerial.open(usb, dev) } catch (e: Exception) { fail(DfuFail.NOT_CONNECTED, e.message) }
+            try {
+                val loader = EspLoader(object : EspLoader.EspLink {
+                    override fun write(bytes: ByteArray) = port.write(bytes)
+                    override fun read(timeoutMs: Int) = port.read(timeoutMs)
+                    override fun setLines(dtr: Boolean, rts: Boolean) = port.cpLines(dtr, rts)
+                    override fun setBaud(baud: Int) = port.cpBaud(baud)
+                })
+                try { loader.connect() } catch (e: Exception) { fail(DfuFail.NO_BOOTLOADER, e.message) }
+                try {
+                    loader.spiAttach()
+                    loader.setFlashSize(BundledFirmware.espFlashBytes(board))
+                    loader.changeBaud(ESP_BAUD)
+                    loader.flash(image, 0,
+                        onPhase = { p ->
+                            when (p) {
+                                EspLoader.Phase.ERASE, EspLoader.Phase.SYNC -> _state.value = DfuStep.Erasing
+                                EspLoader.Phase.VERIFY -> _state.value = DfuStep.Finishing
+                                else -> {}
+                            }
+                        },
+                        onProgress = { done, total ->
+                            val cur = _state.value
+                            if (cur !is DfuStep.Sending || 100L * cur.sent / total != 100L * done / total) _state.value = DfuStep.Sending(done, total)
+                        })
+                } catch (e: Exception) { fail(DfuFail.TRANSFER, e.message) }
+                _state.value = DfuStep.Restarting
+                loader.hardReset()
+            } finally {
+                runCatching { port.close() }
+            }
+        }
+        DiagLog.i(TAG, "ESP image written and verified, restarting")
+        _state.value = DfuStep.Reading
+        delay(ESP_BOOT_MS)
+        var st: UsbState? = null
+        repeat(3) {
+            if ((st as? UsbState.Connected)?.tag?.version != null) return@repeat
+            st = app.usb.connect(usb, dev)
+            if ((st as? UsbState.Connected)?.tag?.version == null) delay(2000)
+        }
+        val tag = (st as? UsbState.Connected)?.tag ?: fail(DfuFail.NO_RETURN, (st as? UsbState.Failed)?.message)
+        val v = tag.version ?: fail(DfuFail.WRONG_VERSION, "no version")
+        if (v != version) fail(DfuFail.WRONG_VERSION, v)
+        val paired = if (tagId == null && tag.tagId == null) null else tag.find == UsbFind.MINE
+        (tag.tagId ?: tagId)?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = null, dfuNotified = false) } }
+        foreignBoard = null
+        _state.value = DfuStep.Done(v, paired)
+    }
+
+    private const val ESP_BAUD = 460_800
+    private const val ESP_BOOT_MS = 4_000L
 
     private suspend fun waitFor(usb: UsbManager, ms: Long, match: (UsbDevice) -> Boolean): UsbDevice? = withTimeoutOrNull(ms) {
         var d: UsbDevice? = null

@@ -651,6 +651,14 @@
     <string name="wz_reset_failed">The reset didn\'t go through. Unplug the tag, plug it in again and retry.</string>
     <string name="wz_not_tag_title">Not a LibreTag tag</string>
     <string name="wz_not_tag">The device on the cable doesn\'t answer like a LibreTag tag. Does it run the LibreTag firmware (0.5 or newer)?</string>
+    <string name="wz_flash_foreign">Is this a Wio Tracker L1, MeshTracker X1 or Heltec WiFi LoRa 32 V3 running other firmware, such as MeshCore or Meshtastic? The app can install LibreTag on it and replace the current firmware.</string>
+    <string name="wz_flash_foreign_btn">Install LibreTag</string>
+    <string name="wz_flash_board_title">Which board is it?</string>
+    <string name="wz_flash_confirm">Install LibreTag %1$s on the %2$s? This replaces the current firmware and its settings. Keep the cable plugged in until the app says it\'s done.</string>
+    <string name="wz_flash_go">Install</string>
+    <string name="board_wio" translatable="false">Wio Tracker L1</string>
+    <string name="board_x1" translatable="false">MeshTracker X1</string>
+    <string name="board_heltec_v3" translatable="false">Heltec WiFi LoRa 32 V3</string>
     <string name="wz_name_ph">Backpack, Car, Max…</string>
     <string name="wz_new_tag">New tag</string>
     <string name="wz_pair">Pair</string>

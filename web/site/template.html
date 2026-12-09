@@ -29,7 +29,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-[[og_lang]].png">
 <link rel="preload" href="[[root]]fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="[[root]]fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="[[root]]style.css?v=2">
+<link rel="stylesheet" href="[[root]]style.css?v=3">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -57,7 +57,8 @@
   <div class="wrap">
     <div>
       <h1>[[h1]]</h1>
-      <p class="lede">[[lede]]</p>
+      <p class="lede">[[lede_a]]</p>
+      <p class="lede2">[[lede_b]]</p>
       <div class="cta">
         <a class="btn" href="#get">[[cta_get]]</a>
         <a class="btn ghost" href="#video">[[cta_video]]</a>
@@ -94,11 +95,11 @@
   <div class="wrap">
     <div class="h2">[[bz_h2_red]]<h2>[[what_h]]</h2></div>
     <p class="sec-intro">[[what_p]]</p>
-    <ul class="rows">
-      <li>[[bz0]]<h3>[[what1_h]]</h3><p>[[what1_p]]</p></li>
-      <li>[[bz1]]<h3>[[what2_h]]</h3><p>[[what2_p]]</p></li>
-      <li>[[bz2]]<h3>[[what3_h]]</h3><p>[[what3_p]]</p></li>
-    </ul>
+    <div class="cols three pillars">
+      <div>[[bz0]]<h3>[[what1_h]]</h3><p>[[what1_p]]</p></div>
+      <div>[[bz1]]<h3>[[what2_h]]</h3><p>[[what2_p]]</p></div>
+      <div>[[bz2]]<h3>[[what3_h]]</h3><p>[[what3_p]]</p></div>
+    </div>
   </div>
 </section>
 
@@ -159,23 +160,16 @@
     <ul class="feat">
       [[features_html]]
     </ul>
-  </div>
-</section>
-
-<section id="next" class="tint">
-  <div class="wrap">
-    <div class="h2">[[bz_h2_red]]<h2>[[next_h]]</h2></div>
-    <div class="next">
-      <div>
-        <span class="tag-state">[[next_plan_label]]</span>
-        <p>[[next_plan_p]]</p>
-        <ul class="stack">[[next_plan_html]]</ul>
-      </div>
+    <div class="testing" id="next">
+      <div class="h2 sub">[[bz_h2_red]]<h3>[[next_h]]</h3></div>
+      <span class="tag-state">[[next_plan_label]]</span>
+      <p>[[next_plan_p]]</p>
+      <ul class="stack">[[next_plan_html]]</ul>
     </div>
   </div>
 </section>
 
-<section id="uses">
+<section id="uses" class="tint">
   <div class="wrap">
     <div class="h2">[[bz_h2_blue]]<h2>[[uses_h]]</h2></div>
     <p class="sec-intro">[[uses_p]]</p>
@@ -225,6 +219,17 @@
     <div class="h2">[[bz_h2_green]]<h2>[[news_h]]</h2></div>
     <p class="sec-intro">[[news_p]]</p>
     <div class="news" data-nostr-live data-nprofile="[[nprofile]]" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="[[lang]]"></div>
+    <div class="cols two nostrbox" id="nostr">
+      <div>
+        <h3>[[nostr_sec_h]]</h3>
+        <p>[[nostr_sec_p]]</p>
+      </div>
+      <dl class="nostr">
+        <dt>npub</dt><dd><div class="npub"><code id="npub">[[npub]]</code><button class="btn small ghost" type="button" id="copynpub" data-copied="[[copied]]">[[copy]]</button></div></dd>
+        <dt>njump</dt><dd><a href="https://njump.me/[[npub]]" rel="noopener" target="_blank">njump.me/[[npub_short]]</a></dd>
+        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
+      </dl>
+    </div>
   </div>
 </section>
 
@@ -247,21 +252,6 @@
   </div>
 </section>
 
-<section id="nostr">
-  <div class="wrap cols two">
-    <div>
-      <div class="h2">[[bz_h2_blue]]<h2>[[nostr_sec_h]]</h2></div>
-      <p>[[nostr_sec_p]]</p>
-    </div>
-    <div>
-      <dl class="nostr">
-        <dt>npub</dt><dd><div class="npub"><code id="npub">[[npub]]</code><button class="btn small ghost" type="button" id="copynpub" data-copied="[[copied]]">[[copy]]</button></div></dd>
-        <dt>njump</dt><dd><a href="https://njump.me/[[npub]]" rel="noopener" target="_blank">njump.me/[[npub_short]]</a></dd>
-        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
-      </dl>
-    </div>
-  </div>
-</section>
 </main>
 
 <footer>
@@ -272,6 +262,6 @@
   </div>
 </footer>
 <script src="[[root]]vendor/nostr-live.js?v=1.1.0" defer></script>
-<script src="[[root]]main.js?v=2" defer></script>
+<script src="[[root]]main.js?v=3" defer></script>
 </body>
 </html>

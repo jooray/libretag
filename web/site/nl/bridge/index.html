@@ -35,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-nl.png">
 <link rel="preload" href="../../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../../style.css?v=2">
+<link rel="stylesheet" href="../../style.css?v=3">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -45,7 +45,6 @@
     <a class="logo" href="../"><img src="../../img/icon-512.png" width="36" height="36" alt="">LibreTag</a>
     <nav aria-label="Hoofdmenu">
       <a href="#what">Wat het doet</a>
-      <a href="#why">Waarom</a>
       <a href="#phone">Telefoon</a>
       <a href="#computer">Computer</a>
       <a href="#standalone">ESP32-S3</a>
@@ -65,13 +64,13 @@
     <div>
       <p class="crumb"><a href="../">Terug naar LibreTag</a></p>
       <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h1>Draai je eigen brug</h1></div>
-      <p class="lede">Een brug is een MeshCore-radionode met een klein programma, of een zelfstandig ESP32-S3-bord dat beide doet. Hij brengt LibreTag-meldingen van het mesh naar Nostr-relays en brengt de bevestigingen en commando's van de eigenaar terug naar de tracker. Iedereen kan er een draaien, en elke nieuwe brug betekent minder floods op het gemeenschapsmesh.</p>
+      <p class="lede">Een brug is een MeshCore-radionode met een klein programma, of een zelfstandig ESP32-S3-bord dat beide doet. Hij brengt LibreTag-meldingen van het mesh naar Nostr-relays en brengt de bevestigingen en commando's van de eigenaar terug naar de tracker. Iedereen kan er een draaien, en elke nieuwe brug maakt het netwerk steviger en het gedeelde mesh rustiger.</p>
       <div class="cta">
         <a class="btn" href="#phone">Instellen op een telefoon</a>
         <a class="btn ghost" href="#computer">Instellen op een computer</a>
         <a class="btn ghost" href="#standalone">Zelfstandig ESP32-S3</a>
       </div>
-      <p class="status">Huidige versies: Android-brug 0.6.0, Python-brug 0.7.0 (beide previews) en een experimentele zelfstandige ESP32-S3-firmware.</p>
+      <p class="status">Huidige versies: Android-brug 0.7.0, Python-brug 0.8.0 (beide previews) en een experimentele zelfstandige ESP32-S3-firmware.</p>
     </div>
   </div>
 </section>
@@ -85,26 +84,22 @@
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Geeft antwoorden terug</h3><p>Als de app van de eigenaar een melding bevestigt, stuurt de brug die haar hoorde de bevestiging terug als zero-hop, zodat geen repeater hem doorstuurt. Voor een tracker die een of twee repeaters verderop zit, antwoordt hij langs dat korte pad. Commando's wachten in een Nostr-postbus en gaan uit als de tracker luistert.</p></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Controleert wat hij verstuurt</h3><p>Hij stuurt alleen commando's die zijn ondertekend met de sleutel waar de eigen melding van de tracker naar wijst, dus een vreemde kan je brug niet gebruiken om met andermans tracker te praten. Hij houdt eigen limieten voor zendtijd aan. Horen meerdere bruggen dezelfde melding, dan antwoordt er één: voor het verzenden luistert elke brug even of hetzelfde antwoord al in de lucht is.</p></li>
     </ul>
-  </div>
-</section>
-
-<section id="why">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Waarom er een draaien</h2></div>
-    <p class="sec-intro">Meestal verzendt een tracker niets wat repeaters doorgeven. Zijn melding is een stille zero-hop-groet die alleen radio's binnen bereik horen. Is er een brug of de eigen node van de eigenaar binnen bereik, dan komt de bevestiging op dezelfde manier terug en gaat de tracker weer slapen. De tracker stuurt een melding alleen als flood door de repeaters als niemand haar bevestigde, en dat moet de zeldzame terugvaloptie blijven.</p>
-    <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Minder floods</h3><p>Elke brug is een plek erbij waar een tracker zijn antwoord krijgt zonder flood. Hoe meer bruggen, hoe minder verkeer trackers toevoegen aan het gemeenschapsmesh dat iedereen op MeshCore deelt.</p></div></li>
+    <div class="testing" id="why">
+      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Waarom er een draaien</h3></div>
+      <ul class="feat">
+        <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Een rustiger mesh</h3><p>Elke brug is een plek meer waar een tracker zijn antwoord krijgt zonder de melding verder via de repeaters te sturen. Hoe meer bruggen, hoe minder verkeer trackers op het communitymesh leggen dat iedereen bij MeshCore deelt.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Trackers zijn te vinden</h3><p>Via Nostr hoort de app een tracker alleen waar een brug hem hoort. Een brug in jouw stad betekent dat de trackers in jouw stad hun eigenaren bereiken, waar die ook zijn.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Nergens voor aanmelden</h3><p>Je maakt geen account aan. De brug bewaart de sleutels van geen enkele tracker en ontsleutelt niets. Zijn enige identiteit is een brugsleutel die hij zelf maakt, waarmee hij zich op Nostr aankondigt en met andere bruggen afspreekt wie er verstuurt.</p></div></li>
 <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Iedereen kan er een draaien</h3><p>Geen bedrijf beheert de bruggen. Ze kondigen zichzelf aan op Nostr, en de app richt commando's aan de bruggen die een tracker hoorden. Heb je een MeshCore-node en een telefoon of computer die aan blijft, dan kun je er een toevoegen.</p></div></li>
-    </ul>
+      </ul>
+    </div>
   </div>
 </section>
 
 <section id="setup" class="tint">
   <div class="wrap">
     <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Kies een opzet</h2></div>
-    <p class="sec-intro">Alle drie volgen dezelfde regels voor bruggen. Een telefoon is sneller ingesteld. Op een computer draait de brug als service, houdt hij de radio in de gaten en start hij opnieuw na een storing. Een zelfstandig ESP32-S3-bord heeft geen computer of telefoon nodig en is op dit moment experimenteel.</p>
+    <p class="sec-intro">Alle drie volgen dezelfde brugregels. Een telefoon is sneller ingesteld. Op een computer draait de brug als service die zichzelf na een storing herstart. Een zelfstandig ESP32-S3-bord heeft geen hostcomputer of telefoon nodig en is nog experimenteel.</p>
     <div class="hw three">
       <article>
         <span class="role">Optie A</span>
@@ -182,7 +177,7 @@ sf = 7
 bw_hz = 62500
 cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><ul class="plain"><li><code>regions</code> somt de floodscopes op die de brug bedient, smalste eerst: je kraj en buurkraje, de macroregio als het land er een heeft, dan het land. In Slowakije zijn de kraj-scopes <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), en het land is <code>sk</code>. In Tsjechië zijn het <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> en <code>cz-msk</code>, en het land is <code>cz</code>. Noem je eigen kraj, buurkraje waarvan je trackers hoort, je macroregio en het land. De brug noemt ze in zijn aankondiging en antwoordt op een melding in de scope van die melding.</li><li><code>[airtime]</code> moet overeenkomen met de preset van de node. Het voorbeeld is SF7 / 62,5&nbsp;kHz / CR&nbsp;4/5. Met <code>local_api</code> leest de brug de preset uit de node en waarschuwt hij als de config afwijkt.</li><li><code>[relays]</code>: de standaardwaarden zijn dezelfde relays die de app en de Android-brug gebruiken.</li></ul></li>
         <li><h3>Draai hem één keer met de hand</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><p>Kijk een minuut of twee naar het log (waar je op moet letten staat <a href="#check">hieronder</a>) en stop hem dan met Ctrl-C.</p></li>
-        <li><h3>Draai hem als service</h3><p><code>host/deploy/</code> bevat twee sjablonen. Niets installeert ze voor je. De systemd-unit start de brug 30&nbsp;s na een storing opnieuw en geeft nooit op. Op Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
+        <li><h3>Draai hem als service</h3><p><code>host/deploy/</code> bevat twee sjablonen. Niets installeert ze voor je. De systemd-unit start de brug na een storing opnieuw en geeft nooit op. Op Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
 # check the uv path in ExecStart against: command -v uv
 systemctl --user daemon-reload
@@ -210,13 +205,18 @@ uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in br
       <p>Deze experimentele optie draait de brug rechtstreeks op een ESP32-S3 + SX1262 LoRa-bord met de rol <code>nostr_bridge</code> in <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. Je hebt geen Raspberry Pi, server of telefoon nodig: voed het bord via USB en geef het wifi.</p>
       <ul class="plain"><li><b>Ondersteunde borden.</b> Heltec WiFi LoRa 32 V4.3 (met 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 en Heltec Wireless Stick Lite V3.</li><li><b>Rechtstreeks wifi en Nostr.</b> Verbindt direct met je wifi en met Nostr-relays via <code>wss://</code>, zonder companionhost of telefoon ertussen.</li><li><b>Wat het overbrugt.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) en <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
       <ol class="steps">
-        <li><h3>Bouw en flash de firmware</h3><div class="code"><pre><code># Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+        <li><h3>Flash de firmware</h3><div class="code"><pre><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+pip install esptool
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v43.bin
+esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v3.bin
+
+# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
 west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
 west flash -d build-esp-bridge
 
 # Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
 west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><p>Bouw de ZephCore-image <code>nostr_bridge</code> met <code>west</code> en flash hem via USB. Gebruik het V4.3-doel voor het bord met 2&nbsp;MB PSRAM, of het V3-doel voor Heltec WiFi LoRa 32 V3 en Wireless Stick Lite V3.</p></li>
+west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div><p>Download de bridge-image voor jouw bord van de <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">laatste release</a> en schrijf hem via USB met <code>esptool</code> naar het bord: het bestand <code>heltec_wifi_lora32_v43</code> voor de V4.3, het bestand <code>heltec_wifi_lora32_v3</code> voor de Heltec WiFi LoRa 32 V3 en de Wireless Stick Lite V3. Bouw je hem liever zelf, dan staan de <code>west</code>-commando's hieronder.</p></li>
         <li><h3>Stel wifi, preset en regio's in via USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
@@ -239,8 +239,8 @@ connected wss://relay.primal.net
 bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div>
-      <ul class="plain"><li><b>De radio.</b> <code>companion ready, channels</code> met <code>#libretag</code> in de lijst. Met de Local API zie je in plaats daarvan de preset en de regio's uit de catalogus van de node.</li><li><b>De relays.</b> <code>connected wss://…</code> voor elk ervan.</li><li><b>De aankondiging.</b> <code>announcement … accepted by N relay(s)</code>. Het is een Nostr-event (kind 38244), ondertekend met de brugsleutel, met je regio's en de radiostatus. De brug stuurt het bij het starten, elk uur en zodra de radio uitvalt of terugkomt. De app leest het om een eigenaar te vertellen dat de brug bij zijn tracker offline is, voordat hij alarm slaat.</li><li><b>Waarschuwingen om te lezen.</b> <code>the node runs SF… but [airtime] says …</code> betekent dat de config niet bij de preset van de node past. <code>radio down (…)</code> betekent dat de brug de node kwijt is. Hij blijft draaien, meldt het in zijn aankondiging en probeert de node terug te krijgen.</li></ul>
-      <p>Elk uur schrijft de brug een hartslag: wat hij hoorde en publiceerde, de gebruikte zendtijd en de radiostatus. Dit toont hem en stopt met code 1 als hij meer dan twee uur oud is, zodat een cronjob je kan waarschuwen:</p>
+      <ul class="plain"><li><b>De radio.</b> <code>companion ready, channels</code> met <code>#libretag</code> in de lijst. Met de Local API zie je in plaats daarvan de preset en de regio's uit de catalogus van de node.</li><li><b>De relays.</b> <code>connected wss://…</code> voor elk ervan.</li><li><b>De aankondiging.</b> <code>announcement … accepted by N relay(s)</code>. Het is een Nostr-event (kind 38244), ondertekend met de brugsleutel, met je regio's en de radiostatus. De brug stuurt het bij het starten, regelmatig en zodra de radio uitvalt of terugkomt. De app leest het om een eigenaar te vertellen dat de brug bij zijn tracker offline is, voordat hij alarm slaat.</li><li><b>Waarschuwingen om te lezen.</b> <code>the node runs SF… but [airtime] says …</code> betekent dat de config niet bij de preset van de node past. <code>radio down (…)</code> betekent dat de brug de node kwijt is. Hij blijft draaien, meldt het in zijn aankondiging en probeert de node terug te krijgen.</li></ul>
+      <p>De brug schrijft regelmatig een hartslag: wat hij hoorde en publiceerde, de gebruikte zendtijd en de radiostatus. Dit toont hem en stopt met code 1 als hij verouderd is, zodat een cronjob je kan waarschuwen:</p>
       <div class="code"><pre><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Gekopieerd">Kopiëren</button></div>
       <p class="note">Op Android toont de brug-app hetzelfde op het hoofdscherm: de status van MeshCore Hub en de relays, statistieken en een activiteitenlijst. Sluit een zelfstandig ESP32-S3-bord aan op USB en draai <code>uv run nostrmesh hw status</code>.</p>
     </div>
@@ -312,7 +312,7 @@ Rules:
    macOS (launchd): copy ~/libre-tag/host/deploy/local.nostrmesh.plist to ~/Library/LaunchAgents/, replace /Users/YOU with my home directory and set the uv path to the output of "command -v uv". Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist. Check: launchctl print gui/$(id -u)/local.nostrmesh and tail -n 50 ~/Library/Logs/nostrmesh.log
    In the service log, look for the same lines as in step 7.
 
-9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last hourly heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
+9. Summary. Tell me the bridge npub, the regions, the port, where the log is, how to stop the service, and that "uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml" shows the last heartbeat once the first one is written. Then remind me to tell the LibreTag project that this bridge runs, with its npub and region scope (no exact address): a Nostr message to npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu (https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu) or an issue at https://github.com/jooray/libretag/issues.</code></pre>
     </div>
     <p class="more">De volledige brugreferentie, met elke instelling en het draadformaat, staat in <a href="https://github.com/jooray/libretag/blob/main/docs/nostr-mesh-bridge.md" rel="noopener" target="_blank">docs/nostr-mesh-bridge.md</a>.</p>
   </div>
@@ -326,6 +326,6 @@ Rules:
     <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=nl&amp;ref=web" rel="noopener" target="_blank">Steun het project</a><a href="../../bridge/" hreflang="en" lang="en">English</a><a href="../../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../../cs/bridge/" hreflang="cs" lang="cs">Čeština</a><a href="../../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../../es/bridge/" hreflang="es" lang="es">Español</a></div>
   </div>
 </footer>
-<script src="../../main.js?v=2" defer></script>
+<script src="../../main.js?v=3" defer></script>
 </body>
 </html>

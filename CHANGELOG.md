@@ -2,6 +2,23 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.1: install LibreTag from the phone, sync after sleep
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.0 (unchanged) |
+| Android app | 0.17.1 |
+| Android bridge ("Nostr bridge") | 0.7.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.8.0 (unchanged) |
+| Web app | 0.6.2 |
+| ZephCore bridge node | patch 0075 (unchanged) |
+
+- **Install from the phone:** the Add tag wizard installs LibreTag on a Wio Tracker L1 or MeshTracker X1 with other firmware (1200 baud touch into the bootloader, then the bundled serial DFU) and on a Heltec WiFi LoRa 32 V3 (ESP32 ROM loader over the CP2102, deflated write at 0x0, MD5 check). Service updates Heltec tags the same way. Images are bundled and pinned by SHA-256.
+- **Report sync needs a real answer:** a catch-up moves the sync mark (web `syncedTo`, Android `reportSyncAt`) only when at least one relay sent EOSE for every page. nostr-tools fires `oneose` on its own timer too, so the web app now queries each relay itself. A relay that counts as connected but stays silent is closed and reconnected (web) or freshened (Android). A live report no longer moves the web app's mark.
+- Bridges need nothing: they publish reports and do not page a report backlog with a sync mark.
+
+Release notes: `docs/release-notes/app-0.17.1.md`.
+
 ## 0.17.0: LT3 wire format
 
 | Part | Version |

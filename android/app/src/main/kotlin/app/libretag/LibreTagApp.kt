@@ -582,7 +582,8 @@ class LibreTagApp : Application() {
                     if (store.trackers.value.isEmpty()) return@guarded
                     ensureLiveAll(force = true)
                     val last = store.reportSyncAt
-                    syncBacklog(if (last > 0) last - app.libretag.nostr.ReportSync.OVERLAP_S else now / 1000 - FIRST_SYNC_S)
+                    // nobody answered: try again at the next pass, not in SYNC_EVERY_MS
+                    if (!syncBacklog(if (last > 0) last - app.libretag.nostr.ReportSync.OVERLAP_S else now / 1000 - FIRST_SYNC_S)) wasOnline = false
                 }
             }
             // try again at the next pass
@@ -590,22 +591,36 @@ class LibreTagApp : Application() {
         }
     }
 
-    /** Every kind 4243 from [sinceS] to now, page by page; past the cap the rest by the window query. */
-    private suspend fun syncBacklog(sinceS: Long) = syncLock.withLock {
+    /**
+     * Every kind 4243 from [sinceS] to now, page by page; past the cap the rest by the window query.
+     * false: no relay answered (the sync mark stays where it was).
+     */
+    private suspend fun syncBacklog(sinceS: Long): Boolean = syncLock.withLock {
         val nowS = System.currentTimeMillis() / 1000
         val from = maxOf(sinceS, nowS - FIRST_SYNC_S)
-        if (relays.connected.value.first == 0) return@withLock
+        if (relays.connected.value.first == 0) return@withLock false
+        // every page needs a real EOSE from at least one relay, or the range stays unsynced
+        var answered = true
         val res = app.libretag.nostr.ReportSync.backlog(from, nowS, { s, u, l ->
-            relays.query(listOf(buildJsonObject {
+            val (evs, eosed) = relays.queryAnswered(listOf(buildJsonObject {
                 put("kinds", buildJsonArray { add(JsonPrimitive(LibreTag.NOSTR_REPORT_KIND)) })
                 put("since", s); put("until", u); put("limit", l)
-            }), 15_000).mapNotNull { NostrEvent.fromJson(it) }
+            }), 15_000)
+            if (eosed == 0) answered = false
+            evs.mapNotNull { NostrEvent.fromJson(it) }
         })
         for (e in res.events) onReportEvent(e)
         DiagLog.i(TAG, "report sync: ${res.events.size} events since ${nowS - from} s ago" + if (res.complete) "" else ", cap reached, window query for the rest")
         if (!res.complete) windowQuery(from, res.uncoveredUntil)
+        if (!answered) {
+            // connected sockets that stayed silent are dead: reconnect them, keep the mark, ask again next pass
+            DiagLog.w(TAG, "report sync: no relay answered, the range stays open")
+            relays.freshen()
+            return@withLock false
+        }
         store.reportSyncAt = maxOf(store.reportSyncAt, nowS)
         markBackfilled()
+        true
     }
 
     /** Started by the backup alarm: wait for a relay and fetch what came since the last sync. */

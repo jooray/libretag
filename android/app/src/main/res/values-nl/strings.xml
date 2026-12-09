@@ -601,6 +601,11 @@
     <string name="wz_reset_failed">Het resetten is niet gelukt. Haal de tracker los, sluit hem opnieuw aan en probeer het nog eens.</string>
     <string name="wz_not_tag_title">Geen LibreTag-tracker</string>
     <string name="wz_not_tag">Het apparaat aan de kabel antwoordt niet als een LibreTag-tracker. Draait er de LibreTag-firmware op (0.5 of nieuwer)?</string>
+    <string name="wz_flash_foreign">Is dit een Wio Tracker L1, MeshTracker X1 of Heltec WiFi LoRa 32 V3 met andere firmware, zoals MeshCore of Meshtastic? De app kan LibreTag erop zetten en de huidige firmware vervangen.</string>
+    <string name="wz_flash_foreign_btn">LibreTag installeren</string>
+    <string name="wz_flash_board_title">Welk board is het?</string>
+    <string name="wz_flash_confirm">LibreTag %1$s op de %2$s installeren? De huidige firmware en de instellingen ervan worden vervangen. Laat de kabel aangesloten tot de app meldt dat het klaar is.</string>
+    <string name="wz_flash_go">Installeren</string>
     <string name="wz_name_ph">Rugzak, Auto, Max…</string>
     <string name="wz_new_tag">Nieuwe tracker</string>
     <string name="wz_pair">Koppelen</string>

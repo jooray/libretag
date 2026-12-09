@@ -54,6 +54,17 @@ class UsbSerial private constructor(
         conn.close()
     }
 
+    /**
+     * The 1200 baud touch (CDC only): line coding 1200 and DTR down, then the caller closes the port.
+     * The Adafruit nRF52 bootloader's Arduino convention, honoured by MeshCore, ZephCore and Meshtastic
+     * on the Wio Tracker L1 and MeshTracker X1; LibreTag's own firmware ignores it (it has `dfu serial`).
+     */
+    fun touch1200() {
+        if (cp210x) return
+        setLineCoding(1200)
+        setDtr(false)
+    }
+
     private fun setDtr(on: Boolean) {
         val ifc = control ?: return
         // SET_CONTROL_LINE_STATE: DTR | RTS
@@ -96,7 +107,22 @@ class UsbSerial private constructor(
         cpRequest(CP_SET_MHS, CP_MHS_MASK)
     }
 
+    /**
+     * DTR and RTS on a CP210x (true = asserted), for the ESP32 ROM loader ([app.libretag.usb.esp.EspLoader]):
+     * the only place besides [cpReset] that moves them, since on the Heltec they drive EN and IO0.
+     */
+    fun cpLines(dtr: Boolean, rts: Boolean) {
+        if (!cp210x) return
+        cpRequest(CP_SET_MHS, CP_MHS_MASK or (if (dtr) CP_DTR else 0) or (if (rts) CP_RTS else 0))
+    }
+
+    fun cpBaud(baud: Int) {
+        if (!cp210x) return
+        cpRequest(CP_SET_BAUDRATE, 0, byteArrayOf(baud.toByte(), (baud shr 8).toByte(), (baud shr 16).toByte(), (baud shr 24).toByte()))
+    }
+
     companion object {
+        private const val CP_DTR = 0x0001
         private const val CP_SET_MHS = 0x07
         /** SET_MHS: write both DTR (bit 8) and RTS (bit 9); values in bits 0 (DTR) and 1 (RTS) */
         private const val CP_MHS_MASK = 0x0300
