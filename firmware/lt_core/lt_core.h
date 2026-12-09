@@ -721,7 +721,7 @@ int lt_channel_unwrap_any(const uint8_t key[16], const uint8_t *payload, size_t 
 #define LT_HOLD_MIN_EXTRA_S 300U
 #define LT_ACK_DECIDE_MS 12000U /* decision point after a hello (immediate cases) */
 #define LT_ACK_PER_HOP_MS 1500U /* + 1.5 s per hop after a routed copy (field walk: 0.6-1.2 s a hop) */
-#define LT_WIDE_AFTER_MS 8000U  /* copy 10 when copy 0 was not heard repeated within 8 s */
+#define LT_WIDE_AFTER_MS 12000U /* copy 10 when copy 0 got no ACK or command within 12 s (0.11.1; 8 s before) */
 
 typedef struct {
 	uint8_t hold;        /* units of 3 h; 0 = every report has to arrive */
@@ -843,12 +843,16 @@ typedef struct {
 	bool widened;
 	uint32_t widened_at_s;
 } lt_ladder_t;
-/* After flood copy 0 at lad->lvl: returns the level of copy 10 to send now (-1 none); `important`: a
- * flood that matters (copy 10 in the same wake-up), otherwise only the next flood goes wider. */
-int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s);
-/* back to the narrowest level after an ACK, on entering or leaving an area, 24 h after it widened */
-void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool ack, bool area_changed);
-/* In IDLE an unscoped flood at most once in 24 h. */
+/* After flood copy 0 at lad->lvl: returns the level of copy 10 to send now (-1 none). `evidence`: an ACK
+ * or a command (0.11.1: a heard repeat is not evidence). `important`: a flood that matters (copy 10 in
+ * the same wake-up), otherwise only the next flood goes wider. Past the widest scoped level it goes
+ * unscoped when `unscoped_ok` (once in 24 h), else back round to the narrowest level. */
+int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s,
+                          bool unscoped_ok);
+/* back to the narrowest level after a near ACK, on entering or leaving an area, 24 h after it widened;
+ * a routed ACK or an ACK to a flood keeps the level that worked */
+void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool near_ack, bool area_changed);
+/* An unscoped flood at most once in 24 h, in every mode (0.11.1; the name is older). */
 static inline bool lt_idle_unscoped_ok(bool had, uint32_t last_s, uint32_t now_s)
 {
 	return !had || now_s - last_s >= 86400U;
@@ -959,9 +963,11 @@ bool lt_link_on_ack(lt_link_state_t *s, const lt_link_in_t *in, const lt_ack_t *
 bool lt_link_on_unconfirmed(lt_link_state_t *s, const lt_link_in_t *in, const lt_link_out_t *o);
 /* A report flood (copy 0) went out: level and budget bookkeeping. unscoped: at the widest level. */
 void lt_link_on_flood_sent(lt_link_state_t *s, const lt_link_in_t *in, const lt_link_out_t *o, bool unscoped);
-/* 8 s after copy 0: evidence (repeated, ACK, command). Returns the level of copy 10 (-1 none). */
+/* 12 s after copy 0 (0.11.1). evidence: an ACK or a command, the ladder widens without it; repeated: a
+ * repeater was heard repeating copy 0 (or evidence), R29 adds a flood without it. Returns the level of
+ * copy 10 (-1 none). */
 int lt_link_on_flood_result(lt_link_state_t *s, const lt_link_in_t *in, uint8_t n_levels, bool evidence,
-                            const lt_link_out_t *o);
+                            bool repeated, const lt_link_out_t *o);
 /* The listen window of a report closed (acked: an ACK came in it): a moved NEAR hello becomes pending. */
 void lt_link_on_window_end(lt_link_state_t *s, const lt_link_out_t *o, bool acked);
 /* The check after a pending hello is over (acked: an ACK for (n, k) came; nb_moved: without a fix the

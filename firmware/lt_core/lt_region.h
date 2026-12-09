@@ -49,9 +49,10 @@ uint8_t lt_country_at(int32_t lat_e7, int32_t lon_e7);
  * the one at the position first (if known). Returns the count. */
 size_t lt_countries_near(int32_t lat_e7, int32_t lon_e7, uint32_t radius_m, uint8_t *out, size_t cap);
 
-/* Regions inside a country (Slovakia: the kraje), one raster per home network, generated
+/* Regions inside a country (Slovakia and Czechia: the kraje; Austria, Germany: the states; the
+ * Netherlands: the provinces), one raster per home network, generated
  * (lt_subregion_grid.c, from firmware/tools/gen_subregion_grid.py). Run-length rows of u16 words:
- * index (4 bits, 0 = none) << 12 | run (12 bits). PROTOCOL.md 2.7. */
+ * index (5 bits, 0 = none) << 11 | run (11 bits), 0.11.1. PROTOCOL.md 2.7. */
 typedef struct {
 	char net[3];                /* home network: country ISO code, case ignored */
 	lt_grid_t grid;

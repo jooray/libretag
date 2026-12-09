@@ -86,9 +86,9 @@ static uint8_t subgrid_at(const lt_subgrid_t *s, int32_t lat_e7, int32_t lon_e7)
 	if (r >= g->rows || c >= g->cols) return 0;
 	uint32_t pos = 0;
 	for (uint32_t i = s->rows[r]; i < s->rows[r + 1]; i++) {
-		pos += s->runs[i] & 0xFFF;
+		pos += s->runs[i] & 0x7FF;
 		if ((uint32_t)c < pos) {
-			uint8_t idx = (uint8_t)(s->runs[i] >> 12);
+			uint8_t idx = (uint8_t)(s->runs[i] >> 11);
 			return idx <= s->n ? idx : 0;
 		}
 	}

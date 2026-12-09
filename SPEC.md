@@ -195,7 +195,7 @@ Released together, with no compatibility to older versions. Wire formats: `PROTO
 1. In IDLE the tag's regular report goes out zero-hop (copy 9, the "hello"): a full report that no repeater forwards.
 2. Only the owner can confirm it. The app opens the report and answers with a 13 B ACK sealed with the command chain. The owner's node, or the bridge that heard the report directly, transmits it zero-hop. A bridge cannot make an ACK.
 3. A flood is the fallback, on events: the tag moved and nobody confirmed, the confirmed link went away, a command has to be answered, tracking. Never on a timer shorter than 24 h for a tag that stands still.
-4. Floods are scoped as narrowly as the tag can justify (area, country, unscoped) and widen only when nothing repeats them. Every escalation step is a new copy `j`, because repeaters drop a payload they have seen.
+4. Floods are scoped as narrowly as the tag can justify (kraj or area, macro-region, country, unscoped) and widen when no ACK or command answers them (0.11.1; before, a heard repeat was enough to stop). Every escalation step is a new copy `j`, because repeaters drop a payload they have seen.
 5. Between zero-hop and a flood there is one more step: for a standing tag one or two repeaters from a bridge, a path learned from its flood. Used only where it replaces a flood one for one.
 
 **The principle "the base station transmits nothing" has one exception:** the ACK, a 21 B zero-hop packet (or one along a path of at most two repeaters) that saves the tag a flood.
@@ -223,9 +223,9 @@ The tag runs four machines side by side.
 
 | Link | A routine report | A report that has to arrive | Timers |
 |---|---|---|---|
-| NEAR | copy 9 | copy 9; no ACK in 12 s: copy 0, then copy 10 if nothing repeats it | `hold` from the last ACK |
+| NEAR | copy 9 | copy 9; no ACK in 12 s: copy 0, then copy 10 if no ACK follows | `hold` from the last ACK |
 | ROUTED | copy 9 | copy 11 along the path; no routed ACK in 12 s + 1.5 s per hop: forget the path, flood | heartbeat 24 h, no-fix backoff |
-| FAR | copy 9 | copy 0 at `lvl`; copy 10 one level wider if nothing repeats it within 8 s | heartbeat 24 h, no-fix backoff 3, 6, 12, 24 h |
+| FAR | copy 9 | copy 0 at `lvl`; copy 10 one level wider if no ACK or command comes within 12 s | heartbeat 24 h, no-fix backoff 3, 6, 12, 24 h |
 
 At every IDLE wake-up that reports:
 
@@ -262,7 +262,7 @@ else:                                copy 9, listen
 
 **Schedule.** The anchor of PROTOCOL 2.6: it moves on a flood copy sent (origin: the flood) and on an ACK in the listen window of its own report; the previous grid stays 3 slots after a flood; a slot that passed while the tag was busy (GPS first fix, console, firmware update) is skipped; no grid after a reboot until the boot report.
 
-**Flood scope.** PROTOCOL 2.7. In Slovakia the narrowest level is the kraj the tag is in (`sk-ba`, `sk-tt`, `sk-tn`, `sk-nr`, `sk-za`, `sk-bb`, `sk-po`, `sk-ke`), from the tag's own map, unless an area row from the app covers the fix; then the Slovak macro-region (`sk-zapad`, `sk-stred`, `sk-vychod`, firmware 0.10.5), then `sk`, then unscoped. Czechia has no intermediate macro-regions in `meshcore.cz` (firmware 0.10.4): the kraj (`cz-pha` … `cz-msk`, PROTOCOL 2.7), then `cz`, then unscoped. A tag on a kraj border changes kraj only once it is about 500 m inside the new one. Measured with `scopetest`; repeater operators are asked to carry their kraj and macro-region scopes, and bridges list their own kraj, neighbouring kraje, macro-region and country.
+**Flood scope.** PROTOCOL 2.7. In Slovakia the narrowest level is the kraj the tag is in (`sk-ba`, `sk-tt`, `sk-tn`, `sk-nr`, `sk-za`, `sk-bb`, `sk-po`, `sk-ke`), from the tag's own map, unless an area row from the app covers the fix; then the Slovak macro-region (`sk-zapad`, `sk-stred`, `sk-vychod`, firmware 0.10.5), then `sk`, then unscoped. Czechia has no intermediate macro-regions in `meshcore.cz` (firmware 0.10.4): the kraj (`cz-pha` … `cz-msk`, PROTOCOL 2.7), then `cz`, then unscoped. A tag on a kraj border changes kraj only once it is about 500 m inside the new one. Measured with `scopetest`. **0.11.1:** a repeat is not evidence. A test from a node in Bratislava on 2026-12-09 (24 floods) showed repeaters repeating `GRP_DATA` and `GRP_TXT` the same way, unscoped and under `sk-ba`, `sk-zapad` and `sk`, while `sk-ke` and an unknown scope got no repeat at all. A repeat therefore only says that some nearby repeater knows the scope, not that a bridge heard the flood. The ladder climbs until an ACK or a command comes, cycles through the scoped levels and goes unscoped at most once in 24 h; a routed ACK keeps the level that worked. Repeater operators are asked to carry their kraj and macro-region scopes, and bridges list their own kraj, neighbouring kraje, macro-region and country.
 
 #### Budgets and limits
 
@@ -522,7 +522,7 @@ It does not suit ordinary position reporting: status `ACTIVE` triggers a full-sc
 
 ### 6.4 Automatic switching of radio parameters by position
 
-**0.10.0:** on top of the country region below, a flood first uses the scope of a bridge area the tag is in, and the level widens to the country and then unscoped only when nothing repeats it (3.2, PROTOCOL 2.7). Near a border to a neighbour on the same radio with another region or none, the country level is skipped (area, then unscoped).
+**0.10.0:** on top of the country region below, a flood first uses the scope of a bridge area the tag is in, and the level widens to the country and then unscoped only when nothing answers it (3.2, PROTOCOL 2.7; 0.11.1: only an ACK or a command counts, a heard repeat no longer does). Near a border to a neighbour on the same radio with another region or none, the country level is skipped (area, then unscoped).
 
 Networks in different countries run on different presets (frequency, BW, SF, CR) and may require a regional transport code. The tracker has to change this **autonomously from the GNSS position**:
 
@@ -547,15 +547,19 @@ Networks in different countries run on different presets (frequency, BW, SF, CR)
 - **Region:** in Slovakia definitely `sk`. **If we are not sure about the region, we send without a region** (unscoped flood). Repeaters forward it unless explicitly forbidden (`region denyf *`).
 - **Presets:** the source is the official configuration that the MeshCore app draws on: `https://api.meshcore.nz/api/v1/config`, key `suggested_radio_settings`. State as of 2026-11-14:
 
-  | Country | Frequency / BW / SF / CR | Hash in path | Region |
-  |---|---|---|---|
-  | Slovakia | 869.618 / 62.5 / 7 / 5 | 2 B | `sk` |
-  | Hungary | 869.618 / 62.5 / 7 / 5 | 2 B | ? (no region) |
-  | Czechia (Narrow) | 869.432 / 62.5 / 7 / 5 | 2 B | ? (no region) |
-  | Switzerland | 869.618 / 62.5 / 8 / 8 | 1 B | ? |
-  | EU/UK (Narrow), default for other EU countries | 869.618 / 62.5 / 8 / 8 | 1 B | no region |
+  | Country | Frequency / BW / SF / CR | Hash in path | Country region (0.11.1) | Regions below it |
+  |---|---|---|---|---|
+  | Slovakia | 869.618 / 62.5 / 7 / 5 | 2 B | `sk` | kraje `sk-ba` … under `sk-zapad/stred/vychod` |
+  | Czechia (Narrow) | 869.432 / 62.5 / 7 / 5 | 2 B | `cz` | kraje `cz-pha` … `cz-msk` |
+  | Hungary | 869.618 / 62.5 / 7 / 5 | 2 B | `hu` | none (meshcore.hu uses one flat region) |
+  | Austria | 869.618 / 62.5 / 8 / 8 | 1 B | `at` | Bundesländer `at-w`, `at-noe`, `at-bgld`, `at-ktn`, `at-stmk`, `at-ooe`, `at-sbg`, `at-t`, `at-vbg` under `at-ost/sued/west` (meshcore.at) |
+  | Germany | 869.618 / 62.5 / 8 / 8 | 1 B | `de` | Länder `de-bw` … `de-th` (ISO 3166-2, meshcore-de.fyi); the overlapping zones `de-nord` … are not used |
+  | Netherlands | 869.618 / 62.5 / 7 / 5 | 1 B | `nl` | provinces `nl-dr` … `nl-zh` (settings.dutchmeshcore.nl) |
+  | Switzerland | 869.618 / 62.5 / 8 / 8 | 1 B | `ch` | none: `ch-de/fr/it` are language areas without a published boundary |
+  | Poland | 869.618 / 62.5 / 8 / 8 | 1 B | `pl` | none: no national catalogue yet (`pl-mz`, `wlkp`, city codes differ by group) |
+  | EU/UK (Narrow), other EU countries | 869.618 / 62.5 / 8 / 8 | 1 B | none | |
 
-  Austria, Germany, Poland and Ukraine are not in the list, EU/UK (Narrow) without a region applies until we learn more. MeshCore Open has its own older, hard-coded list (without SK, with CR 5 for EU Narrow). Go by the official configuration. Generate the table in the firmware from it and update it at builds.
+  Researched 2026-12-09 from the community pages named in the table. Communities differ on the wildcard: SK, CZ, AT and HU keep `*` allowed, meshcore.ch and settings.dutchmeshcore.nl tell operators to deny it, some German repeaters deny it or `de`. The ladder (PROTOCOL 2.7) cycles through the scoped levels, so it does not depend on unscoped floods. Path hash sizes: NL, CH and PL communities recommend 2 or 3 bytes, but the tag follows `api.meshcore.nz` (1 B) because repeaters older than 1.14 drop longer hashes; revisit when the API changes. Limburg (NL) and southern Poland (SF6) run other presets that the table does not know. MeshCore Open has its own older, hard-coded list (without SK, with CR 5 for EU Narrow). Go by the official configuration. Generate the table in the firmware from it and update it at builds.
 - **Hash size in the path:** SK, HU and CZ use 2-byte hashes in the packet path (`path_len = 0x40` on send). The tracker takes it from the country preset. Python (`Packet`), the C core and the return path of the command (the base station copies the hash size and transport codes from the report) all handle it.
 - **Without a fix:** the last known country applies. If the home network has been silent, a second copy also goes to the previous network (Implementation v1, change 2026-11-22).
 - **Without a table for the country:** stay on the last preset without a region (or with the default), never transmit on an unknown setting.

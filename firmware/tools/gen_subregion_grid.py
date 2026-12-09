@@ -16,17 +16,29 @@ Czechia: the fourteen kraje with the codes of meshcore.cz (reference:regiony, cz
 Input: geoBoundaries gbOpen CZE ADM1 (Czech Office for Surveying, Mapping and Cadastre, CC BY 4.0),
 boundaryID CZE-ADM1-73172107 (source data of 2023-01-19).
 
-Both from geoBoundaries build 2026-11-02, snapshot
+Austria (0.11.1): the nine Bundeslaender with the names of meshcore.at (at-w ... at-vbg) under the
+macro-regions at-ost / at-sued / at-west (NUTS 1). Input: geoBoundaries gbOpen AUT ADM1 (Federal Office
+for Metrology and Survey, CC BY-SA 2.0), boundaryID AUT-ADM1-97560089.
+
+Germany (0.11.1): the sixteen Laender, ISO 3166-2 lowercased (de-by ...), the community scheme of
+meshcore-de.fyi. Input: geoBoundaries gbOpen DEU ADM1 (BKG, Datenlizenz Deutschland Namensnennung 2.0),
+boundaryID DEU-ADM1-10402087.
+
+Netherlands (0.11.1): the twelve provinces (nl-nh ...) of settings.dutchmeshcore.nl. Input:
+geoBoundaries gbOpen NLD ADM1 (National Georegister, CC0 1.0), boundaryID NLD-ADM1-6811986.
+
+All from geoBoundaries build 2026-11-02, snapshot
 1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc
 (https://www.geoboundaries.org/api/current/gbOpen/<ISO3>/ADM1/ -> gjDownloadURL). The script itself
 is MIT. Attribution: THIRD_PARTY_NOTICES.md.
 
-    uv run firmware/tools/gen_subregion_grid.py geoBoundaries-SVK-ADM1.geojson geoBoundaries-CZE-ADM1.geojson
+    uv run firmware/tools/gen_subregion_grid.py geoBoundaries-SVK-ADM1.geojson geoBoundaries-CZE-ADM1.geojson \\
+        geoBoundaries-AUT-ADM1.geojson geoBoundaries-DEU-ADM1.geojson geoBoundaries-NLD-ADM1.geojson
 
 Grid: cells of RES degrees (about 556 x 370 m). A cell takes the region that holds its centre. Cells
 outside the country within HALO_M of it take the nearest region, so a fix the country raster (0.05
 degree cells) still calls that country gets a region. Each row is run-length encoded as u16 words:
-index (4 bits, 0 = none) << 12 | run length (12 bits).
+index (5 bits, 0 = none) << 11 | run length (11 bits) (0.11.1; 4 + 12 bits before).
 """
 
 import json
@@ -66,8 +78,34 @@ NETS = [
         ("CZ-72", "cz-zlk", None),  # Zlinsky
         ("CZ-80", "cz-msk", None),  # Moravskoslezsky
     ], "CZE-ADM1-73172107, Czech Office for Surveying, Mapping and Cadastre, CC BY 4.0"),
+    # Austria (0.11.1): the nine Bundeslaender with meshcore.at's names, under the NUTS-1 macro-regions
+    ("at", "AUT", (46.30, 49.10, 9.45, 17.25), [
+        ("AT-1", "at-bgld", "at-ost"),   # Burgenland
+        ("AT-2", "at-ktn", "at-sued"),   # Kaernten
+        ("AT-3", "at-noe", "at-ost"),    # Niederoesterreich
+        ("AT-4", "at-ooe", "at-west"),   # Oberoesterreich
+        ("AT-5", "at-sbg", "at-west"),   # Salzburg
+        ("AT-6", "at-stmk", "at-sued"),  # Steiermark
+        ("AT-7", "at-t", "at-west"),     # Tirol
+        ("AT-8", "at-vbg", "at-west"),   # Vorarlberg
+        ("AT-9", "at-w", "at-ost"),      # Wien
+    ], "AUT-ADM1-97560089, Federal Office for Metrology and Survey (BEV), CC BY-SA 2.0"),
+    # Germany (0.11.1): the sixteen Laender, ISO 3166-2 lowercased as in meshcore-de.fyi and
+    # funkmesh-deutschland/meshcore-region-scopes; the overlapping zones (de-nord ...) are not used
+    ("de", "DEU", (47.20, 55.10, 5.80, 15.10), [
+        ("DE-BB", "de-bb", None), ("DE-BE", "de-be", None), ("DE-BW", "de-bw", None), ("DE-BY", "de-by", None),
+        ("DE-HB", "de-hb", None), ("DE-HE", "de-he", None), ("DE-HH", "de-hh", None), ("DE-MV", "de-mv", None),
+        ("DE-NI", "de-ni", None), ("DE-NW", "de-nw", None), ("DE-RP", "de-rp", None), ("DE-SH", "de-sh", None),
+        ("DE-SL", "de-sl", None), ("DE-SN", "de-sn", None), ("DE-ST", "de-st", None), ("DE-TH", "de-th", None),
+    ], "DEU-ADM1-10402087, Federal Agency for Cartography and Geodesy (BKG), dl-de/by-2-0"),
+    # Netherlands (0.11.1): the twelve provinces as in settings.dutchmeshcore.nl and localmesh.nl
+    ("nl", "NLD", (50.70, 53.70, 3.20, 7.30), [
+        ("NL-DR", "nl-dr", None), ("NL-FL", "nl-fl", None), ("NL-FR", "nl-fr", None), ("NL-GE", "nl-ge", None),
+        ("NL-GR", "nl-gr", None), ("NL-LI", "nl-li", None), ("NL-NB", "nl-nb", None), ("NL-NH", "nl-nh", None),
+        ("NL-OV", "nl-ov", None), ("NL-UT", "nl-ut", None), ("NL-ZE", "nl-ze", None), ("NL-ZH", "nl-zh", None),
+    ], "NLD-ADM1-6811986, National Georegister, CC0 1.0"),
 ]
-assert all(len(n[3]) < 16 for n in NETS)
+assert all(len(n[3]) < 32 for n in NETS)
 
 
 def rings(geom):
@@ -83,7 +121,7 @@ def raster(path, net, bounds, scopes):
     idx_of = {iso: i + 1 for i, (iso, _, _) in enumerate(scopes)}
     nrows = round((LAT1 - LAT0) / RES)
     ncols = round((LON1 - LON0) / RES)
-    assert ncols < 4096
+    assert ncols < 2048
     grid = np.zeros((nrows, ncols), dtype=np.uint8)
     xs = LON0 + (np.arange(ncols) + 0.5) * RES
     found = set()
@@ -123,9 +161,9 @@ def raster(path, net, bounds, scopes):
         i = 0
         while i < ncols:
             j = i
-            while j < ncols and row[j] == row[i] and j - i < 4095:
+            while j < ncols and row[j] == row[i] and j - i < 2047:
                 j += 1
-            words.append((int(row[i]) << 12) | (j - i))
+            words.append((int(row[i]) << 11) | (j - i))
             i = j
     offsets.append(len(words))
     assert len(words) < 65536
@@ -143,7 +181,11 @@ def main(paths):
         " * The SK tables are a Derivative Database of OpenStreetMap, (c) OpenStreetMap contributors,",
         " * available under the Open Database License 1.0 (https://opendatacommons.org/licenses/odbl/1-0/).",
         " * The CZ tables are derived from data of the Czech Office for Surveying, Mapping and Cadastre",
-        " * (CC BY 4.0). THIRD_PARTY_NOTICES.md. Do not edit; regenerate. */",
+        " * (CC BY 4.0). The AT tables are derived from data of the Austrian Federal Office for Metrology",
+        " * and Survey (BEV) via geoBoundaries (CC BY-SA 2.0; the AT tables are under the same licence).",
+        " * The DE tables are derived from data of the German Federal Agency for Cartography and Geodesy",
+        " * (BKG, dl-de/by-2-0). The NL tables come from the National Georegister (CC0 1.0).",
+        " * THIRD_PARTY_NOTICES.md. Do not edit; regenerate. */",
         '#include "lt_region.h"',
         "",
     ]

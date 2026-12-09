@@ -78,7 +78,7 @@ class Grid:
 
 @dataclass(frozen=True)
 class ProtoConfig:
-    """LT3 protocol (firmware 0.11.0, app 0.17.0) plus ablations that switch one rule off.
+    """LT3 protocol (firmware 0.11.1, app 0.17.1) plus ablations that switch one rule off.
 
     The ablations exist to show that each rule is load-bearing: each one names the scenarios that must
     fail without the rule (`expect_fail`). The checker treats any other failure as a real violation."""
@@ -98,6 +98,9 @@ class ProtoConfig:
     ble_owner_suppresses_silent: bool = True
     # Heltec bridge 0.10.8: locked owner entries are never evicted by unlocked spam.
     heltec_priority_eviction: bool = True
+    # Tag 0.11.1: only an ACK or a command is evidence that a flood scope works; a heard repeat is not
+    # (PROTOCOL.md 2.7). False models 0.11.0, where a repeat stopped the ladder.
+    ladder_ack_evidence: bool = True
     expect_fail: tuple[str, ...] = ()
 
     @classmethod
@@ -125,6 +128,13 @@ class ProtoConfig:
     def lt3_no_ack_note(cls) -> "ProtoConfig":
         return cls(name="lt3-no-ack-note (ablation)", ack_note_reconcile=False,
                    expect_fail=("S15_two_clients_keep_vs_reanchor_ack",))
+
+    @classmethod
+    def lt3_ladder_repeat_evidence(cls) -> "ProtoConfig":
+        """Firmware 0.11.0: a repeat heard by the tag stopped the scope ladder."""
+        return cls(name="lt3-ladder-repeat-evidence (0.11.0)", ladder_ack_evidence=False,
+                   expect_fail=("S22_kosice_bridge_only_on_country", "S23_no_bridge_cycles", "S24_routed_ack_keeps_level",
+                                "S26_wildcard_denied"))
 
     @classmethod
     def lt3_fifo_heltec(cls) -> "ProtoConfig":

@@ -26,6 +26,7 @@ from .engine import (
     tag_x,
 )
 from .invariants import InvariantViolation, check_invariants
+from .ladder import LADDER_SCENARIOS, conformance as ladder_conformance
 from .state import (
     BridgeProfile,
     BridgeState,
@@ -685,6 +686,7 @@ SCENARIOS: list[Callable[[ProtoConfig], ScenarioResult]] = [
     s19_must_flood_unacked_missed_flood,
     s20_reboot_boot_report,
     s21_missed_scheduled_flood_no_hello,
+    *LADDER_SCENARIOS,
 ]
 
 
@@ -781,6 +783,7 @@ CONFIGS: list[ProtoConfig] = [
     ProtoConfig.lt3_no_claim_expiry(),
     ProtoConfig.lt3_no_ack_note(),
     ProtoConfig.lt3_fifo_heltec(),
+    ProtoConfig.lt3_ladder_repeat_evidence(),
 ]
 
 
@@ -789,8 +792,8 @@ def export_vectors(path: Path) -> None:
     bundle = {
         "version": 2,
         "wire_format": "LT3",
-        "firmware": "0.11.0",
-        "app": "0.17.0",
+        "firmware": "0.11.1",
+        "app": "0.17.1",
         "generated_by": "formal.model.checker",
         "primary_config": ProtoConfig.lt3().name,
         "configs": {},
@@ -863,6 +866,14 @@ def main() -> None:
         if extra_fail or missing or (not cfg.expect_fail and matrix_bad):
             unexpected += 1
             print(f"  UNEXPECTED: failed={sorted(extra_fail)} expected-but-passed={sorted(missing)} matrix={matrix_bad}")
+
+    bad = ladder_conformance()
+    print(f"\n=== Ladder conformance with libretag.quietmesh / libretag.link: "
+          f"{'OK' if not bad else f'{len(bad)} mismatches'} ===")
+    for b in bad[:10]:
+        print(f"  {b}")
+    if bad:
+        unexpected += 1
 
     if args.export_vectors:
         export_vectors(args.export_vectors)

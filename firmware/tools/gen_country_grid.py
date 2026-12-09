@@ -16,7 +16,8 @@ encoded as u16 words: country index (6 bits) << 10 | run length (10 bits). Index
 Presets: https://api.meshcore.nz/api/v1/config, suggested_radio_settings, read 2026-11-14.
 Countries not listed there use "EU/UK (Narrow)" only when they are EU/EEA/UK/CH/microstates
 (same 869.4-869.65 MHz rules). Everyone else (UA, BY, RU, TR, Balkans, ...) is unknown.
-Regions (flood scope): only "sk" is known. Unknown region = unscoped flood.
+Regions (flood scope, 0.11.1): sk, cz, hu, nl, ch, at, de, pl from the community catalogues. Unknown region =
+unscoped flood.
 """
 
 import sys
@@ -42,16 +43,19 @@ PRESETS = [
 P = {p[0]: i for i, p in enumerate(PRESETS)}
 
 # ISO 3166 alpha-2, Natural Earth ADM0_A3, preset, region (None = unscoped)
-EU_NARROW = """AT AUT DE DEU PL POL FR FRA IT ITA ES ESP BE BEL LU LUX DK DNK SE SWE NO NOR FI FIN
+EU_NARROW = """FR FRA IT ITA ES ESP BE BEL LU LUX DK DNK SE SWE NO NOR FI FIN
 IE IRL GB GBR SI SVN HR HRV RO ROU BG BGR GR GRC EE EST LV LVA LT LTU IS ISL LI LIE MT MLT
 CY CYP MC MCO SM SMR VA VAT AD AND""".split()
 COUNTRIES = [
     ("SK", "SVK", P["Slovakia"], "sk"),
-    ("HU", "HUN", P["Hungary"], None),
+    ("HU", "HUN", P["Hungary"], "hu"),          # 0.11.1: meshcore.hu, one flat region
     ("CZ", "CZE", P["Czech Republic (Narrow)"], "cz"),
-    ("NL", "NLD", P["Netherlands"], None),
+    ("NL", "NLD", P["Netherlands"], "nl"),      # 0.11.1: settings.dutchmeshcore.nl
     ("PT", "PRT", P["Portugal 868"], None),
-    ("CH", "CHE", P["Switzerland"], None),
+    ("CH", "CHE", P["Switzerland"], "ch"),      # 0.11.1: meshcore.ch (repeaters deny unscoped floods)
+    ("AT", "AUT", P["EU/UK (Narrow)"], "at"),   # 0.11.1: meshcore.at
+    ("DE", "DEU", P["EU/UK (Narrow)"], "de"),   # 0.11.1: meshcore-de.fyi
+    ("PL", "POL", P["EU/UK (Narrow)"], "pl"),   # 0.11.1: meshcorepolska.org, diver.net.pl, mcwlkp.pl
 ] + [(EU_NARROW[i], EU_NARROW[i + 1], P["EU/UK (Narrow)"], None) for i in range(0, len(EU_NARROW), 2)]
 assert len(COUNTRIES) < 63
 

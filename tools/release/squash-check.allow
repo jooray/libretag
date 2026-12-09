@@ -1,6 +1,6 @@
 # <path glob> <regex on the line>: findings that are fine to publish (tools/release/squash_check.py)
-# region test: public town centres (kraj seats, towns near kraj borders, Vienna, Miskolc; Czech kraj seats), not a private place
-firmware/lt_core/test/region_test.c	/\* (Bratislava|Wien|Malacky|Senec|Skalica|Miskolc|Olomouc) \*/|/\* Bratislava on the Czech network \*/|/\* (another|no) home network|/\* left \*/|plan\(48\.1486, 17\.1077
+# region test: public town centres (kraj seats, towns near kraj borders, Vienna, Miskolc; Czech kraj seats; Austrian and German state capitals), not a private place
+firmware/lt_core/test/region_test.c	/\* (Bratislava|Wien|Malacky|Senec|Skalica|Miskolc|Olomouc) \*/|/\* Bratislava on the Czech network \*/|/\* (another|no) home network|/\* left \*/|plan\(48\.1486, 17\.1077|/\* (Stephansdom, Wien|St\. Poelten|Marienplatz, Muenchen|Bratislava: within the 5 km halo of Niederoesterreich) \*/|\{48\.2085, 16\.3731, "at", "at-w", "at-ost"\}|\{48\.1374, 11\.5755, "de", "de-by", NULL\}
 # NIP-17 example keys from the NIP itself (public test data)
 pwa/tests/vectors/nip17-examples.json	nsec1
 # this script's own pattern list

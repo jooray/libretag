@@ -1,6 +1,6 @@
 # LibreTag formal model and Lean 4 proofs
 
-This directory checks the LT3 wire format (firmware 0.11.0, app 0.17.0) in two ways:
+This directory checks the LT3 wire format (firmware 0.11.1, app 0.17.1) in two ways:
 
 - `model/` is an executable multi-actor simulator. It runs adversarial scenarios and a fault matrix.
 - `lean/` holds machine-checked proofs about simplified transition functions.
@@ -41,6 +41,7 @@ Configurations:
 | `lt3-no-claim-expiry` | ablation | S21 fails |
 | `lt3-no-ack-note` | no ACK-note reconciliation | S15 fails |
 | `lt3-fifo-heltec` | FIFO eviction on the Heltec | S12 fails |
+| `lt3-ladder-repeat-evidence` | firmware 0.11.0: a heard repeat stops the scope ladder | S22, S23, S24, S26 fail |
 
 The two proposed app rules:
 
@@ -124,3 +125,28 @@ Build:
 ```sh
 cd formal/lean && lake build
 ```
+
+## Flood-scope ladder (0.11.1)
+
+`model/ladder.py` models the ladder (PROTOCOL.md 2.7) and the part of MeshCore that decides whether a
+scoped flood reaches a bridge: a repeater forwards a scoped flood only when it carries exactly that
+region (no inheritance), an unscoped one only when its wildcard `*` allows floods, and a bridge ACKs a
+flood it heard within 2 hops. The tag's rule is written from the protocol text and compared
+exhaustively on small inputs with `libretag.quietmesh.ladder_after_flood` and `libretag.link.level_next`
+(printed as "Ladder conformance"). Invariants: `INV_LADDER_REACHES` (a report reaches a reachable bridge
+within 2 floods), `INV_UNSCOPED_24H`, `INV_LADDER_COVERS` (every scoped level is tried in one cycle),
+`INV_LEVEL_KEPT` (a routed ACK keeps the level), `INV_NEAR_NARROW`, `INV_COPY10_BOUND`.
+
+| ID | What it checks |
+|---|---|
+| S22 | Košice: sk-ke and sk-vychod are repeated locally, only sk reaches a bridge (3 hops, no ACK) |
+| S23 | no bridge for 3 days: the scoped levels cycle, unscoped at most once in 24 h |
+| S24 | bridge 2 hops away on sk: after the routed ACK no more copies 10 |
+| S25 | bridge hears the tag directly: always the narrowest level |
+| S26 | repeaters deny unscoped (`region denyf *`, as in Swiss and some Dutch and German guides) |
+| S27 | one flat country region (`hu`, `ch`), unscoped denied, bridge 3 hops away: every report arrives, copy 10 at most once in 24 h |
+
+Lean section 5 proves the step function: evidence keeps the level, the level stays in range, unscoped
+only when allowed, a tag without ACKs is at `(l + k) mod m` after `k` floods and reaches every scoped
+level within `m` floods, and with a repeat as evidence (0.11.0) it never leaves its level. Not modelled:
+the 24 h reset after widening in Lean (the simulator has it), area changes, copy 1 (neighbour network).

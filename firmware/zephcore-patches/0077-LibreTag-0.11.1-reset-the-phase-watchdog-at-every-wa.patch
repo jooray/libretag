@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 9 Dec 2026 22:49:45 +0100
+Subject: [PATCH] LibreTag 0.11.1: reset the phase watchdog at every wake-up (a
+ listen-only check after a check was cut after 5 s as a stall)
+
+---
+ zephcore/src/main_tracker.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 88bda9d..dfcd35b 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -3376,6 +3376,10 @@ static void start_report(void)
+ 	check_ack_routed = false;
+ 	wake_disc = false;
+ 	lost_disc_wait = false;
++	/* 0.11.1: a new wake-up starts a new phase. The timer stops in sleep, so phase_deadline() never saw
++	 * PH_SLEEP: a listen-only check after a check looked like one phase since the previous wake-up
++	 * (~30 min), was taken for a stall and cut after 5 s instead of its window. */
++	phase_was = 0xFF;
+ 	k_timer_start(&phase_tmr, K_SECONDS(5), K_SECONDS(5));
+ #if IS_ENABLED(CONFIG_LIBRETAG_WIFI)
+ 	wake_scanned = false;

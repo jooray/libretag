@@ -253,10 +253,10 @@ def test_ladder():
     for s in V["areas"]["ladder"]:
         ev = s["event"]
         if ev[0] == "flood":
-            wide, lad = q.ladder_after_flood(lad, V["areas"]["ladder_levels"], ev[1], ev[2], ev[3])
+            wide, lad = q.ladder_after_flood(lad, V["areas"]["ladder_levels"], ev[1], ev[2], ev[4], unscoped_ok=ev[3])
             assert wide == s["wide_lvl"]
         else:
-            lad = q.ladder_reset(lad, ev[1], ack=ev[0] == "ack")
+            lad = q.ladder_reset(lad, ev[1], near_ack=ev[0] == "ack")
         assert lad.lvl == s["lvl"] and lad.widened_at == s["widened_at"]
     assert q.idle_unscoped_ok(None, 0) and not q.idle_unscoped_ok(0, 3600) and q.idle_unscoped_ok(0, 86400)
 

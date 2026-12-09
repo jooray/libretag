@@ -1,6 +1,6 @@
 /-
   LibreTag LT3 / Quiet Mesh: formal protocol model and machine-checked proofs (Lean 4)
-  Target release: firmware 0.11.0, app 0.17.0.
+  Target release: firmware 0.11.1, app 0.17.1.
   SPDX-License-Identifier: MIT
 
   The theorems are about the transition functions written below, not directly about the C, Kotlin,
@@ -22,6 +22,9 @@
        P1.4 zero-hop overhearing).
     4. Heltec bounded-RAM eviction (MB_CAP = 24): capacity bound, spam never evicts an owner entry, timed
        entries never evict untimed owner entries.
+    5. Flood-scope ladder (0.11.1): evidence keeps the level, the level stays in range, unscoped only when
+       allowed, a tag without ACKs cycles through its scoped levels and reaches any of them within m
+       floods; counterexample: with a repeat as evidence (0.11.0) the tag never leaves its level.
 -/
 
 namespace LibreTag
@@ -1212,5 +1215,92 @@ theorem heltecInsertV2_timed_never_evicts_untimed_owner (mb : List BridgeEntry) 
       · split
         · exact List.mem_append_left _ (evictFurthestTimed_keeps_untimed mb (maxTimedAt mb) u hu_untimed hin)
         · exact hin
+
+/-! ## 5. Flood-Scope Ladder (firmware 0.11.1, PROTOCOL.md 2.7)
+
+`m` scoped levels (narrow to wide, indices `0 .. m-1`), then unscoped at index `m`. After flood copy 0
+at `lvl`, `evidence` is an ACK or a command (0.11.1; in 0.11.0 a heard repeat counted too).
+`unscopedOk`: no unscoped flood in the last 24 h. Mirrors `lt_ladder_after_flood` and
+`quietmesh.ladder_after_flood` (the simulator checks that equality exhaustively on small inputs). -/
+
+def ladderStep (m lvl : Nat) (evidence unscopedOk : Bool) : Nat :=
+  if evidence then lvl
+  else if lvl + 1 < m then lvl + 1
+  else if lvl + 1 = m ∧ unscopedOk = true then m
+  else 0
+
+/-- Theorem 5a: evidence keeps the level that worked. -/
+theorem ladder_evidence_keeps (m l : Nat) (u : Bool) : ladderStep m l true u = l := by
+  simp [ladderStep]
+
+/-- Theorem 5b: the level stays in range `0 .. m`. -/
+theorem ladder_in_range (m l : Nat) (e u : Bool) (h : l ≤ m) : ladderStep m l e u ≤ m := by
+  unfold ladderStep
+  split
+  · exact h
+  · split
+    · omega
+    · split <;> omega
+
+/-- Theorem 5c: without evidence the ladder reaches unscoped only when an unscoped flood is allowed
+    (so, with the bookkeeping of `last_unscoped`, at most once in 24 h). -/
+theorem ladder_unscoped_needs_ok (m l : Nat) (u : Bool) (hm : 0 < m)
+    (h : ladderStep m l false u = m) : u = true := by
+  unfold ladderStep at h
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · omega
+  · split at h
+    · rename_i hc; exact hc.2
+    · omega
+
+/-- With unscoped not allowed, one step is `+1 mod m` on the scoped levels. -/
+theorem ladder_step_mod (m x : Nat) (_hm : 0 < m) (hx : x < m) :
+    ladderStep m x false false = (x + 1) % m := by
+  unfold ladderStep
+  simp only [Bool.false_eq_true, ↓reduceIte, and_false]
+  split
+  · rename_i h; exact (Nat.mod_eq_of_lt h).symm
+  · have : x + 1 = m := by omega
+    rw [this, Nat.mod_self]
+
+def ladderRun (m l : Nat) : Nat → Nat
+  | 0 => l
+  | k + 1 => ladderStep m (ladderRun m l k) false false
+
+/-- Theorem 5d: a tag that never gets an ACK (and may not go unscoped) cycles through its scoped
+    levels: after `k` floods it is at `(l + k) mod m`. -/
+theorem ladder_run_mod (m l k : Nat) (hm : 0 < m) (hl : l < m) : ladderRun m l k = (l + k) % m := by
+  induction k with
+  | zero => simp [ladderRun, Nat.mod_eq_of_lt hl]
+  | succ k ih =>
+    simp only [ladderRun]
+    rw [ih, ladder_step_mod m _ hm (Nat.mod_lt _ hm), Nat.mod_add_mod]
+    congr 1
+
+/-- Theorem 5e (Košice): if a bridge is reachable only at scoped level `b`, the 0.11.1 ladder gets there
+    within `m` floods from any start, without ever using unscoped. -/
+theorem ladder_reaches_every_level (m l b : Nat) (hm : 0 < m) (hl : l < m) (hb : b < m) :
+    ∃ k, k < m ∧ ladderRun m l k = b := by
+  refine ⟨if l ≤ b then b - l else b + m - l, ?_, ?_⟩
+  · split <;> omega
+  · rw [ladder_run_mod m l _ hm hl]
+    split
+    · have : l + (b - l) = b := by omega
+      rw [this, Nat.mod_eq_of_lt hb]
+    · have : l + (b + m - l) = b + m := by omega
+      rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt hb]
+
+def ladderRunRepeat (m l : Nat) : Nat → Nat
+  | 0 => l
+  | k + 1 => ladderStep m (ladderRunRepeat m l k) true false
+
+/-- Theorem 5f (counterexample to 0.11.0): when the narrow scope is repeated nearby, a repeat counted as
+    evidence keeps the tag at its level for ever, so a bridge reachable only on a wider level is never
+    tried. This is why 0.11.1 counts only ACKs and commands. -/
+theorem ladder_repeat_evidence_stuck (m l k : Nat) : ladderRunRepeat m l k = l := by
+  induction k with
+  | zero => rfl
+  | succ k ih => simp [ladderRunRepeat, ih, ladder_evidence_keeps]
 
 end LibreTag

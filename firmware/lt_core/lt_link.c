@@ -9,7 +9,7 @@
  *   lt_link_on_window_end   the listen window of a hello closed: a moved NEAR tag becomes pending
  *   lt_link_on_check_end    the check after a pending hello: flood now or not
  *   lt_link_on_flood_sent   copy 0 went out: reference, budget, backoff, the parked flood
- *   lt_link_on_flood_result 8 s after copy 0: the ladder, copy 10, the extra flood of R29
+ *   lt_link_on_flood_result 12 s after copy 0: the ladder, copy 10, the extra flood of R29
  *   lt_level_next           the scope level of the next flood
  */
 #include "lt_core.h"
@@ -248,7 +248,8 @@ bool lt_link_on_ack(lt_link_state_t *s, const lt_link_in_t *in, const lt_ack_t *
 	s->pending_nofix = false;
 	s->again = false;
 	s->bk = 0;
-	lt_ladder_reset(&s->lad, in->now_s, true, false);
+	/* a near ACK: next to a bridge, the narrowest level again; a routed ACK keeps the level that worked */
+	lt_ladder_reset(&s->lad, in->now_s, !a->routed, false);
 	return true;
 }
 
@@ -313,13 +314,13 @@ void lt_link_on_flood_sent(lt_link_state_t *s, const lt_link_in_t *in, const lt_
 				s->budget_t[s->budget_n++] = now;
 			}
 		}
-		if (unscoped) {
-			s->unscoped_ok = true;
-			s->last_unscoped_s = now;
-		}
 		s->park_due = o->why == LT_WHY_MOVED;
 	} else {
 		s->park_due = false;
+	}
+	if (unscoped) { /* once in 24 h in every mode (0.11.1) */
+		s->unscoped_ok = true;
+		s->last_unscoped_s = now;
 	}
 	s->again = false;
 	s->pending = false;
@@ -327,16 +328,17 @@ void lt_link_on_flood_sent(lt_link_state_t *s, const lt_link_in_t *in, const lt_
 }
 
 int lt_link_on_flood_result(lt_link_state_t *s, const lt_link_in_t *in, uint8_t n_levels, bool evidence,
-                            const lt_link_out_t *o)
+                            bool repeated, const lt_link_out_t *o)
 {
-	int wide = lt_ladder_after_flood(&s->lad, n_levels, evidence, o->important, in->now_s);
+	int wide = lt_ladder_after_flood(&s->lad, n_levels, evidence, o->important, in->now_s,
+	                                 lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, in->now_s));
 
-	if (!evidence && o->why == LT_WHY_HOLD) {
-		s->again = true; /* R29: one more flood at the next report */
+	if (!evidence && !repeated && o->why == LT_WHY_HOLD) {
+		s->again = true; /* R29: the hold flood did not reach the mesh: one more flood at the next report */
 	}
-	if (wide >= 0 && in->mode == LT_MODE_IDLE && wide == n_levels - 1 && n_levels > 1 &&
-	    !lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, in->now_s)) {
-		wide = -1; /* unscoped in IDLE at most once in 24 h */
+	if (wide >= 0 && n_levels > 1 && wide == n_levels - 1) {
+		s->unscoped_ok = true; /* copy 10 goes out unscoped now: counted for the 24 h rule */
+		s->last_unscoped_s = in->now_s;
 	}
 	return wide;
 }
@@ -349,9 +351,10 @@ uint8_t lt_level_next(lt_link_state_t *s, uint32_t now_s, lt_mode_t mode, uint8_
 	lt_ladder_reset(&s->lad, now_s, false, false);
 	uint8_t l = s->lad.lvl < n_levels ? s->lad.lvl : (uint8_t)(n_levels - 1);
 
-	if (mode == LT_MODE_IDLE && n_levels > 1 && l == n_levels - 1 &&
-	    !lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, now_s)) {
-		l = (uint8_t)(n_levels - 2);
+	(void)mode;
+	if (n_levels > 1 && l == n_levels - 1 && !lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, now_s)) {
+		memset(&s->lad, 0, sizeof(s->lad)); /* unscoped only once in 24 h: back round to the narrowest */
+		l = 0;
 	}
 	return l;
 }

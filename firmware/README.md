@@ -25,6 +25,12 @@ firmware/tools/zephcore.sh export
 
 We split the commits in the clone by topic (radio, GPS, USB, tracker role), so that rebase conflicts are resolved in small pieces.
 
+## 0.11.1: the ladder waits for an answer, regions in six more countries
+
+- Evidence that a flood level works is an ACK or a command. A heard repeat is not (it was in 0.10.x and 0.11.0): repeaters carry scopes that no bridge hears. The scoped levels cycle; unscoped at most once in 24 h. Copy 10 after 12 s. A routed ACK keeps the level (patch 0076).
+- `phase_was` is reset at the start of every wake-up, so the 5 s phase watchdog no longer reports `stall a=5 b=2` for a listen-only wake-up after a check and cuts it short (patch 0077).
+- Country regions `at`, `de`, `nl`, `hu`, `ch`, `pl`; sub-regions for AT (Bundesländer under `at-ost/sued/west`), DE (Länder) and NL (provinces) in `lt_subregion_grid.c`, index 5 bits, 67 KB of rasters. Flash: Wio Tracker L1 546 520 B (79 %), X1 522 972 B (76 %).
+
 ## MeshTracker X1 (nRF52840 + LR2021), bench 2026-12-04
 
 - Build: `west build -b meshtracker_x1 zephcore -d build-x1 -- -DEXTRA_CONF_FILE="boards/common/tracker.conf"`. Flash 472868 B (68 %), RAM 115096 B. The partitions are the Wio Tracker L1's, so the same DFU package rules apply (`dfu.py pack ... --board meshtracker_x1`, `dist/libretag-tracker-meshtracker_x1-dfu.zip`).

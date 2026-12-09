@@ -337,7 +337,7 @@ static void test_areas(void)
 		int wide = -1;
 
 		if (v->kind == 0) {
-			wide = lt_ladder_after_flood(&lad, QV_LADDER_LEVELS, v->evidence, v->important, v->now);
+			wide = lt_ladder_after_flood(&lad, QV_LADDER_LEVELS, v->evidence, v->important, v->now, v->unscoped_ok);
 			CHECK(wide == v->wide, "ladder %zu: copy 10 level %d", i, wide);
 		} else {
 			lt_ladder_reset(&lad, v->now, v->kind == 2, false);

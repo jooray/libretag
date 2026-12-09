@@ -281,13 +281,13 @@ static void test_tables(void)
 	lt_link_decide(&s, &in, &o);
 	CHECK(o.first == LT_SEND_NEAR && !o.must, "then hellos only");
 
-	/* R29: the hold flood not heard repeated: one more flood at the next report */
+	/* R29: the hold flood neither ACKed nor heard repeated: one more flood at the next report */
 	near_at_home(&s, 0);
 	in = in_at(12 * H, true, HOME_LAT, HOME_LON);
 	lt_link_decide(&s, &in, &o);
 	CHECK(lt_link_on_unconfirmed(&s, &in, &o), "hold: flood");
 	lt_link_on_flood_sent(&s, &in, &o, false);
-	CHECK(lt_link_on_flood_result(&s, &in, 3, false, &o) == 1, "copy 10 one level wider");
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) == 1, "copy 10 one level wider");
 	in.now_s += PERIOD;
 	lt_link_decide(&s, &in, &o);
 	CHECK(o.first == LT_SEND_FLOOD && o.why == LT_WHY_AGAIN && o.idle_fallback, "R29 extra flood");
@@ -335,7 +335,7 @@ static void test_tables(void)
 	lt_link_decide(&s, &in, &o);
 	CHECK(o.first == LT_SEND_PATH && o.decide_ms == 13500, "TRACK ROUTED: copy 11, 13.5 s");
 
-	/* the ladder: copy 0 at lvl; IDLE never unscoped twice in 24 h */
+	/* the ladder: copy 0 at lvl; never unscoped twice in 24 h, in any mode (0.11.1) */
 	lt_link_init(&s);
 	CHECK(lt_level_next(&s, 0, LT_MODE_IDLE, 3) == 0, "narrowest first");
 	s.lad.lvl = 2;
@@ -344,9 +344,38 @@ static void test_tables(void)
 	CHECK(lt_level_next(&s, 10, LT_MODE_IDLE, 3) == 2, "unscoped allowed once");
 	s.unscoped_ok = true;
 	s.last_unscoped_s = 5;
-	CHECK(lt_level_next(&s, 10, LT_MODE_IDLE, 3) == 1 && lt_level_next(&s, 10, LT_MODE_LOST, 3) == 2,
-	      "IDLE: the widest scoped level within 24 h of an unscoped one");
-	CHECK(lt_level_next(&s, 86400 + 1, LT_MODE_IDLE, 3) == 0, "24 h after widening: back to the narrowest");
+	CHECK(lt_level_next(&s, 10, LT_MODE_TRACK, 3) == 0 && s.lad.lvl == 0,
+	      "within 24 h of an unscoped flood: back round to the narrowest level, TRACK too");
+	s.lad.lvl = 1;
+	s.lad.widened = true;
+	s.lad.widened_at_s = 10;
+	CHECK(lt_level_next(&s, 86400 + 11, LT_MODE_IDLE, 3) == 0, "24 h after widening: back to the narrowest");
+
+	/* 0.11.1: only an ACK or a command is evidence; the ladder cycles through the scoped levels */
+	lt_link_init(&s);
+	in = in_at(1000, false, 0, 0);
+	in.mode = LT_MODE_TRACK;
+	lt_link_decide(&s, &in, &o);
+	o.important = true;
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 1 && s.lad.lvl == 1, "no ACK: copy 10 at the macro-region");
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 2 && s.lad.lvl == 2, "no ACK: copy 10 at the country");
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 3 && s.unscoped_ok && s.last_unscoped_s == 1000,
+	      "no ACK: unscoped copy 10, counted for the 24 h rule");
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == -1 && s.lad.lvl == 0, "past unscoped: back round, no copy 10");
+	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
+	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == -1 && s.lad.lvl == 0,
+	      "unscoped used within 24 h: from the country straight back round");
+	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
+	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
+	CHECK(s.lad.lvl == 2, "at the country");
+	lt_ack_t ra = routed_ack(2);
+	lt_link_on_ack(&s, &in, &ra, false);
+	CHECK(lt_link_on_flood_result(&s, &in, 4, true, true, &o) == -1 && s.lad.lvl == 2 && lt_level_next(&s, 1100, LT_MODE_TRACK, 4) == 2,
+	      "a routed ACK keeps the level that worked");
+	lt_ack_t na2 = near_ack(4);
+	lt_link_on_ack(&s, &in, &na2, false);
+	CHECK(s.lad.lvl == 0, "a near ACK: the narrowest level again");
 }
 
 /* --- multi-day scenarios (SPEC 3.2 acceptance list) --- */
@@ -440,7 +469,7 @@ static void report(lt_link_state_t *s, const struct env *e, uint32_t t, uint8_t 
 			c->acks++;
 			c->repeater_tx += hops;
 		}
-		if (lt_link_on_flood_result(s, &in, 3, heard || e->repeated, &o) >= 0) {
+		if (lt_link_on_flood_result(s, &in, 3, heard, heard || e->repeated, &o) /* 0.11.1: only an ACK is evidence */ >= 0) {
 			c->wide++;
 			c->repeater_tx += e->flood_cost;
 		}
@@ -527,15 +556,16 @@ static void test_scenarios(void)
 	c = run(&e, 2, &s);
 	CHECK(c.floods == 1 && s.link == LT_LINK_NEAR, "2. phone off 14 h: %u floods (1), link %u", c.floods, s.link);
 
-	/* 3. bridge stopped for 24 h: one flood after 12 to 15 h (repeaters repeat it) */
+	/* 3. bridge stopped for 24 h: one flood after 12 to 15 h (repeaters repeat it); no ACK, so copy 10
+	 * goes one level wider (0.11.1: a repeat is no evidence for the ladder) */
 	e.app = always;
 	e.near = bridge_window;
 	e.hops = hops0;
 	g_off_from = 3 * H;
 	g_off_to = 3 * H + 24 * H;
 	c = run(&e, 3, &s);
-	CHECK(c.floods == 1, "3. bridge off 24 h: %u floods (1)", c.floods);
-	/* the same without anything repeating the floods: R29 adds one, the next level gets copy 10 */
+	CHECK(c.floods == 1 && c.wide == 1, "3. bridge off 24 h: %u floods (1), %u copies 10 (1)", c.floods, c.wide);
+	/* the same without anything repeating the floods: R29 adds one */
 	e.repeated = false;
 	c = run(&e, 3, &s);
 	CHECK(c.floods == 2 && c.wide >= 1, "3b. unrepeated hold flood: %u floods (2), %u copies 10", c.floods, c.wide);

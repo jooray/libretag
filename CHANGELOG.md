@@ -2,6 +2,25 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.2: tracker firmware 0.11.1, flood regions in six more countries
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.1 |
+| Android app | 0.17.2 (bundles firmware 0.11.1) |
+| Android bridge ("Nostr bridge") | 0.7.0 (unchanged) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.8.1 (the ladder reference follows the firmware; the bridge is unchanged) |
+| Web app | 0.6.2 (unchanged) |
+| ZephCore bridge node | patch 0075 (unchanged) |
+
+- **Ladder evidence is an ACK or a command** (PROTOCOL 2.7): a heard repeat no longer keeps the flood level. The scoped levels cycle, unscoped is used at most once in 24 h in every mode, copy 10 waits 12 s, a routed ACK keeps the level, and a near ACK, an area change or 24 h after widening reset it. R29 still counts a repeat.
+- **Country regions** `at`, `de`, `nl`, `hu`, `ch`, `pl`, and sub-region rasters for the Austrian Bundesländer (with `at-ost/sued/west`), the German Länder and the Dutch provinces (geoBoundaries ADM1). Raster index 5 bits.
+- **Phase watchdog** starts fresh at every wake-up; a listen-only wake-up after a check is no longer cut after 5 s as a stall.
+- Formal model: ladder scenarios S22 to S27 and conformance with the Python reference; Lean section 5 proves the ladder reaches every level and that repeat evidence can get stuck.
+- Bridges need nothing: they answer in the scope of the report they heard and never look up a region. The apps need nothing: they show the level index, not region names.
+
+Release notes: `docs/release-notes/app-0.17.2.md`.
+
 ## 0.17.1: install LibreTag from the phone, sync after sleep
 
 | Part | Version |

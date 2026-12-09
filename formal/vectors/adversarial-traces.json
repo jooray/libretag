@@ -1,8 +1,8 @@
 {
   "version": 2,
   "wire_format": "LT3",
-  "firmware": "0.11.0",
-  "app": "0.17.0",
+  "firmware": "0.11.1",
+  "app": "0.17.1",
   "generated_by": "formal.model.checker",
   "primary_config": "lt3",
   "configs": {
@@ -214,6 +214,66 @@
           "description": "Moved ROUTED tag floods at once, app misses it; previous grid expires before next report",
           "cmd_delivered": null,
           "mesh_floods": 1,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
           "mesh_direct": 0,
           "mesh_routed": 0,
           "heltec_evictions": 0,
@@ -472,6 +532,66 @@
               "detail": "client.a=Grid(n=10, t0_s=1760000000, early_s=0, vias=('000a0009',), interval_s=1800, report_every=6, via_n=None) cands=[] known=True tag.anchor=Grid(n=11, t0_s=1760010800, early_s=0, vias=(), interval_s=1800, report_every=6, via_n=None) prev=None(0)"
             }
           ]
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
         }
       ],
       "fault_matrix": {
@@ -705,6 +825,66 @@
           "description": "Moved ROUTED tag floods at once, app misses it; previous grid expires before next report",
           "cmd_delivered": null,
           "mesh_floods": 1,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
           "mesh_direct": 0,
           "mesh_routed": 0,
           "heltec_evictions": 0,
@@ -951,6 +1131,66 @@
               "detail": "client.a=Grid(n=10, t0_s=1760000000, early_s=0, vias=('000a0009',), interval_s=1800, report_every=6, via_n=None) cands=[] known=True tag.anchor=Grid(n=11, t0_s=1760010800, early_s=0, vias=(), interval_s=1800, report_every=6, via_n=None) prev=None(0)"
             }
           ]
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
         }
       ],
       "fault_matrix": {
@@ -1183,6 +1423,66 @@
           "mesh_routed": 0,
           "heltec_evictions": 0,
           "violations": []
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
         }
       ],
       "fault_matrix": {
@@ -1411,6 +1711,384 @@
           "description": "Moved ROUTED tag floods at once, app misses it; previous grid expires before next report",
           "cmd_delivered": null,
           "mesh_floods": 1,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 11,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 243,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 147,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        }
+      ],
+      "fault_matrix": {
+        "states": 512,
+        "schedule_violations": 0,
+        "silence_violations": 0,
+        "budget_violations": 0,
+        "avg_floods": 0.875,
+        "max_floods": 3,
+        "sample_counterexample": null
+      }
+    },
+    "lt3-ladder-repeat-evidence (0.11.0)": {
+      "expect_fail": [
+        "S22_kosice_bridge_only_on_country",
+        "S23_no_bridge_cycles",
+        "S24_routed_ack_keeps_level",
+        "S26_wildcard_denied"
+      ],
+      "scenarios": [
+        {
+          "scenario": "S01_steady_near_zero_flood",
+          "description": "Steady NEAR 12h: 0 floods, exact_schedule_known=6/8",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 16,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S02_routed_heltec_cancels_fallback",
+          "description": "Heltec routed cmd answered -> 0 fallback floods (P2.8)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 3,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S03_happy_path_keep_anchor",
+          "description": "Routine hello with KEEP_ANCHOR: tag and app both stay on grid 10, schedule stays known",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 2,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S04_missed_flood_plus_gap2",
+          "description": "Missed flood 11 + lost report 12: report 13's anchor_delta resolves the grid exactly",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S05_gap3_second_client",
+          "description": "Client2 ACKs while Client1 misses 2 reports; Client1 resolves the grid from anchor_delta",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S06_owner_nearby_dropped_quiet_report",
+          "description": "Tag goes QUIET_OWNER next to owner's phone, initial quiet report dropped -> check false SILENT",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S07_two_clients_same_seq_other_fp",
+          "description": "Same cmd_seq 0x15, cmd_fp 7c vs 03: no false confirmation",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 10,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S08_routine_hello_between_slots_p1_1",
+          "description": "Routine report without prior send must not close command group (P1.1)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S09_owner_direct_overheard_p1_4",
+          "description": "Owner blind zero-hop overheard by routed bridge must not cancel routed TX (P1.4)",
+          "cmd_delivered": true,
+          "mesh_floods": 1,
+          "mesh_direct": 4,
+          "mesh_routed": 4,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S10_heltec_tx_fail_retry_p1_2",
+          "description": "Heltec radio fails 1st TX -> retries in window and delivers once (P1.2)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S11_forged_done_claim_heltec_p1_3",
+          "description": "Forged done claim without local report evidence rejected by Heltec (P1.3)",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S12_heltec_memory_pressure_eviction",
+          "description": "Heltec bounded RAM (MB_CAP=24, ANCHOR_CAP=128) under relay spam from stranger keys",
+          "cmd_delivered": true,
+          "mesh_floods": 2,
+          "mesh_direct": 5,
+          "mesh_routed": 0,
+          "heltec_evictions": 109,
+          "violations": []
+        },
+        {
+          "scenario": "S13_flood_budget_storm_24h",
+          "description": "Moving FAR tag with all ACKs dropped for 24h stays <= 8 IDLE floods",
+          "cmd_delivered": null,
+          "mesh_floods": 8,
+          "mesh_direct": 8,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S14_hold_expiry_must_flood",
+          "description": "Hold runs out between reports: MUST_FLOOD blocks KEEP_ANCHOR; lost ACK + missed flood",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S15_two_clients_keep_vs_reanchor_ack",
+          "description": "KEEP_ANCHOR client loses the RF race to a re-anchoring client; ACK note reconciles",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 3,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S16_set_idle_interval_change",
+          "description": "SET_IDLE 60->15 min: SCHED_MISMATCH + CMD_ACK re-anchor; app and tag settle on 15 min",
+          "cmd_delivered": true,
+          "mesh_floods": 0,
+          "mesh_direct": 9,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S17_missed_flood_gap4_exact_delta",
+          "description": "Missed flood + 3 lost reports: anchor_delta = 4 resolves grid 11 exactly",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 7,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S18_console_schedule_edit",
+          "description": "Unannounced USB interval edit: SCHED_MISMATCH -> unknown -> re-anchor on 15 min",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S19_must_flood_unacked_missed_flood",
+          "description": "PWA + ROUTED: unACKed MUST_FLOOD copy 11, missed flood, previous grid expires",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 0,
+          "mesh_routed": 1,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S20_reboot_boot_report",
+          "description": "Reboot: boot report (anchor_delta 0) -> unknown -> re-anchor -> known again",
+          "cmd_delivered": null,
+          "mesh_floods": 0,
+          "mesh_direct": 6,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S21_missed_scheduled_flood_no_hello",
+          "description": "Moved ROUTED tag floods at once, app misses it; previous grid expires before next report",
+          "cmd_delivered": null,
+          "mesh_floods": 1,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S22_kosice_bridge_only_on_country",
+          "description": "Repeated narrow scopes reach no bridge; the ladder must still reach sk",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_LADDER_REACHES",
+              "summary": "Ko\u0161ice: no report reached a bridge within 2 floods",
+              "detail": "[([('sk-ke', 1000)], False), ([('sk-ke', 2800)], False)]"
+            }
+          ]
+        },
+        {
+          "scenario": "S23_no_bridge_cycles",
+          "description": "No bridge: scoped levels cycle, unscoped once in 24 h",
+          "cmd_delivered": null,
+          "mesh_floods": 144,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_LADDER_COVERS",
+              "summary": "a scoped level was not tried in one cycle",
+              "detail": "used ['sk-ke']"
+            }
+          ]
+        },
+        {
+          "scenario": "S24_routed_ack_keeps_level",
+          "description": "A routed ACK keeps the level: later reports need no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 6,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_LADDER_REACHES",
+              "summary": "routed ACK: no report reached a bridge within 2 floods",
+              "detail": "[([('sk-ke', 1000)], False), ([('sk-ke', 2800)], False)]"
+            },
+            {
+              "invariant": "INV_LEVEL_KEPT",
+              "summary": "the level that got an ACK was not kept",
+              "detail": "{'t': 4600, 'copies': [('sk-ke', 4600)], 'repeated': True, 'delivered': False, 'acked': False, 'lvl_next': 0}"
+            }
+          ]
+        },
+        {
+          "scenario": "S25_near_bridge_narrowest",
+          "description": "Near ACK: the narrowest level, no copy 10",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": []
+        },
+        {
+          "scenario": "S26_wildcard_denied",
+          "description": "Unscoped floods denied: the ladder still reaches the country scope",
+          "cmd_delivered": null,
+          "mesh_floods": 4,
+          "mesh_direct": 0,
+          "mesh_routed": 0,
+          "heltec_evictions": 0,
+          "violations": [
+            {
+              "invariant": "INV_LADDER_REACHES",
+              "summary": "wildcard denied: no report reached a bridge within 2 floods",
+              "detail": "[([('sk-ke', 1000)], False), ([('sk-ke', 2800)], False)]"
+            }
+          ]
+        },
+        {
+          "scenario": "S27_flat_country_wildcard_denied",
+          "description": "One country region, unscoped denied, bridge 3 hops away: every report arrives",
+          "cmd_delivered": null,
+          "mesh_floods": 144,
           "mesh_direct": 0,
           "mesh_routed": 0,
           "heltec_evictions": 0,

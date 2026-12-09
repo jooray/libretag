@@ -2028,20 +2028,27 @@ void lt_set_area_encode(uint8_t slot, const lt_area_t *row, uint8_t args[14])
 	}
 }
 
-int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s)
+int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s,
+                          bool unscoped_ok)
 {
-	if (evidence || !n_levels) return -1;
-	uint8_t wider = (uint8_t)(lad->lvl + 1 < n_levels ? lad->lvl + 1 : n_levels - 1);
-	if (wider == lad->lvl) return -1;
-	lad->lvl = wider;
+	if (evidence || n_levels < 2) return -1;
+	uint8_t top = (uint8_t)(n_levels - 1); /* unscoped, always last */
+	uint8_t nxt = (uint8_t)(lad->lvl + 1);
+
+	if (nxt > top || (nxt == top && !unscoped_ok)) {
+		/* past the widest allowed level: back round to the narrowest, tried at the next flood */
+		if (lad->lvl) memset(lad, 0, sizeof(*lad));
+		return -1;
+	}
+	lad->lvl = nxt;
 	lad->widened = true;
 	lad->widened_at_s = now_s;
-	return important ? wider : -1;
+	return important ? nxt : -1;
 }
 
-void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool ack, bool area_changed)
+void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool near_ack, bool area_changed)
 {
-	if (ack || area_changed || (lad->widened && now_s - lad->widened_at_s >= 86400U)) {
+	if (near_ack || area_changed || (lad->widened && now_s - lad->widened_at_s >= 86400U)) {
 		memset(lad, 0, sizeof(*lad));
 	}
 }

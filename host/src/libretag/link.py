@@ -10,7 +10,7 @@ runs the same rows and the same multi-day scenarios here (through `sim.simulate_
     on_window_end     the listen window of a hello closed: a moved NEAR tag becomes pending
     on_check_end      the check after a pending hello: flood now or not
     on_flood_sent     copy 0 went out: reference, budget, backoff, the parked flood
-    on_flood_result   8 s after copy 0: the ladder, copy 10, the extra flood of R29
+    on_flood_result   12 s after copy 0: the ladder, copy 10, the extra flood of R29
     level_next        the scope level of the next flood
 
 Times are uptime seconds, positions 1e-7 degrees, as in the C code.
@@ -313,7 +313,8 @@ def on_ack(s: LinkState, i: LinkIn, a: Ack, near_taken: bool = False) -> bool:
             s.ref_fix, s.ref_lat_e7, s.ref_lon_e7 = True, i.lat_e7, i.lon_e7
     s.pending = s.pending_nofix = s.again = False
     s.bk = 0
-    s.lad = ladder_reset(s.lad, i.now_s, ack=True)
+    # a near ACK: next to a bridge, the narrowest level again; a routed ACK keeps the level that worked
+    s.lad = ladder_reset(s.lad, i.now_s, near_ack=not a.routed)
     return True
 
 
@@ -360,11 +361,11 @@ def on_flood_sent(s: LinkState, i: LinkIn, o: LinkOut, unscoped: bool = False) -
             _budget_prune(s, now)
             if len(s.budget_t) < IDLE_BUDGET:
                 s.budget_t.append(now)
-        if unscoped:
-            s.unscoped_ok, s.last_unscoped_s = True, now
         s.park_due = o.why == Why.MOVED
     else:
         s.park_due = False
+    if unscoped:  # once in 24 h in every mode (0.11.1)
+        s.unscoped_ok, s.last_unscoped_s = True, now
     s.again = s.pending = s.pending_nofix = False
 
 
@@ -372,14 +373,19 @@ def _unscoped_ok(s: LinkState, now: int) -> bool:
     return idle_unscoped_ok(s.last_unscoped_s if s.unscoped_ok else None, now)
 
 
-def on_flood_result(s: LinkState, i: LinkIn, n_levels: int, evidence: bool, o: LinkOut) -> int | None:
-    """8 s after copy 0. Returns the level of copy 10 to send now, or None."""
-    wide, s.lad = ladder_after_flood(s.lad, n_levels, evidence, o.important, i.now_s) if n_levels else (None, s.lad)
-    if not evidence and o.why == Why.HOLD:
-        s.again = True
-    if (wide is not None and i.mode == Mode.IDLE and wide == n_levels - 1 and n_levels > 1
-            and not _unscoped_ok(s, i.now_s)):
-        wide = None
+def on_flood_result(s: LinkState, i: LinkIn, n_levels: int, evidence: bool, o: LinkOut,
+                    repeated: bool | None = None) -> int | None:
+    """12 s after copy 0 (0.11.1; 8 s before). `evidence`: an ACK or a command, not a repeat; the ladder
+    widens without it. `repeated`: a repeater was heard repeating copy 0 (defaults to `evidence`); R29
+    adds one more flood without it. Returns the level of copy 10 to send now, or None."""
+    if repeated is None:
+        repeated = evidence
+    wide, s.lad = (ladder_after_flood(s.lad, n_levels, evidence, o.important, i.now_s,
+                                      unscoped_ok=_unscoped_ok(s, i.now_s)) if n_levels else (None, s.lad))
+    if not evidence and not repeated and o.why == Why.HOLD:
+        s.again = True  # R29: the hold flood did not reach the mesh
+    if wide is not None and n_levels > 1 and wide == n_levels - 1:
+        s.unscoped_ok, s.last_unscoped_s = True, i.now_s  # copy 10 goes out unscoped now
     return wide
 
 
@@ -388,8 +394,8 @@ def level_next(s: LinkState, now: int, mode: Mode, n_levels: int) -> int:
         return 0
     s.lad = ladder_reset(s.lad, now)
     lvl = min(s.lad.lvl, n_levels - 1)
-    if mode == Mode.IDLE and n_levels > 1 and lvl == n_levels - 1 and not _unscoped_ok(s, now):
-        lvl = n_levels - 2
+    if n_levels > 1 and lvl == n_levels - 1 and not _unscoped_ok(s, now):
+        lvl, s.lad = 0, Ladder(0, None)  # unscoped only once in 24 h: back round to the narrowest level
     return lvl
 
 
@@ -488,7 +494,7 @@ def sim_report(s: LinkState, env: LinkEnv, i: LinkIn, c: LinkCount) -> LinkOut:
             on_ack(s, i, Ack(hold=env.hold) if hops == 0 else _routed_ack(hops))
             c.acks += 1
             c.repeater_tx += hops
-        wide = on_flood_result(s, i, env.n_levels, heard or env.repeated, o)
+        wide = on_flood_result(s, i, env.n_levels, heard, o, repeated=heard or env.repeated)
         if wide is not None:
             c.wide += 1
             c.repeater_tx += env.flood_cost

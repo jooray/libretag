@@ -113,15 +113,15 @@ for c in ar["cases"]:
              f"{cs(c['area'])}, {len(lv)}, {{{', '.join(cs(x) for x in lv + [None] * (4 - len(lv)))}}}}},")
 o.append("};")
 # ladder: kind 0 flood, 1 reset, 2 ack
-o.append("struct qlad { uint8_t kind; uint8_t evidence, important; uint32_t now; int8_t wide; uint8_t lvl; uint8_t widened; uint32_t widened_at; };")
+o.append("struct qlad { uint8_t kind; uint8_t evidence, important, unscoped_ok; uint32_t now; int8_t wide; uint8_t lvl; uint8_t widened; uint32_t widened_at; };")
 o.append("static const struct qlad QV_LADDER[] = {")
 for st in ar["ladder"]:
     ev = st["event"]
     if ev[0] == "flood":
-        o.append(f"\t{{0, {int(ev[1])}, {int(ev[2])}, {ev[3]}, {-1 if st['wide_lvl'] is None else st['wide_lvl']}, {st['lvl']}, "
+        o.append(f"\t{{0, {int(ev[1])}, {int(ev[2])}, {int(ev[3])}, {ev[4]}, {-1 if st['wide_lvl'] is None else st['wide_lvl']}, {st['lvl']}, "
                  f"{int(st['widened_at'] is not None)}, {st['widened_at'] or 0}}},")
     else:
-        o.append(f"\t{{{1 if ev[0] == 'reset' else 2}, 0, 0, {ev[1]}, -1, {st['lvl']}, {int(st['widened_at'] is not None)}, "
+        o.append(f"\t{{{1 if ev[0] == 'reset' else 2}, 0, 0, 0, {ev[1]}, -1, {st['lvl']}, {int(st['widened_at'] is not None)}, "
                  f"{st['widened_at'] or 0}}},")
 o.append("};")
 o.append(f"static const uint8_t QV_LADDER_LEVELS = {ar['ladder_levels']};")

@@ -256,8 +256,31 @@ def test_ladder():
     s.lad = L.Ladder(2, 0)
     assert L.level_next(s, 10, Mode.IDLE, 3) == 2
     s.unscoped_ok, s.last_unscoped_s = True, 5
-    assert L.level_next(s, 10, Mode.IDLE, 3) == 1 and L.level_next(s, 10, Mode.LOST, 3) == 2
-    assert L.level_next(s, 86400 + 1, Mode.IDLE, 3) == 0
+    # within 24 h of an unscoped flood: back round to the narrowest level, in every mode (0.11.1)
+    assert L.level_next(s, 10, Mode.TRACK, 3) == 0 and s.lad.lvl == 0
+    s.lad = L.Ladder(1, 10)
+    assert L.level_next(s, 86400 + 11, Mode.IDLE, 3) == 0
+
+
+def test_ladder_ack_only():
+    """0.11.1: only an ACK or a command is evidence; the scoped levels cycle; a routed ACK keeps the level."""
+    s = LinkState()
+    i = LinkIn(now_s=1000, mode=Mode.TRACK)
+    o = L.decide(s, i)
+    o.important = True
+    assert L.on_flood_result(s, i, 4, False, o, repeated=True) == 1      # a repeat alone: wider
+    assert L.on_flood_result(s, i, 4, False, o) == 2
+    assert L.on_flood_result(s, i, 4, False, o) == 3 and s.last_unscoped_s == 1000
+    assert L.on_flood_result(s, i, 4, False, o) is None and s.lad.lvl == 0
+    L.on_flood_result(s, i, 4, False, o)
+    L.on_flood_result(s, i, 4, False, o)
+    assert L.on_flood_result(s, i, 4, False, o) is None and s.lad.lvl == 0  # unscoped used: straight back round
+    L.on_flood_result(s, i, 4, False, o)
+    L.on_flood_result(s, i, 4, False, o)
+    L.on_ack(s, i, Ack(routed=True, hash_size=2, path=[bytes.fromhex("a5e1")]))
+    assert s.lad.lvl == 2 and L.level_next(s, 1100, Mode.TRACK, 4) == 2
+    L.on_ack(s, i, Ack())
+    assert s.lad.lvl == 0
 
 
 # ---------------------------------------------------------------- multi-day scenarios through simulate_days

@@ -76,7 +76,14 @@ int main(void)
 	CHECK(k == 2);
 	CHECK(!strcmp(lt_countries[n[0].country].iso, "SK"));
 	CHECK(lt_presets[n[0].preset].sf == 7);
-	CHECK(lt_presets[n[1].preset].sf == 8 && n[1].path_hash_size == 1 && n[1].scope == NULL);
+	CHECK(lt_presets[n[1].preset].sf == 8 && n[1].path_hash_size == 1 && n[1].scope && !strcmp(n[1].scope, "at"));
+
+	/* 0.11.1: country scopes from the community catalogues */
+	CHECK(plan(47.4979, 19.0402, n) == 1 && n[0].scope && !strcmp(n[0].scope, "hu")); /* Budapest */
+	CHECK(plan(52.5163, 13.3777, n) == 1 && n[0].scope && !strcmp(n[0].scope, "de")); /* Brandenburger Tor */
+	CHECK(plan(52.3731, 4.8932, n) == 1 && n[0].scope && !strcmp(n[0].scope, "nl"));  /* Dam, Amsterdam */
+	CHECK(plan(46.9480, 7.4474, n) == 1 && n[0].scope && !strcmp(n[0].scope, "ch"));  /* Bundeshaus, Bern */
+	CHECK(plan(52.2297, 21.0122, n) == 1 && n[0].scope && !strcmp(n[0].scope, "pl")); /* Warszawa */
 
 	/* Cadca: SK/CZ/PL corner -> SK (or merged) and CZ on another frequency */
 	k = plan(49.4380, 18.7900, n);
@@ -166,8 +173,48 @@ int main(void)
 		{50.1478, 14.1029, "sk", NULL},     /* Kladno on the Slovak network */
 		{48.1486, 17.1077, "cz", NULL},     /* Bratislava on the Czech network */
 		{52.5200, 13.4050, "cz", NULL},     /* Berlin */
+		{48.2085, 16.3731, "at", "at-w"},    /* Stephansdom, Wien */
+		{48.2047, 15.6256, "at", "at-noe"},  /* St. Poelten */
+		{47.8456, 16.5233, "at", "at-bgld"}, /* Eisenstadt */
+		{46.6247, 14.3053, "at", "at-ktn"},  /* Klagenfurt */
+		{47.0707, 15.4395, "at", "at-stmk"}, /* Graz */
+		{48.3069, 14.2858, "AT", "at-ooe"},  /* Linz, network code in capitals */
+		{47.8095, 13.0550, "at", "at-sbg"},  /* Salzburg */
+		{47.2692, 11.4041, "at", "at-t"},    /* Innsbruck */
+		{47.5031, 9.7471, "at", "at-vbg"},   /* Bregenz */
+		{52.5163, 13.3777, "de", "de-be"},   /* Brandenburger Tor */
+		{52.3906, 13.0645, "de", "de-bb"},   /* Potsdam */
+		{48.1374, 11.5755, "de", "de-by"},   /* Marienplatz, Muenchen */
+		{48.7784, 9.1800, "de", "de-bw"},    /* Stuttgart */
+		{53.0758, 8.8072, "de", "de-hb"},    /* Bremen */
+		{53.5511, 9.9937, "de", "de-hh"},    /* Hamburg */
+		{50.0782, 8.2398, "de", "de-he"},    /* Wiesbaden */
+		{53.6355, 11.4012, "de", "de-mv"},   /* Schwerin */
+		{52.3759, 9.7320, "de", "de-ni"},    /* Hannover */
+		{51.2277, 6.7735, "de", "de-nw"},    /* Duesseldorf */
+		{49.9929, 8.2473, "de", "de-rp"},    /* Mainz */
+		{54.3233, 10.1228, "de", "de-sh"},   /* Kiel */
+		{49.2402, 6.9969, "de", "de-sl"},    /* Saarbruecken */
+		{51.0504, 13.7373, "de", "de-sn"},   /* Dresden */
+		{52.1205, 11.6276, "de", "de-st"},   /* Magdeburg */
+		{50.9848, 11.0299, "de", "de-th"},   /* Erfurt */
+		{52.3731, 4.8932, "nl", "nl-nh"},    /* Dam, Amsterdam */
+		{52.0799, 4.3113, "nl", "nl-zh"},    /* Den Haag */
+		{52.0907, 5.1214, "nl", "nl-ut"},    /* Utrecht */
+		{53.2194, 6.5665, "nl", "nl-gr"},    /* Groningen */
+		{53.2012, 5.7999, "nl", "nl-fr"},    /* Leeuwarden */
+		{52.9928, 6.5642, "nl", "nl-dr"},    /* Assen */
+		{52.5168, 6.0830, "nl", "nl-ov"},    /* Zwolle */
+		{52.5185, 5.4714, "nl", "nl-fl"},    /* Lelystad */
+		{51.9851, 5.8987, "nl", "nl-ge"},    /* Arnhem */
+		{51.4988, 3.6110, "nl", "nl-ze"},    /* Middelburg */
+		{51.6978, 5.3037, "nl", "nl-nb"},    /* 's-Hertogenbosch */
+		{50.8514, 5.6910, "nl", "nl-li"},    /* Maastricht */
+		{47.4979, 19.0402, "at", NULL},      /* Budapest on the Austrian network */
+		{48.1486, 17.1077, "at", "at-noe"},  /* Bratislava: within the 5 km halo of Niederoesterreich */
 		{10.0, 10.0, "sk", NULL},          /* outside the grid */
 		{48.1486, 17.1077, "hu", NULL},    /* another home network: no regions */
+		{47.4979, 19.0402, "hu", NULL},    /* Budapest: Hungary has one flat region */
 		{48.1486, 17.1077, NULL, NULL},    /* no home network */
 	};
 	for (size_t i = 0; i < sizeof(kraje) / sizeof(kraje[0]); i++) {
@@ -222,7 +269,8 @@ int main(void)
 		CHECK(lt_subregion_scope("sk", 0) == NULL && lt_subregion_scope("sk", 9) == NULL);
 		CHECK(lt_subregion_macro("sk", 0) == NULL && lt_subregion_macro("sk", 9) == NULL);
 	}
-	/* macro-regions: SK kraje -> sk-zapad / sk-stred / sk-vychod; CZ has none */
+	/* macro-regions: SK kraje -> sk-zapad / sk-stred / sk-vychod, AT states -> at-ost / at-sued /
+	 * at-west; CZ, DE, NL have none */
 	{
 		struct {
 			double lat, lon;
@@ -238,6 +286,14 @@ int main(void)
 			{48.7164, 21.2611, "SK", "sk-ke", "sk-vychod"},
 			{50.0875, 14.4213, "cz", "cz-pha", NULL},
 			{49.1951, 16.6068, "cz", "cz-jmk", NULL},
+			{48.2085, 16.3731, "at", "at-w", "at-ost"},
+			{47.8456, 16.5233, "at", "at-bgld", "at-ost"},
+			{46.6247, 14.3053, "at", "at-ktn", "at-sued"},
+			{47.0707, 15.4395, "at", "at-stmk", "at-sued"},
+			{48.3069, 14.2858, "at", "at-ooe", "at-west"},
+			{47.5031, 9.7471, "at", "at-vbg", "at-west"},
+			{48.1374, 11.5755, "de", "de-by", NULL},
+			{52.3731, 4.8932, "nl", "nl-nh", NULL},
 		};
 		for (size_t i = 0; i < sizeof(macros) / sizeof(macros[0]); i++) {
 			uint8_t idx = lt_subregion_at(macros[i].net, E7(macros[i].lat), E7(macros[i].lon));
