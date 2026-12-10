@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { b64decode, bytesToHex, hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
-import { ackEntries, ackPlan, moreRepublish, refreshAnchorVias, shouldKeepAnchor, foreignAckNote } from '../src/lib/acks.js';
+import { ackEntries, ackNoteSettles, ackPlan, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, shouldKeepAnchor, siblingAckAllowed, siblingAckPlan, foreignAckNote } from '../src/lib/acks.js';
 import { buildCommand, checkSlotEntries } from '../src/lib/mailbox.js';
 import { sendGrids } from '../src/lib/status.js';
 
@@ -121,6 +121,36 @@ describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
   const NOW = 1_800_000_000_000;
   const pos = (o) => ({ n: 300, j: 9, x: 'aabbccdd', receivedAt: NOW - 3000, hasFix: true, lat: 48.70, lon: 21.25, haccM: 5, ...o });
   const tag = (o = {}) => ({ chain, positions: [], intervalMin: 60, extra: {}, ...o });
+  it('sibling copies (finding 1): one live entry per (n, x, form) until a note settles one', () => {
+    const plan0 = ackPlan(tag(), pos({ j: 0, x: '00000000' }), NOW);
+    let rec = recordAck(null, plan0, ['e0'], NOW);
+    expect(rec).toMatchObject({ n: 300, ids: ['e0'], tries: [{ x: '00000000', form: 'both', id: 'e0' }] });
+    // copy 10 with another x: allowed, and its plan is live with the same form rules
+    expect(siblingAckAllowed(rec, 300, '10101010', 'both')).toBe(true);
+    expect(siblingAckAllowed(rec, 300, '00000000', 'both')).toBe(false);
+    const t = tag({ positions: [pos({ j: 0, x: '00000000' })], lastAck: rec });
+    const plan10 = siblingAckPlan(t, 300, 10, '10101010', NOW - 1000, {}, NOW);
+    expect(plan10).toMatchObject({ n: 300, j: 10, x: '10101010', form: 'both', live: true });
+    rec = recordAck(rec, plan10, ['e10'], NOW + 12_000);
+    expect(rec.ids).toEqual(['e0', 'e10']);
+    expect(rec.tries.map((x) => x.x)).toEqual(['00000000', '10101010']);
+    // copy 11 is never planned by the web app; a late sibling gets nothing (the timed entries name every copy)
+    expect(siblingAckPlan({ ...t, lastAck: rec }, 300, 11, '11111111', NOW - 1000, {}, NOW)).toBeNull();
+    expect(siblingAckPlan({ ...t, lastAck: rec }, 300, 9, '09090909', NOW - 120_000, {}, NOW)).toBeNull();
+    // an "ack sent" note naming one of the entries settles n: no third entry
+    expect(ackNoteSettles(rec, { created_at: 1_800_000_013, tags: [['y', '10101010'], ['ack', '2'], ['e', 'zz']] })).toBeNull();
+    const noted = ackNoteSettles(rec, { created_at: 1_800_000_013, tags: [['y', '10101010'], ['ack', '2'], ['e', 'e10']] });
+    expect(noted).toMatchObject({ noteAt: 1_800_000_013_000, settledBy: 'e10' });
+    expect(siblingAckAllowed(noted, 300, '09090909', 'near')).toBe(false);
+    expect(siblingAckPlan({ ...t, lastAck: noted }, 300, 9, '09090909', NOW - 1000, {}, NOW)).toBeNull();
+    // a later live attempt for the same report keeps the note; a new report starts over
+    expect(recordAck(noted, plan10, ['e11'], NOW).noteAt).toBe(1_800_000_013_000);
+    expect(siblingAckAllowed(noted, 301, '00000000', 'both')).toBe(true);
+  });
+  it('a routed ACK claim (["a", "1"]) is told apart from a command claim', () => {
+    expect(isAckClaim({ tags: [['y', 'aabbccdd'], ['hops', '2'], ['a', '1']] })).toBe(true);
+    expect(isAckClaim({ tags: [['y', 'aabbccdd'], ['hops', '2']] })).toBe(false);
+  });
   it('a hello under 40 s old: one live near entry, y = x of the copy, signed by sk_n', () => {
     const plan = ackPlan(tag(), pos(), NOW);
     expect(plan).toMatchObject({ n: 300, form: 'near', live: true, hold: 4 });

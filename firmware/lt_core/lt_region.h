@@ -93,12 +93,24 @@ typedef struct {
 
 /* Networks for a report at this position: the own country's first, then a neighbour's
  * within border_m if it uses other radio settings. Neighbours on the SAME radio settings
- * but another region get one shared unscoped copy instead (a repeater marks a packet seen
- * before its region check, so a second scoped copy with the same payload would be
- * dropped). Returns 0 when no known country is near: keep the last network. */
+ * get no copy of their own (a repeater marks a packet seen before its region check, so a
+ * second scoped copy with the same payload would be dropped): the one copy keeps the own
+ * country's region (0.11.2; unscoped before, which repeaters with `region denyf *` drop); the
+ * ladder reaches the neighbour with a level in its region (lt_border_neighbour) and the unscoped one. Returns 0 when no known country is near:
+ * keep the last network. */
 size_t lt_region_plan(int32_t lat_e7, int32_t lon_e7, uint32_t border_m, lt_net_t out[LT_REGION_MAX_NETS]);
 
 bool lt_preset_same_radio(const lt_preset_t *a, const lt_preset_t *b);
+
+/* 0.11.2: the neighbour country across a same-radio border whose region the ladder tries after the home
+ * levels (lt_levels' neighbour_scope). lt_region_plan merges such a neighbour into the home copy, so
+ * without this level a tag on the home side of Chiasso or Kreuzlingen never floods in `ch`, and Swiss
+ * repeaters deny the unscoped level. Returns a country (index) on the same radio as `home`, with a
+ * region, other than home, or 0. Hysteresis: `cur` (the one returned before) stays while it is within
+ * leave_m (or enter_m) of the position; otherwise the first such country within enter_m (centre, then
+ * the rings of lt_countries_near). */
+uint8_t lt_border_neighbour(int32_t lat_e7, int32_t lon_e7, uint8_t home, uint8_t cur, uint32_t enter_m,
+                            uint32_t leave_m);
 
 /* Region key: SHA256("#" + name)[0:16] (MeshCore TransportKeyStore auto key). */
 void lt_scope_key(const char *name, uint8_t key[16]);

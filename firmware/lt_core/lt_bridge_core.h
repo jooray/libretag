@@ -83,18 +83,20 @@ typedef struct {
 	lt_bplan_how_t how;
 	bool arm_fallback;       /* arm 12 s 0xFF6C flood fallback */
 	bool use_routed_ack;     /* for 26 B ACK entry: true = second half [13..25], false = first [0..12] */
-	bool need_claim_round;   /* wait for claim round before TX */
+	bool need_claim_round;   /* wait for claim round before TX (ACKs: live routed ACK of a flood copy only) */
 } lt_plan_out_t;
 
 typedef struct {
 	bool is_ack;
 	lt_mb_route_t route;
 	bool fb_allowed;         /* false when ["fb","0"] or no group g */
+	bool is_direct;          /* true for DIRECT/TDIRECT arrival (copy 9 or 11), false for flood/tflood */
 	bool heard_direct;       /* DIRECT arrival or 0-hop flood */
 	bool has_path;           /* reversed path available (from flood 1..2 hops or stored via path) */
-	uint8_t path_hops;       /* 1 or 2 when has_path is true */
-	uint8_t direct_max_hops; /* default 2 */
+	uint8_t path_hops;       /* 1 to 3 when has_path is true (3: routed ACKs only) */
+	uint8_t direct_max_hops; /* default 2 (commands; ACKs go up to LT_ACK_PATH_MAX) */
 	bool is_ack_26b;         /* true if ACK entry carries both near + routed 13 B halves */
+	bool is_timed;           /* entry has ["at", t]: a timed ACK goes at its slot without a claim round */
 } lt_plan_in_t;
 
 lt_plan_out_t lt_bridge_plan(const lt_plan_in_t *in);
@@ -114,6 +116,43 @@ uint16_t lt_bridge_scope_code(const char *scope, uint8_t payload_type,
 const char *lt_bridge_match_scope(uint16_t rx_code, uint8_t payload_type,
 				  const uint8_t *payload, size_t payload_len,
 				  const char *const *regions, size_t region_count);
+
+/* --- Claim election (PROTOCOL.md 4.1 "Claims", 4.3; the same rules as lt2svc.py _claim and Bridge.kt
+ * Election): the lowest (index in the entry's p, hops, SHA-256(pubkey || y)) wins. The index is 0 for
+ * everyone on an open entry (no p) and p_count for a key the entry does not name. --- */
+#define LT_CLAIM_P_MAX 4
+#define LT_CLAIM_ID_LEN 8             /* a p key is kept as its first 8 bytes (RAM); 2^64 to forge one */
+#define LT_ACK_TAKEOVER_MS 3000u      /* the runner-up of a lost ACK round waits this long for the winner's note */
+#define LT_ACK_LIVE_WINDOW_MS 20000u  /* a live ACK (and a takeover) only while the copy is this young */
+
+typedef struct {
+	uint8_t id[LT_CLAIM_ID_LEN]; /* the first bytes of the claim's key (its index in p) */
+	uint8_t score[8];            /* the first bytes of SHA-256(pubkey || y): the tie-break */
+	uint8_t hops;                /* 255: unknown */
+} lt_claim_t;
+
+/* A claim of key pk for report tag y over `hops` repeaters. */
+void lt_bridge_claim_make(lt_claim_t *c, const uint8_t pk[32], const uint8_t y[4], uint8_t hops);
+
+/* Index of a key (its first LT_CLAIM_ID_LEN bytes) in p (p_count when not named), 0 when p_count == 0. p
+ * holds the first LT_CLAIM_ID_LEN bytes of each key named in the entry's ["p"] tags, in their order. */
+uint8_t lt_bridge_claim_index(const uint8_t *id, const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count);
+
+/* < 0 when a ranks before (wins over) b, 0 when equal, > 0 after. */
+int lt_bridge_claim_cmp(const lt_claim_t *a, const lt_claim_t *b, const uint8_t (*p)[LT_CLAIM_ID_LEN],
+			uint8_t p_count);
+
+/* This bridge's place among the counted rival claims (already filtered by trust): 0 won, 1 the runner-up
+ * (the one that takes over an ACK when the winner sends no "ack sent" note), ... Rivals with mine's key,
+ * and repeats of one key, are counted once at most. */
+size_t lt_bridge_claim_place(const lt_claim_t *mine, const lt_claim_t *rivals, size_t n,
+			     const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count);
+
+/* The one trust rule for a routed-ACK claim (["a","1"]) and an "ack sent" note in all three bridges: it
+ * counts from a configured peer, an announced bridge (kind 38244), or a key the entry names in p. No
+ * proof: an ACK can never cause a flood. */
+bool lt_bridge_ack_claim_counts(bool peer, bool announced, const uint8_t *id,
+				const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count);
 
 #ifdef __cplusplus
 }

@@ -425,10 +425,15 @@ class Ledger:
                              "VALUES (?,?,?,?,?,?,?)", (x, hops, blob, hash_size, heard_at, route, scope))
             self._db.commit()
 
-    def report_path_learn(self, x: str, path: list[bytes], hash_size: int, now: float) -> None:
-        """A DIRECT arrival x answered along the path of its `via`: the path is now x's too (PROTOCOL.md 4.3)."""
-        self._x("UPDATE report_paths SET path=?, hash_size=?, used_at=? WHERE x=? AND path IS NULL",
-                (b"".join(path), hash_size, now, x))
+    def report_path_learn(self, x: str, path: list[bytes], hash_size: int, now: float,
+                          scope: str | None = None) -> None:
+        """A DIRECT arrival x answered along the path of its `via`: the path is now x's too (PROTOCOL.md 4.3),
+        and so is the scope of the flood it was learned from (0.11.2: the scope of a later fallback flood)."""
+        # each column filled only where it is missing: a record that already has a path but no scope (learned
+        # before 0.11.2, or from a via of unknown scope) still gets the scope; a path is never replaced
+        self._x("UPDATE report_paths SET path=COALESCE(path, ?), "
+                "hash_size=CASE WHEN path IS NULL THEN ? ELSE hash_size END, used_at=?, scope=COALESCE(scope, ?) "
+                "WHERE x=? AND (path IS NULL OR scope IS NULL)", (b"".join(path), hash_size, now, scope, x))
 
     def report_path_touch(self, x: str, now: float) -> None:
         """A use for an ACK or a command restarts the 48 h of the record and of its key lock (R33)."""

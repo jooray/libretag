@@ -212,8 +212,26 @@ bool lt_link_on_ack(lt_link_state_t *s, const lt_link_in_t *in, const lt_ack_t *
 		return false; /* PROTOCOL.md 3.3: once a near ACK was taken in this window, a second ACK changes nothing */
 	}
 	if (a->routed) {
-		if (a->count < 1 || a->count > LT_PATH_MAX || a->hash_size < 1 || a->hash_size > 3) {
+		if (a->count < 1 || a->count > LT_ACK_PATH_MAX || a->hash_size < 1 || a->hash_size > 3) {
 			return false;
+		}
+		s->lad.quiet = false; /* the level reached a bridge */
+		if (a->count > LT_PATH_MAX) {
+			/* 0.11.2: three repeaters away. The report arrived and the level works, but a path that long
+			 * is not worth routing along (quiet-mesh.md): the link stays as it was, the tag keeps flooding */
+			s->flood_ok = true;
+			s->last_flood_s = in->now_s;
+			s->pending = false;
+			s->pending_nofix = false;
+			s->again = false;
+			/* bk stays: the no-fix backoff counts searches without a fix, and this ACK changes no link
+			 * (a reset here made an indoor tag three repeaters away flood at every wake-up) */
+			if (in->has_fix) {
+				s->ref_fix = true; /* like any ACK: the fix of this report is the reference */
+				s->ref_lat_e7 = in->lat_e7;
+				s->ref_lon_e7 = in->lon_e7;
+			}
+			return true;
 		}
 		s->link = LT_LINK_ROUTED;
 		s->path_hs = a->hash_size;
@@ -330,7 +348,9 @@ void lt_link_on_flood_sent(lt_link_state_t *s, const lt_link_in_t *in, const lt_
 int lt_link_on_flood_result(lt_link_state_t *s, const lt_link_in_t *in, uint8_t n_levels, bool evidence,
                             bool repeated, const lt_link_out_t *o)
 {
-	int wide = lt_ladder_after_flood(&s->lad, n_levels, evidence, o->important, in->now_s,
+	/* 0.11.2: a quiet ladder (a whole cycle unanswered) sends no copy 10, except in LOST */
+	bool important = o->important && (!s->lad.quiet || in->mode == LT_MODE_LOST);
+	int wide = lt_ladder_after_flood(&s->lad, n_levels, evidence, important, in->now_s,
 	                                 lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, in->now_s));
 
 	if (!evidence && !repeated && o->why == LT_WHY_HOLD) {
@@ -348,12 +368,22 @@ uint8_t lt_level_next(lt_link_state_t *s, uint32_t now_s, lt_mode_t mode, uint8_
 	if (!n_levels) {
 		return 0;
 	}
-	lt_ladder_reset(&s->lad, now_s, false, false);
+	lt_ladder_tick(&s->lad, now_s); /* a proven wider level probes one narrower now and then */
 	uint8_t l = s->lad.lvl < n_levels ? s->lad.lvl : (uint8_t)(n_levels - 1);
 
 	(void)mode;
-	if (n_levels > 1 && l == n_levels - 1 && !lt_idle_unscoped_ok(s->unscoped_ok, s->last_unscoped_s, now_s)) {
-		memset(&s->lad, 0, sizeof(s->lad)); /* unscoped only once in 24 h: back round to the narrowest */
+	if (n_levels > 1 && l == n_levels - 1) {
+		/* copy 0 never goes unscoped (unscoped is only a copy 10): a level saved at the top (an older
+		 * firmware, a shorter level list) goes back round to the narrowest. A climb from the narrowest
+		 * level that got here unanswered counts as a round (0.11.2). */
+		uint8_t rounds = s->lad.from0 && s->lad.rounds < 255 ? (uint8_t)(s->lad.rounds + 1) : s->lad.rounds;
+		bool quiet = s->lad.quiet || rounds >= LT_QUIET_ROUNDS;
+		uint8_t bk = s->lad.probe_bk;
+		memset(&s->lad, 0, sizeof(s->lad));
+		s->lad.from0 = true;
+		s->lad.quiet = quiet;
+		s->lad.rounds = rounds;
+		s->lad.probe_bk = bk;
 		l = 0;
 	}
 	return l;

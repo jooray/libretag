@@ -784,6 +784,9 @@ CONFIGS: list[ProtoConfig] = [
     ProtoConfig.lt3_no_ack_note(),
     ProtoConfig.lt3_fifo_heltec(),
     ProtoConfig.lt3_ladder_repeat_evidence(),
+    ProtoConfig.lt3_ladder_0_11_1(),
+    ProtoConfig.lt3_ladder_0_11_2_first(),
+    ProtoConfig.lt3_ladder_0_11_2_review1(),
 ]
 
 
@@ -792,7 +795,7 @@ def export_vectors(path: Path) -> None:
     bundle = {
         "version": 2,
         "wire_format": "LT3",
-        "firmware": "0.11.1",
+        "firmware": "0.11.2",
         "app": "0.17.1",
         "generated_by": "formal.model.checker",
         "primary_config": ProtoConfig.lt3().name,

@@ -1,6 +1,6 @@
 /-
   LibreTag LT3 / Quiet Mesh: formal protocol model and machine-checked proofs (Lean 4)
-  Target release: firmware 0.11.1, app 0.17.1.
+  Target release: firmware 0.11.2, app 0.17.1.
   SPDX-License-Identifier: MIT
 
   The theorems are about the transition functions written below, not directly about the C, Kotlin,
@@ -22,9 +22,18 @@
        P1.4 zero-hop overhearing).
     4. Heltec bounded-RAM eviction (MB_CAP = 24): capacity bound, spam never evicts an owner entry, timed
        entries never evict untimed owner entries.
-    5. Flood-scope ladder (0.11.1): evidence keeps the level, the level stays in range, unscoped only when
-       allowed, a tag without ACKs cycles through its scoped levels and reaches any of them within m
-       floods; counterexample: with a repeat as evidence (0.11.0) the tag never leaves its level.
+    5. Flood-scope ladder. 0.11.1: evidence keeps the level, the level stays in range, unscoped only
+       when allowed, a tag without ACKs cycles through its scoped levels; counterexamples: with a repeat
+       as evidence (0.11.0) the tag never leaves its level, and with the 24 h reset a tag that floods
+       once a day never leaves level 0 (review F1). 0.11.2, final (Section 5.3, the whole state of
+       `lt_ladder_t` and the step the tag runs per flood): without evidence copy 0 visits every scoped
+       level within m + 1 floods at any cadence, a proven level survives one miss, a failed 24 h probe
+       sends copy 10 at the proven level, an answered one is adopted, more evidence at the same level
+       keeps the probe clock.
+    6. Phase watchdog across sleep (patch 0077).
+    7. Quiet ladder and unscoped (0.11.2), about the same step function: copy 0 is never unscoped, a
+       quiet ladder stays quiet until an answer and sends no copy 10 outside LOST except the unscoped
+       one, one unanswered round never makes a ladder quiet, an unattributed answer proves nothing.
 -/
 
 namespace LibreTag
@@ -1216,12 +1225,14 @@ theorem heltecInsertV2_timed_never_evicts_untimed_owner (mb : List BridgeEntry) 
         · exact List.mem_append_left _ (evictFurthestTimed_keeps_untimed mb (maxTimedAt mb) u hu_untimed hin)
         · exact hin
 
-/-! ## 5. Flood-Scope Ladder (firmware 0.11.1, PROTOCOL.md 2.7)
+/-! ## 5. Flood-Scope Ladder (PROTOCOL.md 2.7)
+
+### 5.1 The 0.11.1 ladder
 
 `m` scoped levels (narrow to wide, indices `0 .. m-1`), then unscoped at index `m`. After flood copy 0
 at `lvl`, `evidence` is an ACK or a command (0.11.1; in 0.11.0 a heard repeat counted too).
-`unscopedOk`: no unscoped flood in the last 24 h. Mirrors `lt_ladder_after_flood` and
-`quietmesh.ladder_after_flood` (the simulator checks that equality exhaustively on small inputs). -/
+`unscopedOk`: no unscoped flood in the last 24 h. Mirrors the 0.11.1 `lt_ladder_after_flood` (kept as
+history and for the counterexamples; 0.11.2 is Section 5.3). -/
 
 def ladderStep (m lvl : Nat) (evidence unscopedOk : Bool) : Nat :=
   if evidence then lvl
@@ -1302,5 +1313,717 @@ theorem ladder_repeat_evidence_stuck (m l k : Nat) : ladderRunRepeat m l k = l :
   induction k with
   | zero => rfl
   | succ k ih => simp [ladderRunRepeat, ih, ladder_evidence_keeps]
+
+/-- Full ladder state (`lt_ladder_t`): level, whether it widened, and uptime seconds of last widening. -/
+def LADDER_RESET_S : Nat := 86400
+
+structure LadderState where
+  lvl : Nat
+  widened : Bool
+  widenedAt : Nat
+  deriving DecidableEq, Repr
+
+/-- Mirrors the 0.11.1 `lt_ladder_reset` (24 h wall-clock reset, removed in 0.11.2). -/
+def ladderReset (s : LadderState) (now : Nat) (nearAck areaChanged : Bool) : LadderState :=
+  if nearAck || areaChanged || (s.widened && decide (now - s.widenedAt ≥ LADDER_RESET_S)) then
+    { lvl := 0, widened := false, widenedAt := 0 }
+  else
+    s
+
+/-- Mirrors the 0.11.1 `lt_level_next` (`m` scoped levels, unscoped at `m`). -/
+def levelNext (m : Nat) (s : LadderState) (now : Nat) (unscopedOk : Bool) : Nat × LadderState :=
+  let s1 := ladderReset s now false false
+  let l := min s1.lvl m
+  if m > 0 && l == m && !unscopedOk then
+    (0, { lvl := 0, widened := false, widenedAt := 0 })
+  else
+    (l, s1)
+
+/-- Theorem 5g (24 h reset): 24 h after widening, `ladderReset` returns to the narrowest level `0`. -/
+theorem ladder_reset_24h (s : LadderState) (now : Nat)
+    (hw : s.widened = true) (h24 : now - s.widenedAt ≥ LADDER_RESET_S) :
+    (ladderReset s now false false).lvl = 0 := by
+  unfold ladderReset
+  simp [hw, h24]
+
+/-- Theorem 5h (area or kraj change): entering or leaving an area/kraj resets immediately to `0`. -/
+theorem ladder_reset_area (s : LadderState) (now : Nat) :
+    (ladderReset s now false true).lvl = 0 := by
+  simp [ladderReset]
+
+/-- Theorem 5i (near ACK vs routed ACK): a near ACK resets to `0`; a routed ACK (within 24 h) keeps `lvl`. -/
+theorem ladder_reset_near_ack (s : LadderState) (now : Nat) :
+    (ladderReset s now true false).lvl = 0 := by
+  simp [ladderReset]
+
+theorem ladder_routed_ack_keeps (s : LadderState) (now : Nat)
+    (h : s.widened = false ∨ now - s.widenedAt < LADDER_RESET_S) :
+    (ladderReset s now false false).lvl = s.lvl := by
+  unfold ladderReset
+  cases h with
+  | inl hf => simp [hf]
+  | inr hlt =>
+    have hge : ¬ (now - s.widenedAt ≥ LADDER_RESET_S) := by omega
+    simp [hge]
+
+/-- Theorem 5j (`levelNext` bounds and unscoped cap): `levelNext` stays in `0..m`, never picks unscoped
+    when `unscopedOk = false` (`m > 0`), and resets to `0` after 24 h. -/
+theorem levelNext_in_range (m : Nat) (s : LadderState) (now : Nat) (u : Bool) :
+    (levelNext m s now u).1 ≤ m := by
+  unfold levelNext
+  dsimp only
+  split
+  · omega
+  · exact Nat.min_le_right _ _
+
+theorem levelNext_never_unscoped_when_disallowed (m : Nat) (s : LadderState) (now : Nat) (hm : 0 < m) :
+    (levelNext m s now false).1 < m := by
+  unfold levelNext
+  dsimp only
+  have hle : min (ladderReset s now false false).lvl m ≤ m := Nat.min_le_right _ _
+  by_cases heq : min (ladderReset s now false false).lvl m = m
+  · have hbe : (min (ladderReset s now false false).lvl m == m) = true := beq_iff_eq.mpr heq
+    simp [hbe, hm]
+  · have hbe : (min (ladderReset s now false false).lvl m == m) = false := beq_false_of_ne heq
+    simp only [hbe, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    omega
+
+theorem levelNext_24h_resets (m : Nat) (s : LadderState) (now : Nat) (u : Bool)
+    (hw : s.widened = true) (h24 : now - s.widenedAt ≥ LADDER_RESET_S) :
+    (levelNext m s now u).1 = 0 := by
+  unfold levelNext
+  have hr : ladderReset s now false false = { lvl := 0, widened := false, widenedAt := 0 } := by
+    unfold ladderReset; simp [hw, h24]
+  rw [hr]
+  dsimp only
+  split <;> simp
+
+
+/-! ### 5.2 Counterexample to the 24 h reset (review F1)
+
+A standing tag with a daily heartbeat (or a 24 h no-fix backoff) floods once every 24 h or a little
+more, without copy 10. With the 0.11.1 / first 0.11.2 ladder, `levelNext` resets a widened ladder 24 h
+after the widening, i.e. before every such flood, so copy 0 never leaves level 0 (in Košice
+`[sk-ke, sk-vychod, sk, *]` with the bridge on `sk`, no heartbeat ever arrives). -/
+
+/-- One flood of the old ladder without copy 10 and without evidence: copy 0 at `levelNext`, then one
+    step of `ladderStep`, widened at `now` if it moved off level 0. -/
+def oldFlood (m : Nat) (s : LadderState) (now : Nat) (u : Bool) : Nat × LadderState :=
+  ((levelNext m s now u).1,
+   { lvl := ladderStep m (levelNext m s now u).1 false false,
+     widened := decide (0 < ladderStep m (levelNext m s now u).1 false false), widenedAt := now })
+
+def oldRun (m : Nat) : LadderState → List Nat → List Nat
+  | _, [] => []
+  | s, t :: ts => (oldFlood m s t false).1 :: oldRun m (oldFlood m s t false).2 ts
+
+/-- Times at least 24 h apart, the first at least 24 h after `prev`. -/
+def Spaced : Nat → List Nat → Prop
+  | _, [] => True
+  | prev, t :: ts => prev + LADDER_RESET_S ≤ t ∧ Spaced t ts
+
+/-- Theorem 5k (F1): with floods 24 h or more apart, the old ladder sends every copy 0 at level 0. -/
+theorem old_ladder_daily_floods_stuck_at_0 (m : Nat) :
+    ∀ (ts : List Nat) (s : LadderState) (prev : Nat),
+      (s.lvl = 0 ∨ (s.widened = true ∧ s.widenedAt = prev)) → Spaced prev ts →
+      ∀ c ∈ oldRun m s ts, c = 0 := by
+  intro ts
+  induction ts with
+  | nil => intro s prev _ _ c hc; simp [oldRun] at hc
+  | cons t ts ih =>
+    intro s prev hs hsp c hc
+    simp only [Spaced] at hsp
+    have hl : (levelNext m s t false).1 = 0 := by
+      rcases hs with h0 | ⟨hw, hat⟩
+      · have hr : (ladderReset s t false false).lvl = 0 := by
+          unfold ladderReset; split
+          · rfl
+          · exact h0
+        unfold levelNext; dsimp only
+        split
+        · rfl
+        · rw [hr]; simp
+      · exact levelNext_24h_resets m s t false hw (by omega)
+    simp only [oldRun, List.mem_cons] at hc
+    rcases hc with hc | hc
+    · rw [hc]; exact hl
+    · refine ih _ t ?_ hsp.2 c hc
+      simp only [oldFlood]
+      by_cases h : 0 < ladderStep m (levelNext m s t false).1 false false
+      · right; simp [h]
+      · exact Or.inl (by omega)
+
+/-! ### 5.3 The 0.11.2 ladder (final, PROTOCOL.md 2.7)
+
+`m` scoped levels `0 .. m-1`, unscoped at `m` (the top). The state mirrors `lt_ladder_t` /
+`quietmesh.Ladder`: `clock` is `widened_at` (when the level was first proven or last probed), `quiet` (no
+copy 10 except in LOST and the unscoped copy 10), `proven` (an ACK or a command was attributed to a flood
+at `lvl`), `miss` (unanswered floods in a row at the proven level), `from0` (this climb started at level
+0), `rounds` (unanswered rounds from level 0 in a row; quiet at `QUIET_ROUNDS = 2`), `probe` / `back`
+(copy 0 at `lvl` probes one below the proven `back`), `bk` (failed probes in a row). The functions
+mirror `lt_ladder_tick`, `lt_level_next`, `lt_ladder_after_flood`, `lt_ladder_evidence`,
+`lt_ladder_delivered` and `lt_link_on_flood_result` (the simulator checks the Python reference against an
+independent model exhaustively on small inputs, post-state included). -/
+
+def PROBE_S : Nat := 86400
+def PROBE_MAX_S : Nat := 7 * 86400
+def QUIET_ROUNDS : Nat := 2
+
+structure Lad where
+  lvl : Nat
+  clock : Nat
+  quiet : Bool
+  proven : Bool
+  miss : Nat
+  from0 : Bool
+  probe : Bool
+  back : Nat
+  bk : Nat
+  rounds : Nat
+  deriving DecidableEq, Repr
+
+/-- A fresh climb: everything zero, `from0`; `quiet`, `bk` and `rounds` only where the rules keep them. -/
+def Lad.fresh (q : Bool) (bk r : Nat) : Lad :=
+  { lvl := 0, clock := 0, quiet := q, proven := false, miss := 0, from0 := true, probe := false,
+    back := 0, bk := bk, rounds := r }
+
+/-- Evidence (ACK or command) attributed to a flood at `l`: proven there. The probe clock starts when a
+    level is newly proven; more evidence at the same proven level (not a probe) keeps it. -/
+def Lad.evidence (s : Lad) (l now : Nat) : Lad :=
+  { lvl := l,
+    clock := if s.proven = true ∧ s.probe = false ∧ s.lvl = l then s.clock else now,
+    quiet := false, proven := true, miss := 0, from0 := false, probe := false, back := 0,
+    bk := if s.probe = true ∧ l < s.back then 0 else s.bk, rounds := 0 }
+
+/-- An answer that cannot be attributed to copy 0 (copy 10 was on air too): delivered, nothing proven. -/
+def Lad.delivered (s : Lad) : Lad := { s with quiet := false, rounds := 0, miss := 0, from0 := false }
+
+def probeWait (bk : Nat) : Nat := min (PROBE_S * 2 ^ (min bk 3)) PROBE_MAX_S
+
+/-- Before a flood: a proven level above 0 probes one narrower when its time came. -/
+def Lad.tick (s : Lad) (now : Nat) : Lad :=
+  if s.proven = true ∧ s.probe = false ∧ 0 < s.lvl ∧ probeWait s.bk ≤ now - s.clock then
+    { s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 }
+  else s
+
+/-- The end of a round: one more unanswered round from level 0 if this climb was from level 0. -/
+def roundsAfter (r : Nat) (from0 : Bool) : Nat := if from0 = true then min (r + 1) 255 else r
+
+/-- The level of copy 0: at the top (only from a level saved before a boot) with a quiet ladder or
+    with unscoped not allowed (`uok`), back round. No time reset. -/
+def Lad.levelNext (m : Nat) (s : Lad) (now : Nat) (uok : Bool) : Nat × Lad :=
+  if 0 < m ∧ m ≤ (s.tick now).lvl ∧ ((s.tick now).quiet = true ∨ uok = false) then
+    (0, Lad.fresh ((s.tick now).quiet || decide (QUIET_ROUNDS ≤ roundsAfter (s.tick now).rounds (s.tick now).from0))
+          (s.tick now).bk (roundsAfter (s.tick now).rounds (s.tick now).from0))
+  else
+    (min (s.tick now).lvl m, s.tick now)
+
+/-- At the copy 10 check: the level of copy 10 (or none) and the new ladder. `imp` is already gated by
+    the link (`important && (!quiet || LOST)`). Past the widest scoped level the ladder goes back round,
+    and unscoped goes out only as this copy 10, whenever the allowance is free. -/
+def Lad.afterFlood (m : Nat) (s : Lad) (ev imp uok : Bool) (now : Nat) : Option Nat × Lad :=
+  if ev = true then (none, s.evidence s.lvl now)
+  else if m = 0 then (none, s)
+  else if s.probe = true then
+    (if min s.back m = m ∧ uok = false then none else some (min s.back m),
+     { lvl := min s.back m, clock := now, quiet := s.quiet, proven := true, miss := 0, from0 := false,
+       probe := false, back := 0, bk := min (s.bk + 1) 3, rounds := 0 })
+  else if s.proven = true ∧ s.miss = 0 then (none, { s with miss := 1 })
+  else if m ≤ s.lvl + 1 then
+    (if s.lvl + 1 = m ∧ uok = true then some m else none,
+     Lad.fresh (s.quiet || decide (QUIET_ROUNDS ≤ roundsAfter s.rounds (s.from0 || decide (s.lvl = 0))))
+       s.bk (roundsAfter s.rounds (s.from0 || decide (s.lvl = 0))))
+  else
+    (if imp = true then some (s.lvl + 1) else none,
+     { lvl := s.lvl + 1, clock := now, quiet := s.quiet, proven := false, miss := 0,
+       from0 := s.from0 || decide (s.lvl = 0), probe := false, back := 0, bk := s.bk, rounds := s.rounds })
+
+/-- What one flood sees: the time, whether unscoped is allowed at copy 0, evidence attributed to copy 0
+    by the copy 10 check, whether the report is important, and LOST. Any of these may be chosen freely by
+    the environment, so the theorems below hold at any cadence. -/
+structure FloodIn where
+  now : Nat
+  uok : Bool
+  ev : Bool
+  imp : Bool
+  lost : Bool
+
+/-- One flood (`lt_level_next`, copy 0, then `lt_link_on_flood_result` 12 s later): returns
+    (copy 0's level, copy 10's level) and the new ladder. Copy 0 unscoped uses up the allowance. -/
+def Lad.flood (m : Nat) (s : Lad) (i : FloodIn) : (Nat × Option Nat) × Lad :=
+  (((s.levelNext m i.now i.uok).1,
+   ((s.levelNext m i.now i.uok).2.afterFlood m i.ev
+      (i.imp && (!(s.levelNext m i.now i.uok).2.quiet || i.lost))
+      (i.uok && !decide ((s.levelNext m i.now i.uok).1 = m)) (i.now + 12)).1),
+   ((s.levelNext m i.now i.uok).2.afterFlood m i.ev
+      (i.imp && (!(s.levelNext m i.now i.uok).2.quiet || i.lost))
+      (i.uok && !decide ((s.levelNext m i.now i.uok).1 = m)) (i.now + 12)).2)
+
+/-- The copy 0 levels of a sequence of floods. -/
+def Lad.run (m : Nat) : Lad → List FloodIn → List Nat
+  | _, [] => []
+  | s, i :: is => (s.flood m i).1.1 :: Lad.run m (s.flood m i).2 is
+
+theorem tick_unproven (s : Lad) (now : Nat) (h : s.proven = false) : s.tick now = s := by
+  simp [Lad.tick, h]
+
+theorem tick_quiet (s : Lad) (now : Nat) : (s.tick now).quiet = s.quiet := by
+  unfold Lad.tick; split <;> rfl
+
+/-- Theorem 5l (F1, no time reset): an unproven climb at a scoped level keeps its level whatever the
+    time; `levelNext` does nothing to it. -/
+theorem levelNext_unproven_keeps (m : Nat) (s : Lad) (now : Nat) (uok : Bool)
+    (hpr : s.proven = false) (hl : s.lvl < m) : s.levelNext m now uok = (s.lvl, s) := by
+  have ht := tick_unproven s now hpr
+  unfold Lad.levelNext
+  rw [ht]
+  have : ¬ (0 < m ∧ m ≤ s.lvl ∧ (s.quiet = true ∨ uok = false)) := by omega
+  rw [ite_eq_right this]
+  simp only [Prod.mk.injEq, and_true]
+  omega
+
+/-- One unanswered flood of an unproven, non-probing ladder (`afterFlood`): it stays unproven, in range,
+    and steps one level wider, or goes back round to 0 (or to the top, unscoped) past the widest
+    scoped level. -/
+theorem afterFlood_unproven (m : Nat) (hm : 0 < m) (s : Lad) (imp uok : Bool) (now : Nat)
+    (hpr : s.proven = false) (hpb : s.probe = false) (hl : s.lvl ≤ m) :
+    (s.afterFlood m false imp uok now).2.proven = false ∧
+    (s.afterFlood m false imp uok now).2.probe = false ∧
+    (s.afterFlood m false imp uok now).2.lvl ≤ m ∧
+    (s.lvl + 1 < m → (s.afterFlood m false imp uok now).2.lvl = s.lvl + 1) ∧
+    (m ≤ s.lvl + 1 → (s.afterFlood m false imp uok now).2.lvl = 0 ∨
+                     (s.afterFlood m false imp uok now).2.lvl = m) ∧
+    (m < s.lvl + 1 → (s.afterFlood m false imp uok now).2.lvl = 0) := by
+  have hm0 : m ≠ 0 := by omega
+  unfold Lad.afterFlood
+  simp only [Bool.false_eq_true, ↓reduceIte, hm0, hpb, hpr, false_and]
+  by_cases hc : m ≤ s.lvl + 1
+  · rw [ite_eq_left hc]
+    exact ⟨rfl, rfl, Nat.zero_le _, fun h => absurd h (by omega), fun _ => Or.inl rfl, fun _ => rfl⟩
+  · rw [ite_eq_right hc]
+    exact ⟨rfl, rfl, by show s.lvl + 1 ≤ m; omega, fun _ => rfl, fun h => absurd h hc,
+      fun h => absurd h (by omega)⟩
+
+/-- The relation between the level before a flood `l`, copy 0's level `c` and the level after `l'`. -/
+def StepRel (m l c l' : Nat) : Prop :=
+  (l < m ∧ c = l ∧ (m ≤ l + 1 ∨ l' = l + 1) ∧ (l + 1 < m ∨ l' = 0 ∨ l' = m)) ∨
+  (l = m ∧ c = 0 ∧ (m ≤ 1 ∨ l' = 1) ∧ (1 < m ∨ l' = 0 ∨ l' = m)) ∨
+  (l = m ∧ c = m ∧ l' = 0)
+
+theorem imp_or_lt (a b : Nat) (p : Prop) (h : a < b → p) : b ≤ a ∨ p := by
+  by_cases h' : a < b
+  · exact Or.inr (h h')
+  · exact Or.inl (by omega)
+
+theorem imp_or_le (a b : Nat) (p : Prop) (h : a ≤ b → p) : b < a ∨ p := by
+  by_cases h' : a ≤ b
+  · exact Or.inr (h h')
+  · exact Or.inl (by omega)
+
+/-- Theorem 5m: one flood without evidence, from any unproven, non-probing state in range, at any
+    time, with any `uok`, `imp`, `lost`: the ladder stays unproven and in range, and the levels follow
+    `StepRel`. -/
+theorem flood_noev (m : Nat) (hm : 0 < m) (s : Lad) (i : FloodIn)
+    (hpr : s.proven = false) (hpb : s.probe = false) (hl : s.lvl ≤ m) (hev : i.ev = false) :
+    (s.flood m i).2.proven = false ∧ (s.flood m i).2.probe = false ∧ (s.flood m i).2.lvl ≤ m ∧
+    StepRel m s.lvl (s.flood m i).1.1 (s.flood m i).2.lvl := by
+  have ht := tick_unproven s i.now hpr
+  rcases Nat.lt_or_eq_of_le hl with hlt | heq
+  · have hln := levelNext_unproven_keeps m s i.now i.uok hpr hlt
+    rw [Lad.flood, hln, hev]
+    obtain ⟨a, b, c, d, e, -⟩ := afterFlood_unproven m hm s
+      (i.imp && (!s.quiet || i.lost)) (i.uok && !decide (s.lvl = m)) (i.now + 12) hpr hpb hl
+    exact ⟨a, b, c, Or.inl ⟨hlt, rfl, imp_or_lt _ _ _ d, imp_or_le _ _ _ e⟩⟩
+  · by_cases hc : s.quiet = true ∨ i.uok = false
+    · obtain ⟨q, r, hln⟩ : ∃ q r, s.levelNext m i.now i.uok = (0, Lad.fresh q s.bk r) :=
+        ⟨_, _, by unfold Lad.levelNext; rw [ht, ite_eq_left ⟨hm, by omega, hc⟩]⟩
+      rw [Lad.flood, hln, hev]
+      obtain ⟨a, b, c, d, e, -⟩ := afterFlood_unproven m hm (Lad.fresh q s.bk r)
+        (i.imp && (!(Lad.fresh q s.bk r).quiet || i.lost))
+        (i.uok && !decide (0 = m)) (i.now + 12) rfl rfl (Nat.zero_le _)
+      exact ⟨a, b, c, Or.inr (Or.inl ⟨heq, rfl, imp_or_lt _ _ _ d, imp_or_le _ _ _ e⟩)⟩
+    · have hln : s.levelNext m i.now i.uok = (m, s) := by
+        unfold Lad.levelNext; rw [ht, ite_eq_right (fun h => hc h.2.2)]
+        simp only [Prod.mk.injEq, and_true]; omega
+      rw [Lad.flood, hln, hev]
+      obtain ⟨a, b, c, -, -, f⟩ := afterFlood_unproven m hm s
+        (i.imp && (!s.quiet || i.lost)) (i.uok && !decide (m = m)) (i.now + 12) hpr hpb hl
+      exact ⟨a, b, c, Or.inr (Or.inr ⟨heq, rfl, f (by omega)⟩)⟩
+
+/-- Distance (in floods, worst case) from level `l` to copy 0 at the scoped level `b`. -/
+def dist (m b l : Nat) : Nat := if l ≤ b then b - l else m + 1 - l + b
+
+theorem dist_le (m b l : Nat) (hb : b < m) (hl : l ≤ m) : dist m b l ≤ m := by
+  unfold dist; split <;> omega
+
+theorem dist_cases (m b x : Nat) :
+    (x ≤ b ∧ dist m b x = b - x) ∨ (b < x ∧ dist m b x = m + 1 - x + b) := by
+  by_cases h : x ≤ b
+  · exact Or.inl ⟨h, by simp [dist, h]⟩
+  · exact Or.inr ⟨by omega, by simp [dist, h]⟩
+
+theorem dist_decreases (m b l c l' : Nat) (hb : b < m) (hl : l ≤ m) (hc : c ≠ b)
+    (hr : StepRel m l c l') : dist m b l' < dist m b l := by
+  unfold StepRel at hr
+  rcases dist_cases m b l with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+    rcases dist_cases m b l' with ⟨h3, h4⟩ | ⟨h3, h4⟩ <;> rw [h2, h4] <;> omega
+
+theorem reach_within (m b : Nat) (hm : 0 < m) (hb : b < m) :
+    ∀ (k : Nat) (s : Lad) (ins : List FloodIn),
+      s.proven = false → s.probe = false → s.lvl ≤ m → dist m b s.lvl < k → k ≤ ins.length →
+      (∀ i ∈ ins, i.ev = false) → b ∈ (Lad.run m s ins).take k := by
+  intro k
+  induction k with
+  | zero => intro s ins _ _ _ hd; omega
+  | succ k ih =>
+    intro s ins hpr hpb hl hd hlen hev
+    match ins with
+    | [] => simp at hlen
+    | i :: is =>
+      simp only [Lad.run, List.take_succ_cons, List.mem_cons]
+      obtain ⟨a, b', c, r⟩ := flood_noev m hm s i hpr hpb hl (hev i (List.mem_cons_self ..))
+      by_cases hcb : (s.flood m i).1.1 = b
+      · exact Or.inl hcb.symm
+      · refine Or.inr (ih _ is a b' c ?_ (by simp at hlen; omega) (fun j hj => hev j (List.mem_cons_of_mem _ hj)))
+        have := dist_decreases m b s.lvl _ _ hb hl hcb r
+        omega
+
+/-- Theorem 5n (reachability, F1 and F12.2): a ladder with no evidence (unproven, not probing) visits
+    every scoped level with copy 0 within `m + 1` floods (the number of levels), whatever the times of
+    the floods (a 24 h heartbeat included), whether unscoped is allowed, the reports are important,
+    the ladder is quiet, or the tag is in LOST. `levelNext` runs before every step. -/
+theorem ladder_reaches_every_level_any_cadence (m b : Nat) (hb : b < m) (s : Lad) (ins : List FloodIn)
+    (hpr : s.proven = false) (hpb : s.probe = false) (hl : s.lvl ≤ m)
+    (hlen : m + 1 ≤ ins.length) (hev : ∀ i ∈ ins, i.ev = false) :
+    b ∈ (Lad.run m s ins).take (m + 1) :=
+  reach_within m b (by omega) hb (m + 1) s ins hpr hpb hl
+    (Nat.lt_succ_of_le (dist_le m b s.lvl hb hl)) hlen hev
+
+/-- Theorem 5o (F6.1): a proven scoped level survives one unanswered flood: copy 0 at the level, no
+    copy 10, the level stays proven (one miss), and the next flood goes at the same level again
+    (before the probe time). -/
+theorem proven_survives_one_miss (m : Nat) (s : Lad) (i j : FloodIn)
+    (hpr : s.proven = true) (hmiss : s.miss = 0) (hpb : s.probe = false) (hl : s.lvl < m)
+    (hev : i.ev = false) (hi : i.now - s.clock < probeWait s.bk) (hj : j.now - s.clock < probeWait s.bk) :
+    (s.flood m i).1 = (s.lvl, none) ∧ (s.flood m i).2.lvl = s.lvl ∧ (s.flood m i).2.proven = true ∧
+    ((s.flood m i).2.flood m j).1.1 = s.lvl := by
+  have ht : s.tick i.now = s := by
+    unfold Lad.tick; rw [ite_eq_right (by omega)]
+  have hln : s.levelNext m i.now i.uok = (s.lvl, s) := by
+    unfold Lad.levelNext; rw [ht, ite_eq_right (by omega)]
+    simp only [Prod.mk.injEq, and_true]; omega
+  have hm0 : m ≠ 0 := by omega
+  have haf : ∀ imp uok now, s.afterFlood m false imp uok now = (none, { s with miss := 1 }) := by
+    intro imp uok now
+    unfold Lad.afterFlood
+    simp [hm0, hpb, hpr, hmiss]
+  rw [Lad.flood, hln, hev, haf]
+  refine ⟨rfl, rfl, hpr, ?_⟩
+  show (({ s with miss := 1 } : Lad).flood m j).1.1 = s.lvl
+  have ht2 : ({ s with miss := 1 } : Lad).tick j.now = { s with miss := 1 } := by
+    unfold Lad.tick; rw [ite_eq_right (by simp only; omega)]
+  have hln2 : ({ s with miss := 1 } : Lad).levelNext m j.now j.uok = (s.lvl, { s with miss := 1 }) := by
+    unfold Lad.levelNext; rw [ht2, ite_eq_right (by simp only; omega)]
+    simp only [Prod.mk.injEq, and_true]; omega
+  rw [Lad.flood, hln2]
+
+/-- Theorem 5p (24 h probe, failed): a proven scoped level `l > 0` whose probe time came probes `l - 1`
+    with copy 0; without an answer, copy 10 goes at `l` whatever `imp`, `quiet` or LOST, and the ladder
+    is proven at `l` again with one more failed probe. -/
+theorem probe_fails_back (m : Nat) (s : Lad) (i : FloodIn)
+    (hpr : s.proven = true) (hpb : s.probe = false) (h0 : 0 < s.lvl) (hl : s.lvl < m)
+    (hwait : probeWait s.bk ≤ i.now - s.clock) (hev : i.ev = false) :
+    (s.flood m i).1 = (s.lvl - 1, some s.lvl) ∧ (s.flood m i).2.lvl = s.lvl ∧
+    (s.flood m i).2.proven = true ∧ (s.flood m i).2.probe = false ∧
+    (s.flood m i).2.bk = min (s.bk + 1) 3 := by
+  have ht : s.tick i.now = { s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 } := by
+    unfold Lad.tick; rw [ite_eq_left ⟨hpr, hpb, h0, hwait⟩]
+  have hln : s.levelNext m i.now i.uok =
+      (s.lvl - 1, { s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 }) := by
+    unfold Lad.levelNext; rw [ht, ite_eq_right (by simp only; omega)]
+    simp only [Prod.mk.injEq, and_true]; omega
+  have hm0 : m ≠ 0 := by omega
+  have hne : s.lvl ≠ m := by omega
+  have hmin : min s.lvl m = s.lvl := by omega
+  have haf : ∀ imp uok now,
+      ({ s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 } : Lad).afterFlood m false imp uok now =
+      (some s.lvl, { lvl := s.lvl, clock := now, quiet := s.quiet, proven := true, miss := 0, from0 := false,
+                     probe := false, back := 0, bk := min (s.bk + 1) 3, rounds := 0 }) := by
+    intro imp uok now
+    unfold Lad.afterFlood
+    simp [hm0, hmin, hne]
+  rw [Lad.flood, hln, hev, haf]
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Theorem 5q (24 h probe, answered): the probe of `l - 1` gets evidence: `l - 1` is adopted, proven,
+    and the probe back-off starts over. -/
+theorem probe_answered_adopts (m : Nat) (s : Lad) (i : FloodIn)
+    (hpr : s.proven = true) (hpb : s.probe = false) (h0 : 0 < s.lvl) (hl : s.lvl < m)
+    (hwait : probeWait s.bk ≤ i.now - s.clock) (hev : i.ev = true) :
+    (s.flood m i).1 = (s.lvl - 1, none) ∧ (s.flood m i).2.lvl = s.lvl - 1 ∧
+    (s.flood m i).2.proven = true ∧ (s.flood m i).2.bk = 0 := by
+  have ht : s.tick i.now = { s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 } := by
+    unfold Lad.tick; rw [ite_eq_left ⟨hpr, hpb, h0, hwait⟩]
+  have hln : s.levelNext m i.now i.uok =
+      (s.lvl - 1, { s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 }) := by
+    unfold Lad.levelNext; rw [ht, ite_eq_right (by simp only; omega)]
+    simp only [Prod.mk.injEq, and_true]; omega
+  have hlt : s.lvl - 1 < s.lvl := by omega
+  have haf : ∀ imp uok now,
+      ({ s with probe := true, back := s.lvl, lvl := s.lvl - 1, miss := 0 } : Lad).afterFlood m true imp uok now =
+      (none, { lvl := s.lvl - 1, clock := now, quiet := false, proven := true, miss := 0, from0 := false,
+               probe := false, back := 0, bk := 0, rounds := 0 }) := by
+    intro imp uok now
+    unfold Lad.afterFlood Lad.evidence
+    simp [hlt]
+  rw [Lad.flood, hln, hev, haf]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+
+/-! ## 6. Phase Watchdog Across Sleep (firmware 0.11.1, patch 0077)
+
+`phase_deadline()` runs on a 5 s timer that stops in sleep (`PH_SLEEP`). Without clearing `phase_was`
+at wake-up, two consecutive wake-ups that enter the same phase (e.g. a listen-only `PH_CHECK` after a
+`PH_CHECK` 30 min earlier) look like one phase lasting the whole sleep interval and stall after 5 s. -/
+
+structure PhaseWatchdog where
+  phaseWas : Option Nat
+  phaseMs : Nat
+  deriving DecidableEq, Repr
+
+def phaseTick (w : PhaseWatchdog) (phase now lim : Nat) : Bool × PhaseWatchdog :=
+  if w.phaseWas == some phase then
+    if now - w.phaseMs ≥ lim then (true, { w with phaseMs := now })
+    else (false, w)
+  else
+    (false, { phaseWas := some phase, phaseMs := now })
+
+/-- Patch 0077 (`start_report`): clear `phase_was` at every wake-up. -/
+def wakeReset (w : PhaseWatchdog) : PhaseWatchdog :=
+  { w with phaseWas := none }
+
+/-- Theorem 6a (counterexample to 0.11.0): without `wakeReset`, sleeping longer than `lim` between two
+    wake-ups that enter the same phase `p` always triggers a false stall on the first tick. -/
+theorem phase_watchdog_bug_without_reset (p t0 t1 lim : Nat) (hsleep : t1 - t0 ≥ lim) :
+    (phaseTick ⟨some p, t0⟩ p t1 lim).1 = true := by
+  simp [phaseTick, hsleep]
+
+/-- Theorem 6b (patch 0077 soundness): with `wakeReset`, the first tick of a wake-up never stalls and
+    arms `phaseMs := t1`, so any subsequent tick before `t1 + lim` never stalls either. -/
+theorem phase_watchdog_fresh_with_reset (w : PhaseWatchdog) (p t1 t2 lim : Nat)
+    (hwithin : t2 - t1 < lim) :
+    let (s1, w1) := phaseTick (wakeReset w) p t1 lim
+    s1 = false ∧ (phaseTick w1 p t2 lim).1 = false := by
+  have hge : ¬ (t2 - t1 ≥ lim) := by omega
+  simp [wakeReset, phaseTick, hge]
+
+/-! ## 7. Quiet ladder and unscoped (firmware 0.11.2, final)
+
+The theorems are about `Lad.flood` (Section 5.3), the step that the tag runs for every flood: the
+probe tick, `levelNext`, copy 0, the link's gating of `important` by `quiet` (except in LOST) and the
+copy 10 check. `quiet` is a field of the state, set and cleared by those functions only. -/
+
+theorem fresh_quiet (q : Bool) (bk r : Nat) : (Lad.fresh q bk r).quiet = q := rfl
+
+/-- Theorem 7a (F6.3): a quiet ladder never sends copy 0 unscoped (in a country whose repeaters deny
+    `*`, an unscoped copy 0 would be a lost report). -/
+theorem quiet_never_copy0_unscoped (m : Nat) (hm : 0 < m) (s : Lad) (now : Nat) (uok : Bool)
+    (hq : s.quiet = true) : (s.levelNext m now uok).1 < m := by
+  have htq := tick_quiet s now
+  unfold Lad.levelNext
+  by_cases hc : 0 < m ∧ m ≤ (s.tick now).lvl ∧ ((s.tick now).quiet = true ∨ uok = false)
+  · rw [ite_eq_left hc]; exact hm
+  · rw [ite_eq_right hc]
+    have : (s.tick now).lvl < m := by
+      rw [htq, hq] at hc; simp only [true_or, and_true, not_and, Nat.not_le] at hc; exact hc hm
+    show min (s.tick now).lvl m < m
+    omega
+
+/-- Theorem 7b: without evidence a quiet ladder stays quiet through a whole flood (every branch keeps
+    `quiet`; only an answer (evidence or `delivered`), a near ACK, an area change or a reboot clear it). -/
+theorem quiet_sticky (m : Nat) (s : Lad) (i : FloodIn) (hq : s.quiet = true) (hev : i.ev = false) :
+    (s.flood m i).2.quiet = true := by
+  have hq1 : (s.levelNext m i.now i.uok).2.quiet = true := by
+    unfold Lad.levelNext
+    split
+    · simp [Lad.fresh, tick_quiet, hq]
+    · rw [tick_quiet]; exact hq
+  simp only [Lad.flood, hev]
+  generalize (s.levelNext m i.now i.uok).2 = t at hq1
+  unfold Lad.afterFlood
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  split
+  · exact hq1
+  · split
+    · exact hq1
+    · split
+      · exact hq1
+      · split
+        · simp [Lad.fresh, hq1]
+        · exact hq1
+
+/-- Theorem 7c: over any sequence of floods without evidence, a quiet ladder sends no copy 0 unscoped. -/
+theorem quiet_run_never_unscoped (m : Nat) (hm : 0 < m) :
+    ∀ (ins : List FloodIn) (s : Lad), s.quiet = true → (∀ i ∈ ins, i.ev = false) →
+      ∀ c ∈ Lad.run m s ins, c < m := by
+  intro ins
+  induction ins with
+  | nil => intro s _ _ c hc; simp [Lad.run] at hc
+  | cons i is ih =>
+    intro s hq hev c hc
+    simp only [Lad.run, List.mem_cons] at hc
+    rcases hc with hc | hc
+    · rw [hc]; exact quiet_never_copy0_unscoped m hm s i.now i.uok hq
+    · exact ih _ (quiet_sticky m s i hq (hev i (List.mem_cons_self ..)))
+        (fun j hj => hev j (List.mem_cons_of_mem _ hj)) c hc
+
+/-- Theorem 7d: outside LOST, a quiet unproven ladder sends no copy 10 except the unscoped one (copy 10
+    at the top when the round ends and the allowance is free, never copy 0). -/
+theorem quiet_copy10_only_unscoped_probe (m : Nat) (s : Lad) (i : FloodIn)
+    (hq : s.quiet = true) (hpr : s.proven = false) (hpb : s.probe = false)
+    (hev : i.ev = false) (hlost : i.lost = false) :
+    (s.flood m i).1.2 = none ∨ (s.flood m i).1.2 = some m := by
+  have ht := tick_unproven s i.now hpr
+  -- after levelNext the ladder is `s` or a fresh quiet climb: quiet, unproven, not probing
+  have hpost : (s.levelNext m i.now i.uok).2.quiet = true ∧ (s.levelNext m i.now i.uok).2.proven = false ∧
+      (s.levelNext m i.now i.uok).2.probe = false := by
+    unfold Lad.levelNext; rw [ht]
+    split
+    · simp [Lad.fresh, hq]
+    · exact ⟨hq, hpr, hpb⟩
+  simp only [Lad.flood, hev, hlost]
+  generalize (s.levelNext m i.now i.uok).2 = t at hpost
+  generalize (i.uok && !decide ((s.levelNext m i.now i.uok).1 = m)) = u
+  obtain ⟨h1, h2, h3⟩ := hpost
+  unfold Lad.afterFlood
+  simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte, Bool.not_true, Bool.or_false, Bool.and_false,
+    false_and]
+  split
+  · exact Or.inl rfl
+  · split
+    · split
+      · exact Or.inr rfl
+      · exact Or.inl rfl
+    · exact Or.inl rfl
+
+theorem tick_rounds (s : Lad) (now : Nat) : (s.tick now).rounds = s.rounds := by
+  unfold Lad.tick; split <;> rfl
+
+theorem tick_lvl_lt (m : Nat) (s : Lad) (now : Nat) (h : s.lvl < m) : (s.tick now).lvl < m := by
+  unfold Lad.tick; split
+  · show s.lvl - 1 < m; omega
+  · exact h
+
+theorem levelNext_scoped (m : Nat) (s : Lad) (now : Nat) (uok : Bool) (h : s.lvl < m) :
+    s.levelNext m now uok = ((s.tick now).lvl, s.tick now) := by
+  have ht := tick_lvl_lt m s now h
+  unfold Lad.levelNext
+  rw [ite_eq_right (fun hc => absurd hc.2.1 (by omega))]
+  simp only [Prod.mk.injEq, and_true]; omega
+
+theorem roundsAfter_zero (f : Bool) : roundsAfter 0 f < QUIET_ROUNDS := by
+  unfold roundsAfter QUIET_ROUNDS; split <;> simp
+
+/-- Theorem 7e (F6.1, two rounds): a ladder that is not quiet and has no unanswered round on record
+    does not go quiet in one flood without evidence: quiet needs two unanswered rounds from level 0 in
+    a row (`QUIET_ROUNDS`), so one lost round (a phone off for an hour, a few lost 3-hop ACKs) never
+    silences copy 10. -/
+theorem quiet_needs_two_rounds (m : Nat) (s : Lad) (i : FloodIn)
+    (hq : s.quiet = false) (hr : s.rounds = 0) (hl : s.lvl < m) (hev : i.ev = false) :
+    (s.flood m i).2.quiet = false := by
+  rw [Lad.flood, levelNext_scoped m s i.now i.uok hl, hev]
+  have hq1 : (s.tick i.now).quiet = false := by rw [tick_quiet]; exact hq
+  have hr1 : (s.tick i.now).rounds = 0 := by rw [tick_rounds]; exact hr
+  generalize s.tick i.now = t at hq1 hr1
+  unfold Lad.afterFlood
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  split
+  · exact hq1
+  · split
+    · exact hq1
+    · split
+      · exact hq1
+      · split
+        · have := roundsAfter_zero (t.from0 || decide (t.lvl = 0))
+          simp only [Lad.fresh, hq1, hr1, Bool.false_or]
+          exact decide_eq_false (by omega)
+        · exact hq1
+
+/-- A ladder state whose levels are scoped: `lvl < m`, and a probe returns to a scoped level. -/
+def Lad.Scoped (m : Nat) (s : Lad) : Prop := s.lvl < m ∧ (s.probe = true → s.back < m)
+
+theorem tick_scoped (m : Nat) (s : Lad) (now : Nat) (h : s.Scoped m) : (s.tick now).Scoped m := by
+  obtain ⟨hl, hb⟩ := h
+  unfold Lad.tick; split
+  · exact ⟨by show s.lvl - 1 < m; omega, fun _ => hl⟩
+  · exact ⟨hl, hb⟩
+
+theorem afterFlood_scoped (m : Nat) (hm : 0 < m) (t : Lad) (ev imp uok : Bool) (now : Nat)
+    (h : t.Scoped m) : (t.afterFlood m ev imp uok now).2.Scoped m := by
+  obtain ⟨hl, hb⟩ := h
+  unfold Lad.afterFlood
+  split
+  · exact ⟨hl, fun h => by simp [Lad.evidence] at h⟩
+  · split
+    · omega
+    · split
+      · rename_i hp
+        have := hb hp
+        exact ⟨by show min t.back m < m; omega, fun h => by simp at h⟩
+      · split
+        · exact ⟨hl, hb⟩
+        · split
+          · exact ⟨hm, fun h => by simp [Lad.fresh] at h⟩
+          · rename_i hc
+            exact ⟨by show t.lvl + 1 < m; omega, fun h => by simp at h⟩
+
+/-- Theorem 7g (copy 0 never unscoped): from a scoped state, every flood, with or without evidence, at
+    any time, sends copy 0 at a scoped level and leaves the ladder scoped. Unscoped is only ever a copy
+    10 (the final 0.11.2; before, the climb could stop at the top and send the next copy 0 unscoped,
+    which repeaters that deny `*` drop). -/
+theorem flood_scoped (m : Nat) (hm : 0 < m) (s : Lad) (i : FloodIn) (h : s.Scoped m) :
+    (s.flood m i).1.1 < m ∧ (s.flood m i).2.Scoped m := by
+  have ht := tick_scoped m s i.now h
+  rw [Lad.flood, levelNext_scoped m s i.now i.uok h.1]
+  exact ⟨ht.1, afterFlood_scoped m hm _ _ _ _ _ ht⟩
+
+theorem copy0_never_unscoped_run (m : Nat) (hm : 0 < m) :
+    ∀ (ins : List FloodIn) (s : Lad), s.Scoped m → ∀ c ∈ Lad.run m s ins, c < m := by
+  intro ins
+  induction ins with
+  | nil => intro s _ c hc; simp [Lad.run] at hc
+  | cons i is ih =>
+    intro s hs c hc
+    simp only [Lad.run, List.mem_cons] at hc
+    obtain ⟨h1, h2⟩ := flood_scoped m hm s i hs
+    rcases hc with hc | hc
+    · rw [hc]; exact h1
+    · exact ih _ h2 c hc
+
+/-- Theorem 7h: an answer that cannot be attributed to copy 0 ends quiet and the round count, and
+    proves nothing: level, `proven` and the probe clock stay. -/
+theorem delivered_proves_nothing (s : Lad) :
+    s.delivered.quiet = false ∧ s.delivered.rounds = 0 ∧ s.delivered.lvl = s.lvl ∧
+    s.delivered.proven = s.proven ∧ s.delivered.clock = s.clock := ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Theorem 5r (probe clock): more evidence at the same proven level keeps the probe clock, so a level
+    that is ACKed again and again is still probed 24 h after it was first proven. -/
+theorem evidence_same_level_keeps_clock (s : Lad) (now : Nat)
+    (hpr : s.proven = true) (hpb : s.probe = false) :
+    (s.evidence s.lvl now).clock = s.clock := by
+  simp [Lad.evidence, hpr, hpb]
+
+/-- Theorem 7f: LOST keeps copy 10 on a quiet ladder: an important unanswered flood at a scoped level
+    below the widest one gets copy 10 one level wider. -/
+theorem lost_keeps_copy10 (m : Nat) (s : Lad) (i : FloodIn)
+    (hpr : s.proven = false) (hpb : s.probe = false) (hl : s.lvl + 1 < m)
+    (hev : i.ev = false) (himp : i.imp = true) (hlost : i.lost = true) :
+    (s.flood m i).1 = (s.lvl, some (s.lvl + 1)) := by
+  have hln := levelNext_unproven_keeps m s i.now i.uok hpr (by omega)
+  have hm0 : m ≠ 0 := by omega
+  simp only [Lad.flood, hln, hev, himp, hlost]
+  unfold Lad.afterFlood
+  simp only [Bool.false_eq_true, ↓reduceIte, hm0, hpb, hpr, false_and, Bool.or_true, Bool.and_self]
+  rw [ite_eq_right (by omega)]
 
 end LibreTag

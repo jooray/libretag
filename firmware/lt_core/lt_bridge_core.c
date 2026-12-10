@@ -247,75 +247,61 @@ lt_plan_out_t lt_bridge_plan(const lt_plan_in_t *in)
 	if (!in) return out;
 	uint8_t max_h = in->direct_max_hops ? in->direct_max_hops : 2;
 	bool can_path = in->has_path && in->path_hops >= 1 && in->path_hops <= max_h;
+	/* 0.11.2: a routed ACK also goes back over 3 repeaters (the tag takes it as evidence, not as a path) */
+	bool can_path_ack = in->has_path && in->path_hops >= 1 && in->path_hops <= LT_ACK_PATH_MAX;
 
 	if (in->is_ack) {
-		if (in->route == LT_ROUTE_NEAR) {
-			if (in->heard_direct) {
+		/* 0-hop flood: near form zero-hop (both 13 B near and 26 B near||routed) */
+		if (!in->is_direct && in->heard_direct) {
+			if (in->route == LT_ROUTE_NEAR || in->is_ack_26b) {
 				out.how = LT_BPLAN_ZERO_HOP;
 				out.use_routed_ack = false;
 			}
 			return out;
 		}
-		/* Routed ACK: either 26 B (near or routed) or 13 B direct with stored path */
-		if (in->is_ack_26b) {
-			if (in->heard_direct) {
-				out.how = LT_BPLAN_ZERO_HOP;
-				out.use_routed_ack = false;
-			} else if (can_path) {
-				out.how = LT_BPLAN_PATH;
-				out.use_routed_ack = true;
-				out.need_claim_round = true;
-			}
+		/* DIRECT arrival with route=near (copy 9 hello): near form zero-hop */
+		if (in->is_direct && in->route == LT_ROUTE_NEAR) {
+			out.how = LT_BPLAN_ZERO_HOP;
+			out.use_routed_ack = false;
 			return out;
 		}
-		if (in->route == LT_ROUTE_DIRECT && can_path) {
+		/* Routed form: 1..3 hop flood (26 B) or DIRECT copy 11 with stored via path (13 B or 26 B) */
+		if (in->route == LT_ROUTE_DIRECT && (in->is_direct ? can_path : can_path_ack)) {
 			out.how = LT_BPLAN_PATH;
-			out.use_routed_ack = false; /* 13 B payload already routed-sealed */
-			out.need_claim_round = true;
+			out.use_routed_ack = in->is_ack_26b;
+			/* the first routed ACK of a flood only (lt2svc.py, Bridge.kt): a timed ACK goes at its slot and a
+			 * DIRECT copy 11 reached this bridge alone, so neither waits for a claim round */
+			out.need_claim_round = !in->is_direct && !in->is_timed;
 		}
 		return out;
 	}
 
-	/* Command entry */
-	switch (in->route) {
-	case LT_ROUTE_NEAR:
-		if (in->heard_direct) {
-			out.how = LT_BPLAN_ZERO_HOP;
-		}
-		break;
-	case LT_ROUTE_DIRECT:
-		if (in->heard_direct) {
-			out.how = LT_BPLAN_ZERO_HOP;
-		} else if (can_path) {
+	/* Command entry (mirrors quietmesh.plan) */
+	bool may_flood = (in->route == LT_ROUTE_FLOOD || in->route == LT_ROUTE_BOTH);
+	if (in->heard_direct) {
+		/* DIRECT arrival with a stored via path (copy 11): send along path, not zero-hop */
+		if (in->is_direct && can_path && in->route != LT_ROUTE_NEAR) {
 			out.how = LT_BPLAN_PATH;
+			out.arm_fallback = may_flood && in->fb_allowed;
 			out.need_claim_round = true;
+			return out;
 		}
-		break;
-	case LT_ROUTE_FLOOD:
-		if (in->heard_direct) {
-			out.how = LT_BPLAN_ZERO_HOP;
-		} else if (can_path) {
-			out.how = LT_BPLAN_PATH;
-			out.arm_fallback = in->fb_allowed;
-			out.need_claim_round = true;
-		} else {
-			out.how = LT_BPLAN_FLOOD;
-			out.need_claim_round = true;
-		}
-		break;
-	case LT_ROUTE_BOTH:
-		if (in->heard_direct) {
-			out.how = LT_BPLAN_ZERO_HOP;
-			out.arm_fallback = in->fb_allowed;
-		} else if (can_path) {
-			out.how = LT_BPLAN_PATH;
-			out.arm_fallback = in->fb_allowed;
-			out.need_claim_round = true;
-		} else {
-			out.how = LT_BPLAN_FLOOD;
-			out.need_claim_round = true;
-		}
-		break;
+		out.how = LT_BPLAN_ZERO_HOP;
+		out.arm_fallback = (in->route == LT_ROUTE_BOTH) && in->fb_allowed;
+		return out;
+	}
+	if (in->route == LT_ROUTE_NEAR) {
+		return out;
+	}
+	if (can_path) {
+		out.how = LT_BPLAN_PATH;
+		out.arm_fallback = may_flood && in->fb_allowed;
+		out.need_claim_round = true;
+		return out;
+	}
+	if (may_flood) {
+		out.how = LT_BPLAN_FLOOD;
+		out.need_claim_round = true;
 	}
 	return out;
 }
@@ -355,4 +341,56 @@ const char *lt_bridge_match_scope(uint16_t rx_code, uint8_t payload_type,
 		}
 	}
 	return NULL;
+}
+
+/* ---------------------------------------------------------------- claim election (PROTOCOL.md 4.1, 4.3) */
+
+void lt_bridge_claim_make(lt_claim_t *c, const uint8_t pk[32], const uint8_t y[4], uint8_t hops)
+{
+	uint8_t buf[36], h[32];
+	memcpy(buf, pk, 32);
+	memcpy(buf + 32, y, 4);
+	lt_sha256(buf, sizeof(buf), h);
+	memcpy(c->id, pk, LT_CLAIM_ID_LEN);
+	memcpy(c->score, h, sizeof(c->score));
+	c->hops = hops;
+}
+
+uint8_t lt_bridge_claim_index(const uint8_t *id, const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count)
+{
+	if (!p || p_count == 0) return 0;
+	for (uint8_t i = 0; i < p_count; i++) {
+		if (memcmp(p[i], id, LT_CLAIM_ID_LEN) == 0) return i;
+	}
+	return p_count;
+}
+
+int lt_bridge_claim_cmp(const lt_claim_t *a, const lt_claim_t *b, const uint8_t (*p)[LT_CLAIM_ID_LEN],
+			uint8_t p_count)
+{
+	uint8_t ia = lt_bridge_claim_index(a->id, p, p_count), ib = lt_bridge_claim_index(b->id, p, p_count);
+	if (ia != ib) return ia < ib ? -1 : 1;
+	if (a->hops != b->hops) return a->hops < b->hops ? -1 : 1;
+	return memcmp(a->score, b->score, sizeof(a->score));
+}
+
+size_t lt_bridge_claim_place(const lt_claim_t *mine, const lt_claim_t *rivals, size_t n,
+			     const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count)
+{
+	size_t place = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (memcmp(rivals[i].id, mine->id, LT_CLAIM_ID_LEN) == 0) continue;
+		bool repeat = false;
+		for (size_t j = 0; j < i && !repeat; j++) repeat = memcmp(rivals[j].id, rivals[i].id, LT_CLAIM_ID_LEN) == 0;
+		if (repeat) continue; /* the same claim via two relays: one rival */
+		if (lt_bridge_claim_cmp(&rivals[i], mine, p, p_count) < 0) place++;
+	}
+	return place;
+}
+
+bool lt_bridge_ack_claim_counts(bool peer, bool announced, const uint8_t *id,
+				const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count)
+{
+	if (peer || announced) return true;
+	return p_count > 0 && lt_bridge_claim_index(id, p, p_count) < p_count;
 }

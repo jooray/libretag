@@ -20,15 +20,24 @@ object QuietMesh {
     const val ACK_LEN = 13
     /** ACK entry content: the near form, or near || routed (a flood copy of a standing tag). */
     const val ACK_BOTH_LEN = 26
-    /** Routed ACK datagrams on air: Pa || pl || 1 or 2 hashes of 1..3 B. */
-    val ROUTED_ACK_LENS = 15..20
+    /** Routed ACK datagrams on air: Pa || pl || 1 to 3 hashes of 1..3 B (3 hashes since 0.11.2). */
+    val ROUTED_ACK_LENS = 15..23
     /** `direct_max_hops`: a path of at most two repeaters (0 turns direct routing off). */
     const val PATH_MAX_HOPS = 2
+    /** 0.11.2: a routed ACK may go back over 3 repeaters (the tag takes it as evidence, not as a path). */
+    const val ACK_PATH_MAX_HOPS = 3
     val HASH_SIZES = 1..3
     /** A command sent zero-hop with `both`, or along a path: flood fallback after this without an answer. */
     const val FALLBACK_AFTER_MS = 12_000L
     /** Claim round before the first routed ACK of a flood (a relay note needs about 1.7 s). */
     const val CLAIM_ROUTED_ACK_MS = 2_000L
+    /**
+     * After a lost ACK claim round the runner-up (the best-ranked loser) waits this long for the winner's "ack
+     * sent" note and sends itself without one, while the copy was heard at most [ACK_LIVE_WINDOW_MS] ago
+     * (the same rule in lt2svc.py and the ZephCore bridge).
+     */
+    const val ACK_TAKEOVER_MS = 3_000L
+    const val ACK_LIVE_WINDOW_MS = 20_000L
     /** Near ACK: random wait, then skip if the same Pa was heard on air. */
     const val ACK_JITTER_MIN_MS = 100L
     const val ACK_JITTER_MAX_MS = 600L
@@ -108,7 +117,8 @@ object QuietMesh {
             if (isDirect && entryRoute == "near") {
                 return if (forms in setOf("near", "both") && canZeroHop) Plan("zero-hop", form = "near") else NONE
             }
-            if (entryRoute == "direct" && forms in setOf("both", "routed") && usable) {
+            val usableAck = if (isDirect) usable else pathsOk && heard.path != null && stored.size in 1..ACK_PATH_MAX_HOPS
+            if (entryRoute == "direct" && forms in setOf("both", "routed") && usableAck) {
                 return Plan("path", stored.reversed(), form = "routed", tagPath = stored)
             }
             return NONE // never a flood for an ACK
@@ -138,8 +148,8 @@ object QuietMesh {
      * to bridge. The path is not under the mac and never goes through Nostr.
      */
     fun ackRouted(pa: ByteArray, hashSize: Int, path: List<ByteArray>): ByteArray {
-        require(pa.size == ACK_LEN && path.size in 1..PATH_MAX_HOPS && path.all { it.size == hashSize }) {
-            "routed ACK needs Pa and 1 or 2 path entries of the hash size"
+        require(pa.size == ACK_LEN && path.size in 1..ACK_PATH_MAX_HOPS && path.all { it.size == hashSize }) {
+            "routed ACK needs Pa and 1 to 3 path entries of the hash size"
         }
         return pa + byteArrayOf(pathLenByte(hashSize, path.size).toByte()) + path.fold(ByteArray(0)) { a, h -> a + h }
     }

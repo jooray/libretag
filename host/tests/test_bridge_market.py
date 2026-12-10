@@ -333,7 +333,8 @@ def test_open_flood_cap_checked_before_the_claim():
 
     br = run(go())
     assert [d.payload for d in br.radio.sent] == [command(563)]
-    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])]
+    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])
+              and not any(t[0] == "ack" for t in e["tags"])]  # an "ack sent" note carries hops too
     assert len(claims) == 1 and br.stats.c["lt_cmd_open_flood_cap"] == 1
 
 

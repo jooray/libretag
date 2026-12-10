@@ -42,6 +42,13 @@ describe('a bridge claim marks the command as sent', () => {
     }
     expect(rec.pending.sentAt).toBeUndefined();
   });
+  it('ignores a routed ACK claim (["a", "1"]) that shares the y of a command entry', () => {
+    const { app, rec } = appWithTag();
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '2'], ['a', '1']] })).toBeNull();
+    expect(rec.pending.sentAt).toBeUndefined();
+    // the same claim without ["a", "1"] is a command claim
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '2']] })).toBe(rec.id);
+  });
   it('ignores a claim for something that is not ours', () => {
     const { app, rec } = appWithTag();
     expect(app.markSentFromClaim({ created_at: 1500, tags: [['y', 'ffffffff']] })).toBeNull();
@@ -191,5 +198,44 @@ describe('publishing a command entry by entry', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(published.filter((e) => e.kind === 4244).length).toBe(n);
     expect(app._queues.has(rec.id)).toBe(false);
+  });
+});
+
+describe('sibling ACKs (finding 1)', () => {
+  it('copy 0 ACKed, then copy 10 with another x: a second live entry; after a note, no third', async () => {
+    const app = new App();
+    const { chain, tag } = makeTag(parseKeyInput('00'.repeat(31) + '01'), []);
+    const hx = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
+    const y = (n, j) => hx(L.reportTag(chain.view(L.epoch(n)), n, j));
+    const now = Date.now();
+    const rec = { ...tag, chain, positions: [{ n: 5, j: 0, x: y(5, 0), receivedAt: now - 15_000, mode: 'IDLE' }], lastN: 5, intervalMin: 60, extra: {},
+      anchor: { a: { n: 5, t0: now - 15_000, vias: [y(5, 0)] }, cands: [], lastN: 5, seen: { 5: now - 15_000 }, known: true } };
+    app.tags.push(rec);
+    app.firstSyncDone.add(rec.id);
+    const published = [];
+    app.publish = async (evs) => { published.push(...evs); return 1; };
+    app.persist = () => {};
+    // the first copy's live ACK
+    await app.publishAck(rec, { n: 5, j: 0, x: y(5, 0), form: 'both', live: true, hold: 4, more: false, keepAnchor: false });
+    expect(published).toHaveLength(1);
+    const e0 = published[0].id;
+    // copy 10 arrives (another x): its own entry
+    await app._onSecondCopy(rec, 5, 10, now - 3000, { anchorDelta: 0 }, y(5, 10));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(published).toHaveLength(2);
+    expect(published[1].tags).toContainEqual(['y', y(5, 10)]);
+    expect(rec.lastAck.ids).toEqual([e0, published[1].id]);
+    // the same copy again: nothing
+    await app._onSecondCopy(rec, 5, 10, now - 2000, { anchorDelta: 0 }, y(5, 10));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(published).toHaveLength(2);
+    // a known bridge's "ack sent" note for the first entry settles report 5
+    app.recordKnownBridge('b');
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: Math.floor(now / 1000), tags: [['y', y(5, 0)], ['ack', '2'], ['e', e0], ['hops', '3']] })).toBeNull();
+    expect(rec.lastAck.settledBy).toBe(e0);
+    // copy 9 after it: no third entry
+    await app._onSecondCopy(rec, 5, 9, now - 1000, { anchorDelta: 0 }, y(5, 9));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(published).toHaveLength(2);
   });
 });

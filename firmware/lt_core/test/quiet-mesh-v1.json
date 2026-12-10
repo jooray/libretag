@@ -326,6 +326,22 @@
     "packet": "1a81e8b9aa0447aa19056c149ee9dab90cab51c8af514d4020ab1b250a39221d235c0ee042147cce",
     "last_hop_packet": "1a800447aa19056c149ee9dab90cab51c8af514d4020ab1b250a39221d235c0ee042147cce",
     "stealth": "d95013028dd817ff876e8a12f281e8b9aab0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1"
+   },
+   {
+    "n": 300,
+    "k": 0,
+    "hash_size": 2,
+    "path": [
+     "a5e1",
+     "b7d2",
+     "c3f4"
+    ],
+    "pa": "3b9368fd8f0bc3a8ab0ee2530f",
+    "datagram": "3b9368fd8f0bc3a8ab0ee2530f43a5e1b7d2c3f4",
+    "channel_payload": "041d3ad41b69baaf5ecb23eab5bb6dd96872a132144e476eafcc8608eaa9b40b7e55cb",
+    "packet": "1a43c3f4b7d2a5e1041d3ad41b69baaf5ecb23eab5bb6dd96872a132144e476eafcc8608eaa9b40b7e55cb",
+    "last_hop_packet": "1a40041d3ad41b69baaf5ecb23eab5bb6dd96872a132144e476eafcc8608eaa9b40b7e55cb",
+    "stealth": "3b9368fd8f0bc3a8ab0ee2530f43a5e1b7d2c3f4b0b1b2b3b4b5b6b7b8b9babbbcbdbe"
    }
   ],
   "invalid": [
@@ -348,10 +364,10 @@
     "datagram": "3b9368fd8f0bc3a8ab0ee2530f40"
    },
    {
-    "why": "3 entries",
+    "why": "4 entries",
     "n": 300,
     "k": 0,
-    "datagram": "3b9368fd8f0bc3a8ab0ee2530f43a5e1b7d2c3f4"
+    "datagram": "3b9368fd8f0bc3a8ab0ee2530f44a5e1b7d2c3f4d5e6"
    },
    {
     "why": "length does not match pl",
@@ -1659,7 +1675,7 @@
     "lon": 21.25,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": "sk-test",
     "levels": [
      "sk-test",
@@ -1673,7 +1689,7 @@
     "lon": 21.25,
     "home_network": "sk",
     "macro": "sk-vychod",
-    "same_radio_border": false,
+    "neighbour": null,
     "area": "sk-test",
     "levels": [
      "sk-test",
@@ -1688,7 +1704,7 @@
     "lon": 21.289,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": "sk-test2",
     "levels": [
      "sk-test2",
@@ -1702,7 +1718,7 @@
     "lon": 21.25,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": "sk-test",
     "levels": [
      "sk-test",
@@ -1716,7 +1732,7 @@
     "lon": 21.523,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": null,
     "levels": [
      "sk",
@@ -1729,7 +1745,7 @@
     "lon": 21.25,
     "home_network": "hu",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": "hu-test",
     "levels": [
      "hu-test",
@@ -1743,7 +1759,7 @@
     "lon": 21.25,
     "home_network": "at",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": null,
     "levels": [
      "at",
@@ -1751,15 +1767,61 @@
     ]
    },
    {
-    "name": "inside, same-radio border: country level skipped",
+    "name": "same-radio border: neighbour after the country",
     "lat": 48.64,
     "lon": 21.25,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": true,
+    "neighbour": "hu",
     "area": "sk-test",
     "levels": [
      "sk-test",
+     "sk",
+     "hu",
+     null
+    ]
+   },
+   {
+    "name": "same-radio border with macro-region: the macro-region gives way",
+    "lat": 48.7,
+    "lon": 21.25,
+    "home_network": "sk",
+    "macro": "sk-vychod",
+    "neighbour": "hu",
+    "area": "sk-test",
+    "levels": [
+     "sk-test",
+     "sk",
+     "hu",
+     null
+    ]
+   },
+   {
+    "name": "same-radio border, no area: macro, country, neighbour",
+    "lat": 48.7,
+    "lon": 21.523,
+    "home_network": "sk",
+    "macro": "sk-vychod",
+    "neighbour": "hu",
+    "area": null,
+    "levels": [
+     "sk-vychod",
+     "sk",
+     "hu",
+     null
+    ]
+   },
+   {
+    "name": "neighbour equal to the home country: no extra level",
+    "lat": 48.64,
+    "lon": 21.25,
+    "home_network": "sk",
+    "macro": null,
+    "neighbour": "sk",
+    "area": "sk-test",
+    "levels": [
+     "sk-test",
+     "sk",
      null
     ]
    },
@@ -1769,7 +1831,7 @@
     "lon": null,
     "home_network": "sk",
     "macro": null,
-    "same_radio_border": false,
+    "neighbour": null,
     "area": null,
     "levels": [
      "sk",
@@ -1778,19 +1840,22 @@
    }
   ],
   "ladder_levels": 4,
-  "ladder_events": "flood: evidence, important, unscoped_ok, now_s; reset: now_s; ack (near): now_s",
+  "ladder_events": "flood: evidence, important, unscoped_ok, now_s; tick: now_s; ack (near): now_s",
   "ladder": [
    {
     "event": [
-     "flood",
-     true,
-     true,
-     true,
+     "ack",
      0
     ],
     "wide_lvl": null,
     "lvl": 0,
-    "widened_at": null
+    "widened_at": null,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
@@ -1802,7 +1867,13 @@
     ],
     "wide_lvl": 1,
     "lvl": 1,
-    "widened_at": 100
+    "widened_at": 100,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
@@ -1810,35 +1881,161 @@
      false,
      false,
      true,
-     3600
+     200
     ],
     "wide_lvl": null,
     "lvl": 2,
-    "widened_at": 3600
+    "widened_at": 200,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
      "flood",
      false,
      true,
+     false,
+     300
+    ],
+    "wide_lvl": null,
+    "lvl": 0,
+    "widened_at": null,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 1
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
      true,
-     7200
+     400
+    ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 400,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 1
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
+     true,
+     500
+    ],
+    "wide_lvl": null,
+    "lvl": 2,
+    "widened_at": 500,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 1
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
+     false,
+     600
+    ],
+    "wide_lvl": null,
+    "lvl": 0,
+    "widened_at": null,
+    "quiet": true,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 2
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
+     true,
+     700
+    ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 700,
+    "quiet": true,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 2
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
+     true,
+     800
+    ],
+    "wide_lvl": null,
+    "lvl": 2,
+    "widened_at": 800,
+    "quiet": true,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 2
+   },
+   {
+    "event": [
+     "flood",
+     false,
+     false,
+     true,
+     900
     ],
     "wide_lvl": 3,
-    "lvl": 3,
-    "widened_at": 7200
+    "lvl": 0,
+    "widened_at": null,
+    "quiet": true,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 3
    },
    {
     "event": [
      "flood",
-     false,
      true,
      true,
-     7300
+     true,
+     1000
     ],
     "wide_lvl": null,
     "lvl": 0,
-    "widened_at": null
+    "widened_at": 1000,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
@@ -1846,75 +2043,182 @@
      false,
      true,
      true,
-     7400
-    ],
-    "wide_lvl": 1,
-    "lvl": 1,
-    "widened_at": 7400
-   },
-   {
-    "event": [
-     "flood",
-     false,
-     true,
-     true,
-     7500
-    ],
-    "wide_lvl": 2,
-    "lvl": 2,
-    "widened_at": 7500
-   },
-   {
-    "event": [
-     "flood",
-     false,
-     true,
-     false,
-     7600
+     1100
     ],
     "wide_lvl": null,
     "lvl": 0,
-    "widened_at": null
+    "widened_at": 1000,
+    "quiet": false,
+    "proven": true,
+    "miss": 1,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
      "flood",
      false,
      true,
-     false,
-     7700
+     true,
+     1200
     ],
     "wide_lvl": 1,
     "lvl": 1,
-    "widened_at": 7700
+    "widened_at": 1200,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
-     "reset",
-     94100
+     "flood",
+     true,
+     true,
+     true,
+     1300
     ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 1300,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "flood",
+     true,
+     true,
+     true,
+     5000
+    ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 1300,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "tick",
+     87699
+    ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 1300,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "tick",
+     87700
+    ],
+    "wide_lvl": null,
     "lvl": 0,
-    "widened_at": null
+    "widened_at": 1300,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": true,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
      "flood",
      false,
+     false,
      true,
-     true,
-     100000
+     87800
     ],
     "wide_lvl": 1,
     "lvl": 1,
-    "widened_at": 100000
+    "widened_at": 87800,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 1,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "tick",
+     174200
+    ],
+    "wide_lvl": null,
+    "lvl": 1,
+    "widened_at": 87800,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 1,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "tick",
+     260600
+    ],
+    "wide_lvl": null,
+    "lvl": 0,
+    "widened_at": 87800,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": true,
+    "probe_bk": 1,
+    "rounds": 0
+   },
+   {
+    "event": [
+     "flood",
+     true,
+     false,
+     true,
+     260700
+    ],
+    "wide_lvl": null,
+    "lvl": 0,
+    "widened_at": 260700,
+    "quiet": false,
+    "proven": true,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    },
    {
     "event": [
      "ack",
-     100100
+     260800
     ],
+    "wide_lvl": null,
     "lvl": 0,
-    "widened_at": null
+    "widened_at": null,
+    "quiet": false,
+    "proven": false,
+    "miss": 0,
+    "probe": false,
+    "probe_bk": 0,
+    "rounds": 0
    }
   ]
  },
@@ -2103,9 +2407,19 @@
     "forms": "both"
    },
    "plan": {
-    "send": "none",
-    "path": [],
-    "fallback": false
+    "send": "path",
+    "path": [
+     "c3f4",
+     "b7d2",
+     "a5e1"
+    ],
+    "form": "routed",
+    "fallback": false,
+    "tag_path": [
+     "a5e1",
+     "b7d2",
+     "c3f4"
+    ]
    }
   },
   {

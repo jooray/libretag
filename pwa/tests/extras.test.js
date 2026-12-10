@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/lib/app.js';
 import { derive, restore } from '../src/lib/backup.js';
 import { distanceM, zoneStep } from '../src/lib/geo.js';
@@ -64,6 +64,9 @@ const rep = (o) => ({ hasFix: true, fixTime: 1, lat: 48.7060, lon: 21.2200, hacc
   lowBatt: false, nbTotal: 2, nbDiscover: false, neighbours: [], quiet: false, quietReason: null, checks: false, nextInS: 3600, energyMah: null, ...o });
 
 describe('leaving a place', () => {
+  // midday, so "a minute ago" is never yesterday (the times are formatted against the clock)
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); const d = new Date(); d.setHours(12, 0, 0, 0); vi.setSystemTime(d); });
+  afterEach(() => { vi.useRealTimers(); });
   it('shows "Left School 14:02" as a neutral state for 12 h, below silence and battery, and ends when it is back', async () => {
     const { app, rec } = tagWithZones();
     const now = Date.now();

@@ -1633,7 +1633,7 @@ size_t lt_packet_set_path(uint8_t *pkt, size_t len, size_t cap, uint8_t hash_siz
 {
 	size_t pb = (size_t)hash_size * count;
 
-	if (count < 1 || count > LT_PATH_MAX || hash_size < 1 || hash_size > 3 || len + pb > cap ||
+	if (count < 1 || count > LT_ACK_PATH_MAX || hash_size < 1 || hash_size > 3 || len + pb > cap ||
 	    !lt_packet_set_zero_hop(pkt, len, hash_size)) {
 		return 0;
 	}
@@ -1705,7 +1705,7 @@ void lt_ack_seal(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t info, 
 size_t lt_ack_routed(const uint8_t pa[LT_ACK_LEN], uint8_t hash_size, const uint8_t *path, uint8_t count,
                      uint8_t out[LT_ACK_ROUTED_MAX])
 {
-	if (count < 1 || count > LT_PATH_MAX || hash_size < 1 || hash_size > 3) return 0;
+	if (count < 1 || count > LT_ACK_PATH_MAX || hash_size < 1 || hash_size > 3) return 0;
 	memcpy(out, pa, LT_ACK_LEN);
 	out[LT_ACK_LEN] = (uint8_t)(((hash_size - 1) << 6) | count);
 	memcpy(out + LT_ACK_LEN + 1, path, (size_t)hash_size * count);
@@ -1736,7 +1736,7 @@ bool lt_ack_open(const uint8_t cmd_e[32], uint32_t n, uint16_t k, const uint8_t 
 	}
 	if (!rest) return false;
 	uint8_t pl = dg[LT_ACK_LEN], hs = (uint8_t)((pl >> 6) + 1), cnt = pl & 0x3F;
-	if (hs > 3 || cnt < 1 || cnt > LT_PATH_MAX) return false;
+	if (hs > 3 || cnt < 1 || cnt > LT_ACK_PATH_MAX) return false;
 	size_t need = 1 + (size_t)hs * cnt;
 	if (rest < need || (!stealth && rest != need) || (stealth && len != LT_ACK_STEALTH_ROUTED_LEN)) return false;
 	a->hash_size = hs;
@@ -1964,16 +1964,25 @@ static bool level_has(const char *const *out, size_t n, const char *scope)
 }
 
 size_t lt_levels(const char *area_scope, const char *macro_scope, const char *country_scope,
-                 bool same_radio_border, const char *out[LT_LEVELS_MAX])
+                 const char *neighbour_scope, const char *out[LT_LEVELS_MAX])
 {
 	size_t n = 0;
+	bool nb = neighbour_scope && neighbour_scope[0];
 
 	if (area_scope && area_scope[0]) out[n++] = area_scope;
-	if (macro_scope && macro_scope[0] && !level_has(out, n, macro_scope)) {
+	if (nb && ((area_scope && area_scope[0] && !strcmp(area_scope, neighbour_scope)) ||
+		   (country_scope && country_scope[0] && !strcmp(country_scope, neighbour_scope)))) {
+		nb = false; /* already a home level */
+	}
+	if (macro_scope && macro_scope[0] && !level_has(out, n, macro_scope) &&
+	    !(nb && country_scope && country_scope[0] && n + 4 > LT_LEVELS_MAX)) {
 		out[n++] = macro_scope;
 	}
-	if (country_scope && country_scope[0] && !same_radio_border && !level_has(out, n, country_scope)) {
+	if (country_scope && country_scope[0] && !level_has(out, n, country_scope)) {
 		out[n++] = country_scope;
+	}
+	if (nb && !level_has(out, n, neighbour_scope) && n + 2 <= LT_LEVELS_MAX) {
+		out[n++] = neighbour_scope;
 	}
 	out[n++] = NULL;
 	return n;
@@ -2028,27 +2037,138 @@ void lt_set_area_encode(uint8_t slot, const lt_area_t *row, uint8_t args[14])
 	}
 }
 
+void lt_ladder_evidence(lt_ladder_t *lad, uint8_t lvl, uint32_t now_s)
+{
+	if (!(lad->proven && !lad->probe && lad->lvl == lvl)) {
+		lad->widened_at_s = now_s; /* newly proven: the probe clock starts; more of the same keeps it */
+	}
+	lad->lvl = lvl;
+	lad->widened = lvl > 0;
+	lad->quiet = false;
+	lad->rounds = 0;
+	lad->proven = true;
+	lad->miss = 0;
+	lad->from0 = false;
+	if (lad->probe && lvl < lad->back) {
+		lad->probe_bk = 0; /* the narrower level works: probes start over from 24 h */
+	}
+	lad->probe = false;
+	lad->back = 0;
+}
+
+void lt_ladder_delivered(lt_ladder_t *lad)
+{
+	lad->quiet = false;
+	lad->rounds = 0;
+	lad->miss = 0;
+	lad->from0 = false; /* the climb was answered: its wrap is not an unanswered round */
+}
+
+static void ladder_fresh(lt_ladder_t *lad)
+{
+	memset(lad, 0, sizeof(*lad));
+	lad->from0 = true;
+}
+
 int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s,
                           bool unscoped_ok)
 {
-	if (evidence || n_levels < 2) return -1;
-	uint8_t top = (uint8_t)(n_levels - 1); /* unscoped, always last */
-	uint8_t nxt = (uint8_t)(lad->lvl + 1);
-
-	if (nxt > top || (nxt == top && !unscoped_ok)) {
-		/* past the widest allowed level: back round to the narrowest, tried at the next flood */
-		if (lad->lvl) memset(lad, 0, sizeof(*lad));
+	if (evidence) {
+		lt_ladder_evidence(lad, lad->lvl, now_s);
 		return -1;
+	}
+	if (n_levels < 2) return -1;
+	uint8_t top = (uint8_t)(n_levels - 1); /* unscoped, always last */
+
+	if (lad->probe) {
+		/* the probe one level narrower got no answer: copy 10 at the proven level now, whatever the
+		 * flood, so the report still arrives; the next probe waits twice as long */
+		uint8_t back = lad->back < n_levels ? lad->back : top;
+		uint8_t bk = lad->probe_bk < LT_PROBE_BK_MAX ? (uint8_t)(lad->probe_bk + 1) : lad->probe_bk;
+		lad->probe = false;
+		lad->back = 0;
+		lad->lvl = back;
+		lad->widened = back > 0;
+		lad->widened_at_s = now_s;
+		lad->proven = true;
+		lad->miss = 0;
+		lad->probe_bk = bk;
+		if (back == top && !unscoped_ok) {
+			return -1;
+		}
+		return back;
+	}
+	if (lad->proven && lad->miss == 0) {
+		/* one unanswered flood at a level that worked: most likely a lost ACK (three repeaters back, a
+		 * phone offline for a moment). Stay, no copy 10; the second miss in a row widens. */
+		lad->miss = 1;
+		return -1;
+	}
+	uint8_t nxt = (uint8_t)(lad->lvl + 1);
+	bool was_from0 = lad->from0 || lad->lvl == 0; /* leaving the narrowest level starts a climb from it */
+
+	lad->proven = false;
+	lad->miss = 0;
+	if (nxt >= top) {
+		/* past the widest scoped level: back round to the narrowest, tried at the next flood. Unscoped
+		 * goes only as copy 10 (once a day, whatever the flood and quiet or not), never as copy 0: it
+		 * would only repeat yesterday's unscoped copy 10, and where repeaters deny `*` (CH, NL) a copy 0
+		 * unscoped loses the report. Two climbs from the narrowest level in a row that went round
+		 * unanswered make the ladder quiet (no scoped copy 10 until evidence). */
+		uint8_t rounds = was_from0 && lad->rounds < 255 ? (uint8_t)(lad->rounds + 1) : lad->rounds;
+		bool quiet = lad->quiet || rounds >= LT_QUIET_ROUNDS;
+		bool probe_unscoped = nxt == top && unscoped_ok;
+		uint8_t bk = lad->probe_bk;
+		ladder_fresh(lad);
+		lad->quiet = quiet;
+		lad->rounds = rounds;
+		lad->probe_bk = bk;
+		return probe_unscoped ? top : -1;
 	}
 	lad->lvl = nxt;
 	lad->widened = true;
 	lad->widened_at_s = now_s;
+	lad->from0 = was_from0;
 	return important ? nxt : -1;
 }
 
 void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool near_ack, bool area_changed)
 {
-	if (near_ack || area_changed || (lad->widened && now_s - lad->widened_at_s >= 86400U)) {
-		memset(lad, 0, sizeof(*lad));
+	(void)now_s;
+	if (near_ack || area_changed) {
+		ladder_fresh(lad);
 	}
+}
+
+void lt_ladder_tick(lt_ladder_t *lad, uint32_t now_s)
+{
+	if (!lad->proven || lad->probe || lad->lvl == 0) {
+		return;
+	}
+	uint8_t bk = lad->probe_bk < LT_PROBE_BK_MAX ? lad->probe_bk : LT_PROBE_BK_MAX;
+	uint32_t wait = LT_PROBE_S << bk;
+	if (wait > 7U * 86400U) wait = 7U * 86400U;
+	if (now_s - lad->widened_at_s < wait) {
+		return;
+	}
+	lad->probe = true;
+	lad->back = lad->lvl;
+	lad->lvl = (uint8_t)(lad->lvl - 1);
+	lad->widened = lad->lvl > 0;
+	lad->miss = 0;
+}
+
+uint32_t lt_scale_ms(uint32_t ms, uint8_t sf, uint32_t bw_hz, uint8_t cr)
+{
+	if (!ms || sf < 5 || sf > 12 || !bw_hz || cr < 5 || cr > 8) {
+		return ms;
+	}
+	uint64_t a = (uint64_t)lt_lora_quarter_symbols(LT_CHECK_REF_LEN, sf, bw_hz, cr) << sf;
+	uint64_t r = (uint64_t)lt_lora_quarter_symbols(LT_CHECK_REF_LEN, LT_CHECK_REF_SF, LT_CHECK_REF_BW_HZ,
+							LT_CHECK_REF_CR) << LT_CHECK_REF_SF;
+	uint64_t n = a * LT_CHECK_REF_BW_HZ, d = r * bw_hz;
+	uint64_t w = ((uint64_t)ms * (2 * d + 3 * n) + 5 * d - 1) / (5 * d);
+	if (w < ms) w = ms;
+	if (w > 2ULL * ms) w = 2ULL * ms;
+	return (uint32_t)w;
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from libretag import link as L
+from libretag.quietmesh import Ladder
 from libretag.link import (EV_BOOT, EV_CMD, Ack, Link, LinkEnv, LinkIn, LinkSim, LinkState, Send, Why)
 from libretag.lt2 import Mode
 from libretag.sim import DayEvent, simulate_days
@@ -139,6 +140,10 @@ def test_routed_rows():
     s = LinkState()
     i = inp(2000)
     assert not L.on_ack(s, i, Ack(routed=True, hash_size=2, path=[b"\0\0"]), near_taken=True)
+    # PROTOCOL 3.3: a second near ACK in the same window also changes nothing (mirrors lt_link_on_ack)
+    s_near = near_at_home(1000)
+    assert not L.on_ack(s_near, inp(1005), Ack(hold=8), near_taken=True)
+    assert s_near.hold == 4 and s_near.t_ack_s == 1000
     assert L.on_ack(s, i, ROUTED2) and s.link == Link.ROUTED and s.path_n == 2 and s.path_hs == 2 and s.path_fix
     i = inp(2000 + PERIOD)
     o = L.decide(s, i)
@@ -159,7 +164,14 @@ def test_routed_rows():
     assert s.link == Link.NEAR and not s.path
     # routed hash sizes and counts out of range are refused
     assert not L.on_ack(LinkState(), inp(0), Ack(routed=True, hash_size=4, path=[b"\0" * 4]))
-    assert not L.on_ack(LinkState(), inp(0), Ack(routed=True, hash_size=1, path=[b"\1", b"\2", b"\3"]))
+    assert not L.on_ack(LinkState(), inp(0), Ack(routed=True, hash_size=1, path=[b"\1", b"\2", b"\3", b"\4"]))
+    # 0.11.2: a routed ACK over 3 repeaters is evidence (the level stays, quiet ends) but stores no path
+    s3 = LinkState()
+    s3.lad = Ladder(2, 100, True)
+    s3.bk = 3
+    assert L.on_ack(s3, inp(0), Ack(routed=True, hash_size=1, path=[b"\1", b"\2", b"\3"]))
+    assert s3.link == Link.FAR and not s3.path and s3.lad.lvl == 2 and not s3.lad.quiet
+    assert s3.bk == 3  # the no-fix backoff stays: this ACK changes no link
 
 
 def test_far_heartbeat_and_nofix_backoff():
@@ -254,12 +266,30 @@ def test_ladder():
     s = LinkState()
     assert L.level_next(s, 0, Mode.IDLE, 3) == 0
     s.lad = L.Ladder(2, 0)
-    assert L.level_next(s, 10, Mode.IDLE, 3) == 2
+    assert L.level_next(s, 10, Mode.IDLE, 3) == 0 and s.lad.lvl == 0  # copy 0 never unscoped
+    s.lad.lvl = 2
     s.unscoped_ok, s.last_unscoped_s = True, 5
     # within 24 h of an unscoped flood: back round to the narrowest level, in every mode (0.11.1)
     assert L.level_next(s, 10, Mode.TRACK, 3) == 0 and s.lad.lvl == 0
     s.lad = L.Ladder(1, 10)
-    assert L.level_next(s, 86400 + 11, Mode.IDLE, 3) == 0
+    # 0.11.2 (review F1): time never resets an unproven climb; a proven wider level probes one narrower
+    assert L.level_next(s, 86400 + 11, Mode.IDLE, 3) == 1
+    s.lad = L.Ladder(1, 10, proven=True)
+    assert L.level_next(s, 86400 + 11, Mode.IDLE, 3) == 0 and s.lad.probe and s.lad.back == 1
+
+
+def test_daily_floods_reach_the_country_level_of_four():
+    """Review F1: a standing tag flooding once a day (heartbeat, no-fix backoff at 24 h) with a bridge only
+    on the country level of [area, macro, country, unscoped] reaches it and stays there."""
+    from libretag.link import LinkOut
+    s, o, got, t = LinkState(), LinkOut(important=False), 0, 1000
+    for _ in range(12):
+        lvl = L.level_next(s, t, Mode.IDLE, 4)
+        ev = lvl == 2
+        w = L.on_flood_result(s, inp(t), 4, ev, o)
+        got += ev or w == 2
+        t += 86412
+    assert got >= 9 and s.lad.lvl == 2 and s.lad.proven
 
 
 def test_ladder_ack_only():
@@ -270,8 +300,8 @@ def test_ladder_ack_only():
     o.important = True
     assert L.on_flood_result(s, i, 4, False, o, repeated=True) == 1      # a repeat alone: wider
     assert L.on_flood_result(s, i, 4, False, o) == 2
-    assert L.on_flood_result(s, i, 4, False, o) == 3 and s.last_unscoped_s == 1000
-    assert L.on_flood_result(s, i, 4, False, o) is None and s.lad.lvl == 0
+    # unscoped only as copy 10 (counted for the day), then back round
+    assert L.on_flood_result(s, i, 4, False, o) == 3 and s.last_unscoped_s == 1000 and s.lad.lvl == 0
     L.on_flood_result(s, i, 4, False, o)
     L.on_flood_result(s, i, 4, False, o)
     assert L.on_flood_result(s, i, 4, False, o) is None and s.lad.lvl == 0  # unscoped used: straight back round
@@ -350,3 +380,26 @@ def test_scenario_far_moving_budget():
     ls = LinkSim(env=LinkEnv(near=lambda t: False, hops=lambda t: 9))
     simulate_days(ev, 1, interval_s=H, cfg=WakeCfg(still_after=0), link=ls)
     assert ls.count.floods == 1 + 8  # the boot flood is an event, outside the budget
+
+
+def test_quiet_ladder_after_a_cycle_without_an_answer():
+    """0.11.2: after a whole cycle with no ACK or command, copy 10 stops (except in LOST); the ladder still
+    steps one level per flood, and evidence ends the quiet."""
+    from libretag.link import LinkOut
+    s = LinkState()
+    s.lad.from0, s.lad.rounds = True, 1  # a climb from the narrowest level, the second unanswered round
+    o = LinkOut(important=True)
+    i = inp(1000)
+    # 3 levels [area, country, unscoped]: copy 10 at 1, then unscoped copy 10 (once a day) and back round:
+    # the second unanswered round makes it quiet
+    assert L.on_flood_result(s, i, 3, False, o) == 1
+    assert L.on_flood_result(s, inp(2000), 3, False, o) == 2 and s.lad.lvl == 0 and s.lad.quiet
+    # quiet: the ladder steps but sends no copy 10
+    assert L.on_flood_result(s, inp(4000), 3, False, o) is None and s.lad.lvl == 1 and s.lad.quiet
+    # LOST still gets copy 10
+    lost = inp(5000)
+    lost.mode = Mode.LOST
+    s.lad.lvl = 0
+    assert L.on_flood_result(s, lost, 3, False, o) == 1
+    # evidence ends the quiet and keeps the level
+    assert L.on_flood_result(s, inp(6000), 3, True, o) is None and not s.lad.quiet and s.lad.lvl == 1

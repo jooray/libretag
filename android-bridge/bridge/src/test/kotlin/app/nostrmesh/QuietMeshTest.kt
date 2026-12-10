@@ -152,6 +152,7 @@ class QuietMeshTest {
     private val hops1 = floodVia("a5e1")
     private val hops2 = floodVia("a5e1", "b7d2")
     private val hops3 = floodVia("a5e1", "b7d2", "c3f4")
+    private val hops4 = floodVia("a5e1", "b7d2", "c3f4", "d4e5")
     private val me = testKey(500)
     private val mePub = testPub(500).hex()
 
@@ -228,17 +229,17 @@ class QuietMeshTest {
             assertEquals(listOf("ack", "1"), note.tags[1])
             assertEquals(mePub, note.pubkey)
             assertEquals(0, g.fallbacks().size)
-            assertEquals("no claim for a near ACK", 0, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } })
+            assertEquals("no claim for a near ACK", 0, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } && e.tags.none { it[0] == "ack" } })
         }
     }
 
     @Test
-    fun ackEntriesRefusedOverThreeHopsFromUnlockedKeysAndNeverFlooded() = runTest {
-        // over 3 hops: neither form
+    fun ackEntriesRefusedOverFourHopsFromUnlockedKeysAndNeverFlooded() = runTest {
+        // over 4 hops: neither form (3 hops get a routed ACK since 0.11.2)
         for (form in listOf(near to "near", both to "direct")) {
             val g = rig()
             val p = Synth.report(801)
-            g.b.hear(p, hops3)
+            g.b.hear(p, hops4)
             runCurrent()
             g.b.onRelayEvent(ackEntry(g.nowS(), Lt2.tag(p), form.first, form.second).toJson())
             advanceUntilIdle()
@@ -318,8 +319,9 @@ class QuietMeshTest {
     }
 
     @Test
-    fun routedAckForOneAndTwoHopsNotThree() = runTest {
-        for ((heard, want) in listOf(hops1 to listOf("a5e1"), hops2 to listOf("b7d2", "a5e1"), hops3 to null)) {
+    fun routedAckForOneToThreeHopsNotFour() = runTest {
+        for ((heard, want) in listOf(hops1 to listOf("a5e1"), hops2 to listOf("b7d2", "a5e1"),
+                hops3 to listOf("c3f4", "b7d2", "a5e1"), hops4 to null)) {
             val g = rig()
             val p = Synth.report(805)
             val y = Lt2.tag(p)
@@ -333,7 +335,7 @@ class QuietMeshTest {
                 continue
             }
             // the first routed ACK of a flood: a 2 s claim round
-            val claim = g.r.ofKind(Lt2.KIND_CLAIM).single { e -> e.tags.any { it[0] == "hops" } }
+            val claim = g.r.ofKind(Lt2.KIND_CLAIM).single { e -> e.tags.any { it[0] == "hops" } && e.tags.none { it[0] == "ack" } }
             assertEquals(listOf("hops", "${want.size}"), claim.tags[1])
             advanceTimeBy(1_900)
             assertEquals(0, g.m.sent.size)
@@ -342,8 +344,14 @@ class QuietMeshTest {
             val tagPath = want.reversed()
             assertEquals(QuietMesh.pathBytes(want).hex(), (s.route as Route.Direct).path.hex())
             assertEquals(QuietMesh.ackRouted(both.copyOfRange(13, 26), 2, tagPath.map { it.unhex()!! }).hex(), s.payload.hex())
-            assertEquals(listOf("ack", "2"), g.notes("ack").single().tags[1])
-            assertTrue("the path record: the flood copy itself", listOf("via", y) in g.notes("ack").single().tags)
+            val note = g.notes("ack").single().tags
+            assertEquals(listOf("ack", "2"), note[1])
+            assertTrue("path entries in the ACK", listOf("hops", "${want.size}") in note)
+            if (want.size <= QuietMesh.PATH_MAX_HOPS) {
+                assertTrue("the path record: the flood copy itself", listOf("via", y) in note)
+            } else {
+                assertTrue("3 hops: evidence only, the tag stores no path", note.none { it[0] == "via" })
+            }
         }
     }
 
@@ -432,7 +440,7 @@ class QuietMeshTest {
         assertEquals(2, g.first().size)
         assertEquals("b7d2a5e1", (s.route as Route.Direct).path.hex())
         assertEquals(QuietMesh.ackRouted(routed, 2, listOf("a5e1".unhex()!!, "b7d2".unhex()!!)).hex(), s.payload.hex())
-        assertEquals("no claim for an entry along a stored path", 1, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } })
+        assertEquals("no claim for an entry along a stored path", 1, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } && e.tags.none { it[0] == "ack" } })
         assertTrue("the note names the record whose path it used", listOf("via", Lt2.tag(v)) in g.notes("ack").last().tags)
         // the path is kept under the new x
         assertEquals("a5e1b7d2", g.b.reportPaths.get(Lt2.tag(x11), g.clock())!!.path)
@@ -666,7 +674,7 @@ class QuietMeshTest {
         g.b.hear(p, flood0)
         val t1 = g.clock()
         runCurrent()
-        assertEquals(1, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } })
+        assertEquals(1, g.r.ofKind(Lt2.KIND_CLAIM).count { e -> e.tags.any { it[0] == "hops" } && e.tags.none { it[0] == "ack" } })
         advanceUntilIdle()
         val s = g.first().single()
         assertEquals(Route.ZeroHop, s.route)
@@ -826,10 +834,14 @@ class QuietMeshTest {
         assertEquals(1, g.r.ofKind(Lt2.KIND_REPORT).size)
         val p3 = Synth.report(826)
         g.b.hear(p3, hops3)
+        advanceTimeBy(900)
+        assertEquals("3 hops: fast (a routed ACK, 0.11.2)", 2, g.r.ofKind(Lt2.KIND_REPORT).size)
+        val p4 = Synth.report(827)
+        g.b.hear(p4, hops4)
         advanceTimeBy(1_900)
-        assertEquals("3 hops: 2 to 5 s", 1, g.r.ofKind(Lt2.KIND_REPORT).size)
+        assertEquals("4 hops: 2 to 5 s", 2, g.r.ofKind(Lt2.KIND_REPORT).size)
         advanceUntilIdle()
-        assertEquals(2, g.r.ofKind(Lt2.KIND_REPORT).size)
+        assertEquals(3, g.r.ofKind(Lt2.KIND_REPORT).size)
     }
 
     @Test
@@ -933,5 +945,118 @@ class QuietMeshTest {
         assertEquals(4242, m.transportCode)
         assertEquals("sk-test", m.scope)
         assertNull("not advertised: ignored", d.meta(setOf(Caps.RX_PATH, Caps.RX_META)).transportCode)
+    }
+
+    // ------------------------------------------------------------------ the ACK claim round (shared rules, review 5)
+
+    private fun ackClaim(sk: ByteArray, y: String, hops: Int, nowS: Long, ack: Boolean = true) =
+        Lt2.claimEvent(y, hops, nowS, sk, proof = null, ack = ack)
+
+    private fun announce(sk: ByteArray, nowS: Long) =
+        NostrEvent.sign(sk, nowS, Market.ANNOUNCE_KIND, Market.announceTags("", nowS), "{}")
+
+    private fun Rig.ownAckClaims() = r.ofKind(Lt2.KIND_CLAIM).filter { e ->
+        e.pubkey == mePub && e.tags.any { it[0] == "hops" } && e.tags.none { it[0] == "ack" }
+    }
+
+    /** A routed ACK for a flood copy over 2 repeaters, with [rivals] (key, hops, ack) claimed before the round ends. */
+    private suspend fun TestScope.ackRound(
+        g: Rig, n: Int, rivals: List<Triple<ByteArray, Int, Boolean>> = emptyList(), announced: List<ByteArray> = emptyList(),
+        p: String? = null,
+    ): String {
+        for (a in announced) g.b.onRelayEvent(announce(a, g.nowS()).toJson())
+        val rep = Synth.report(n)
+        val y = Lt2.tag(rep)
+        g.b.hear(rep, hops2)
+        runCurrent()
+        g.b.onRelayEvent(ackEntry(g.nowS(), y, both, "direct", p = p).toJson())
+        runCurrent()
+        for ((sk, h, ack) in rivals) g.b.onRelayEvent(ackClaim(sk, y, h, g.nowS(), ack).toJson())
+        return y
+    }
+
+    @Test
+    fun ackClaimCarriesA1AndNoProof() = runTest {
+        val g = rig()
+        ackRound(g, 8301)
+        advanceUntilIdle()
+        val c = g.ownAckClaims().single()
+        assertTrue(listOf("a", "1") in c.tags)
+        assertTrue(c.tags.none { it[0] == "proof" })
+        assertEquals(1, g.first().size)
+    }
+
+    @Test
+    fun announcedAckClaimCountsWithoutProofAndTheRunnerUpTakesOver() = runTest {
+        val other = testKey(610)
+        val g = rig()
+        ackRound(g, 8302, listOf(Triple(other, 1, true)), announced = listOf(other))
+        advanceTimeBy(QuietMesh.CLAIM_ROUTED_ACK_MS + 100)
+        runCurrent()
+        assertEquals("lost the round: waits for the winner's note", 0, g.first().size)
+        advanceUntilIdle()
+        assertEquals("no note in time: the runner-up sends", 1, g.first().size)
+        assertEquals(1L, g.counter("lt_ack_takeover"))
+    }
+
+    @Test
+    fun theWinnersNoteStopsTheRunnerUp() = runTest {
+        val other = testKey(611)
+        val g = rig()
+        // named in p, not announced (an ephemeral app bridge): its claim and its note count
+        val y = ackRound(g, 8303, listOf(Triple(other, 1, true)), p = testPub(611).hex())
+        advanceTimeBy(QuietMesh.CLAIM_ROUTED_ACK_MS + 1_000)
+        g.b.onRelayEvent(NostrEvent.sign(other, g.nowS(), Lt2.KIND_CLAIM,
+            listOf(listOf("y", y), listOf("ack", "2"), listOf("e", "00".repeat(32)), listOf("hops", "1")), "").toJson())
+        advanceUntilIdle()
+        assertEquals(0, g.first().size)
+        assertEquals(0L, g.counter("lt_ack_takeover"))
+    }
+
+    @Test
+    fun thirdPlaceNeverSendsAndACommandClaimNeverRanks() = runTest {
+        val a = testKey(612)
+        val b = testKey(613)
+        val g = rig()
+        ackRound(g, 8304, listOf(Triple(a, 1, true), Triple(b, 0, true)), announced = listOf(a, b))
+        advanceUntilIdle()
+        assertEquals(0, g.first().size)
+        // a command claim (no ["a", "1"]) of a peer with fewer hops does not take part
+        val g2 = rig(BridgeConfig(peers = listOf(testPub(612).hex())))
+        ackRound(g2, 8305, listOf(Triple(a, 0, false)))
+        advanceTimeBy(QuietMesh.CLAIM_ROUTED_ACK_MS + 100)
+        runCurrent()
+        assertEquals(1, g2.first().size)
+        assertEquals(0L, g2.counter("lt_ack_takeover"))
+    }
+
+    @Test
+    fun aBridgeAtTheAckCapDoesNotClaim() = runTest {
+        val g = rig(BridgeConfig(acksPerHour = 0))
+        ackRound(g, 8306)
+        advanceUntilIdle()
+        assertEquals(0, g.first().size)
+        assertEquals(0, g.ownAckClaims().size)
+    }
+
+    @Test
+    fun aDirectCopyAnswersInTheScopeOfItsViaFloodAlsoWhenUnscoped() = runTest {
+        for ((meta, want) in listOf(
+            RxMeta(routeType = "flood", hops = 2, path = QuietMesh.pathBytes(listOf("a5e1", "b7d2")), pathHashSize = 2) to null,
+            hops2 to "sk-test", // the vectors' tflood copy: no node scope, no code: the narrowest
+        )) {
+            val g = rig(BridgeConfig(regions = listOf("sk-test", "sk"), region = true))
+            val v = Synth.report(8310)
+            val x11 = Synth.report(8311)
+            g.b.hear(v, meta)
+            runCurrent()
+            g.b.onRelayEvent(cmdEntry(g.nowS(), listOf(Lt2.tag(x11)), "flood", g = GRP, via = Lt2.tag(v)).toJson())
+            advanceTimeBy(1000)
+            g.b.hear(x11, direct)
+            advanceUntilIdle()
+            assertTrue(g.first().first().route is Route.Direct)
+            val fb = g.fallbacks().single()
+            assertEquals("fallback for a DIRECT copy whose via came as ${meta.routeType}", want, fb.region)
+        }
     }
 }

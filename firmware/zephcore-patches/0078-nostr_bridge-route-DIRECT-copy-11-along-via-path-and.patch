@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 9 Dec 2026 23:32:30 +0100
+Subject: [PATCH] nostr_bridge: route DIRECT copy 11 along via path and include
+ at/xa on timed ACK notes
+
+---
+ zephcore/app/BridgeMesh.cpp | 39 ++++++++++++++++++++++++-------------
+ zephcore/app/BridgeMesh.h   |  5 ++++-
+ 2 files changed, 30 insertions(+), 14 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 03bde2e..f500ca4 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -361,6 +361,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			memcpy(lk->pk, kept_pk, 32);
+ 			lk->pk_locked = true;
+ 		}
++		lk->is_direct = is_direct;
+ 		lk->heard_direct = heard_direct;
+ 		lk->heard_ts = now;
+ 		lk->used_ts = now;
+@@ -636,7 +637,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 	uint32_t now = nowUnix();
+ 	/* For a DIRECT arrival (j=11 routed copy), resolve the stored path from any `via` (PROTOCOL.md 4.3). */
+ 	PathLock *path_lk = &lk;
+-	if (!lk.has_path && e.via_count > 0) {
++	if (lk.is_direct && !lk.has_path && e.via_count > 0) {
+ 		for (size_t i = 0; i < LOCK_CAP && path_lk == &lk; i++) {
+ 			if (!_locks[i].used || !_locks[i].has_path) continue;
+ 			for (uint8_t v = 0; v < e.via_count; v++) {
+@@ -655,6 +656,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		.is_ack = e.is_ack,
+ 		.route = e.route,
+ 		.fb_allowed = e.fb_allowed && e.has_group,
++		.is_direct = lk.is_direct,
+ 		.heard_direct = lk.heard_direct,
+ 		.has_path = path_valid,
+ 		.path_hops = path_lk->hops,
+@@ -681,7 +683,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 					if (!_pack[i].used) {
+ 						_pack[i].used = true;
+ 						_pack[i].due_ms = k_uptime_get() + 2000;
+-						memcpy(_pack[i].y, lk.x, 4);
++						memcpy(_pack[i].y, e.has_at ? e.y_tags[0] : lk.x, 4);
+ 						memcpy(_pack[i].via_x, path_lk->x, 4);
+ 						memcpy(_pack[i].ev_id, e.ev_id, 32);
+ 						memcpy(_pack[i].pa, pa, LT_ACK_LEN);
+@@ -689,6 +691,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 						_pack[i].hops = path_lk->hops;
+ 						memcpy(_pack[i].tag_path, path_lk->tag_path, sizeof(_pack[i].tag_path));
+ 						memcpy(_pack[i].rev_path, path_lk->rev_path, sizeof(_pack[i].rev_path));
++						_pack[i].at_ts = e.has_at ? e.at_ts : 0;
+ 						queued = true;
+ 						break;
+ 					}
+@@ -760,8 +763,9 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		if (e.is_ack) {
+ 			lk.ack_done_ms = (uint32_t)k_uptime_get() + tx_delay_ms;
+ 			_stats.lt_tx_acks++;
+-			publishAckNote(lk.x, e.ev_id, po.how == LT_BPLAN_PATH,
+-				       po.how == LT_BPLAN_PATH ? path_lk->x : nullptr);
++			publishAckNote(e.has_at ? e.y_tags[0] : lk.x, e.ev_id, po.how == LT_BPLAN_PATH,
++				       po.how == LT_BPLAN_PATH ? path_lk->x : nullptr,
++				       e.has_at ? e.at_ts : 0);
+ 		} else {
+ 			_stats.lt_tx_cmds++;
+ 			if (e.has_group) {
+@@ -1290,24 +1294,33 @@ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ 	}
+ }
+ 
+-void BridgeMesh::publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x)
++void BridgeMesh::publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed,
++				const uint8_t *via_x, uint32_t at_ts)
+ {
+ 	uint32_t now = nowUnix();
+ 	if (!now || !_cfg) return;
+ 
+-	char yh[9], eh[65], tags[200], json[NOSTR_MAX_EVENT_JSON];
++	char yh[9], eh[65], tags[224], json[NOSTR_MAX_EVENT_JSON];
+ 	lt_hex_encode(y, 4, yh);
+ 	lt_hex_encode(entry_id, 32, eh);
++	size_t o = 0;
+ 	if (routed && via_x) {
+ 		char vh[9];
+ 		lt_hex_encode(via_x, 4, vh);
+-		snprintf(tags, sizeof(tags),
+-			 "[[\"y\",\"%s\"],[\"ack\",\"2\"],[\"e\",\"%s\"],[\"via\",\"%s\"]]",
+-			 yh, eh, vh);
++		o = (size_t)snprintf(tags, sizeof(tags),
++				     "[[\"y\",\"%s\"],[\"ack\",\"2\"],[\"e\",\"%s\"],[\"via\",\"%s\"]",
++				     yh, eh, vh);
+ 	} else {
+-		snprintf(tags, sizeof(tags),
+-			 "[[\"y\",\"%s\"],[\"ack\",\"%s\"],[\"e\",\"%s\"]]",
+-			 yh, routed ? "2" : "1", eh);
++		o = (size_t)snprintf(tags, sizeof(tags),
++				     "[[\"y\",\"%s\"],[\"ack\",\"%s\"],[\"e\",\"%s\"]",
++				     yh, routed ? "2" : "1", eh);
++	}
++	if (at_ts > 0 && o + 24 < sizeof(tags)) {
++		o += (size_t)snprintf(tags + o, sizeof(tags) - o, ",[\"at\",\"%lu\"]", (unsigned long)at_ts);
++	}
++	if (o + 2 <= sizeof(tags)) {
++		tags[o++] = ']';
++		tags[o] = '\0';
+ 	}
+ 	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_CLAIM,
+ 						tags, "", 0, json, sizeof(json), NULL);
+@@ -1377,7 +1390,7 @@ void BridgeMesh::tick()
+ 					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
+ 				onairAdd(routed_buf, LT_ACK_LEN);
+ 				_stats.lt_tx_acks++;
+-				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x);
++				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x, _pack[i].at_ts);
+ 			}
+ 		}
+ 	}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 0d4f7b3..db6e632 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -122,6 +122,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t x[4];
+ 		uint8_t pk[32];
+ 		bool pk_locked;
++		bool is_direct;
+ 		bool heard_direct;
+ 		bool has_path;
+ 		uint8_t hash_size;
+@@ -191,6 +192,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t hops;
+ 		uint8_t tag_path[LT_PATH_MAX * 3];
+ 		uint8_t rev_path[LT_PATH_MAX * 3];
++		uint32_t at_ts;
+ 	};
+ 	static constexpr size_t PACK_CAP = 8;
+ 	PendingAck _pack[PACK_CAP];
+@@ -231,7 +233,8 @@ class BridgeMesh : public Dispatcher {
+ 			      const char *scope, uint32_t delay_ms = 0);
+ 
+ 	void publishAnnouncement(bool radio_up);
+-	void publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x);
++	void publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x,
++			    uint32_t at_ts = 0);
+ 	/** Returns scheduled TX delay in ms (>= 0), or -1 if skipped / failed. */
+ 	int32_t executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t cmd_delay_ms = 0);
+ 	bool authorHasLock(const uint8_t pk[32]) const;

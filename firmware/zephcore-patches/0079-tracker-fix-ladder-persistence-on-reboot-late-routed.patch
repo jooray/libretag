@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 9 Dec 2026 23:35:17 +0100
+Subject: [PATCH] tracker: fix ladder persistence on reboot, late routed ACK
+ level, flood_lvl order, and network-switch path drop
+
+---
+ zephcore/src/main_tracker.cpp | 46 +++++++++++++++++++++++++++++------
+ 1 file changed, 39 insertions(+), 7 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index dfcd35b..b41881e 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -455,6 +455,7 @@ static struct {
+ 	int64_t t_flood;
+ 	bool decide_armed;        /* the decision point is pending */
+ 	bool wide_armed;          /* the copy 10 check is pending */
++	bool wide_sent;           /* copy 10 went out in this wake-up */
+ 	bool acked, ack_routed, ack_more;
+ 	uint16_t ack_k;
+ 	uint32_t ack_ms;
+@@ -1338,6 +1339,8 @@ static void counter_guard(uint32_t n)
+ 	}
+ }
+ 
++static void area_init_from_cfg(void);
++
+ /* 0.10.0: the link state lives in the state file (link, hold, path, ladder level, ref_fix) */
+ static void lk_load(void)
+ {
+@@ -1359,6 +1362,11 @@ static void lk_load(void)
+ 	lk.ref_lat_e7 = cfg.ref_lat_e7;
+ 	lk.ref_lon_e7 = cfg.ref_lon_e7;
+ 	lk.lad.lvl = cfg.lvl;
++	if (lk.lad.lvl) {
++		lk.lad.widened = true;
++		lk.lad.widened_at_s = 0; /* reset 24 h after boot if nothing widens it again */
++	}
++	area_init_from_cfg();
+ 	if (cfg.ack_patience < 1 || cfg.ack_patience > 2) {
+ 		cfg.ack_patience = 1;
+ 	}
+@@ -1367,8 +1375,10 @@ static void lk_load(void)
+ /* written only when something the state keeps changed */
+ static void lk_save(void)
+ {
++	/* never persist an unscoped level whose 24 h allowance is already spent (RAM-only unscoped_ok is lost on reboot) */
++	uint8_t save_lvl = (rp.n_levels > 1 && lk.lad.lvl >= rp.n_levels - 1 && lk.unscoped_ok) ? 0 : lk.lad.lvl;
+ 	bool ch = cfg.link != lk.link || cfg.hold != lk.hold || cfg.path_hs != lk.path_hs || cfg.path_n != lk.path_n ||
+-		  memcmp(cfg.path, lk.path, sizeof(cfg.path)) || cfg.path_fix != lk.path_fix || cfg.lvl != lk.lad.lvl ||
++		  memcmp(cfg.path, lk.path, sizeof(cfg.path)) || cfg.path_fix != lk.path_fix || cfg.lvl != save_lvl ||
+ 		  cfg.ref_fix != lk.ref_fix || cfg.ref_lat_e7 != lk.ref_lat_e7 || cfg.ref_lon_e7 != lk.ref_lon_e7 ||
+ 		  cfg.path_lat_e7 != lk.path_lat_e7 || cfg.path_lon_e7 != lk.path_lon_e7;
+ 
+@@ -1386,7 +1396,7 @@ static void lk_save(void)
+ 	cfg.ref_fix = lk.ref_fix;
+ 	cfg.ref_lat_e7 = lk.ref_lat_e7;
+ 	cfg.ref_lon_e7 = lk.ref_lon_e7;
+-	cfg.lvl = lk.lad.lvl;
++	cfg.lvl = save_lvl;
+ 	save_cfg();
+ }
+ 
+@@ -2737,6 +2747,17 @@ static const char *narrow_scope(const char **macro_out)
+ 	return a ? a->scope : lt_subregion_scope(net, cur_subregion);
+ }
+ 
++/* seed last_area from the persisted pre-boot fix so rebooting in the same area/kraj keeps cfg.lvl */
++static void area_init_from_cfg(void)
++{
++	const char *narrow = narrow_scope(NULL);
++
++	memset(last_area, 0, sizeof(last_area));
++	if (narrow) {
++		strncpy(last_area, narrow, sizeof(last_area) - 1);
++	}
++}
++
+ static void levels_compute(lt_link_in_t *in)
+ {
+ 	const char *macro = NULL;
+@@ -2902,6 +2923,8 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	if (r.has_fix || events & (LT_EV_CMD | LT_EV_MODE)) {
+ 		lt_link_reset_backoff(&lk); /* a fix, a command or a mode change */
+ 	}
++	/* plan the home network before lt_link_decide so a country/radio change drops a stale path at once */
++	size_t nets = plan_networks(&r);
+ 	/* 0.10.0: the link decision (SPEC 3.2) */
+ 	struct {
+ 		lt_report_t r;
+@@ -2973,12 +2996,8 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 		mesh_scan_clear(); /* next report: what was heard after this one */
+ 	}
+ 
+-	size_t nets = plan_networks(&r);
+-
+ 	keys_for(n_cur);
+-	/* LT3: the schedule and link state right before n goes on air; MUST_FLOOD: a flood follows when
+-	 * this hello or routed copy is not ACKed */
+-	report_lt3_fields(&r, n_cur);
++	/* MUST_FLOOD: a flood follows when this hello or routed copy is not ACKed */
+ 	r.must_flood = keep.o.first != LT_SEND_FLOOD && keep.o.must && keep.o.flood_allowed;
+ 	memset(&rp, 0, sizeof(rp));
+ 	sent_acked = false;
+@@ -2998,6 +3017,8 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)
+ 	rp.search_s = wake_ms ? (uint16_t)MIN((k_uptime_get() - wake_ms) / 1000, 65535) : 0;
+ 	ev_link_changed(was);
+ 	levels_compute(&rp.in);
++	/* LT3: filled after levels_compute so flood_lvl matches the level this report actually uses */
++	report_lt3_fields(&r, n_cur);
+ 	memcpy(rep_cmd_key, keys.k.cmd, sizeof(rep_cmd_key));
+ 
+ 	/* next_in: in a zero-hop or routed copy the next hello, in a flood copy the next flood the tag
+@@ -3204,6 +3225,7 @@ static void report_wide(void)
+ 	if (w < 0) {
+ 		return;
+ 	}
++	rp.wide_sent = true;
+ 	rp.wide_lvl = (uint8_t)w; /* an unscoped copy 10 is counted for the 24 h rule by lt_link_on_flood_result */
+ 	LOG_INF("n=%u: copy 0 not ACKed, copy 10 at level %d", rp.n, w);
+ 	txq_reset();
+@@ -3867,6 +3889,16 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	if (!lt_link_on_ack(&lk, &in, &a, near_taken)) {
+ 		return true;
+ 	}
++	if (win && a.routed && rp.flood_sent && !rp.wide_sent && lk.lad.lvl != rp.lvl) {
++		/* a routed ACK for copy 0 arrived after report_wide() wrapped/widened without sending copy 10:
++		 * restore copy 0's level, which is the one that actually reached the bridge */
++		uint8_t was_lvl = lk.lad.lvl;
++
++		lk.lad.lvl = rp.lvl;
++		lk.lad.widened = rp.lvl > 0;
++		lk.lad.widened_at_s = rp.lvl > 0 ? in.now_s : 0;
++		ev_log(EVT_LVL, was_lvl, lk.lad.lvl, rp.n_levels, rp.n);
++	}
+ 	ev_link_changed(was);
+ 	LOG_INF("%s ACK for n=%u k=%u hold %u%s%s", a.routed ? "routed" : "near", n_report, k, a.hold,
+ 		a.more ? " more" : "", a.keep_anchor ? " keep" : "");

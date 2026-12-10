@@ -593,12 +593,16 @@ class Bridge(
     private fun regions() = config.regions.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     /** The scope a plan names: the report's (from its record), the narrowest region, or the country (widest). */
-    private fun floodRegion(scope: String?, rec: ReportPaths.Entry?): String? = when (scope) {
+    private fun floodRegion(scope: String?, rec: ReportPaths.Entry?, viaScope: String? = null): String? = when (scope) {
         "narrowest" -> regions().firstOrNull()
         "country" -> regions().lastOrNull()
         else -> when {
             rec == null -> regions().firstOrNull()
-            rec.scope != null -> rec.scope
+            // a name, or "" for an unscoped flood (unscoped reply); null only when unknown
+            rec.knownScope != null -> rec.knownScope!!.ifEmpty { null }
+            // 0.11.2 (P3.3): a DIRECT copy carries no scope; the flood its path was learned from reached the tag
+            // (its "" too: an unscoped via flood gets an unscoped reply, not the narrowest region)
+            rec.isDirect && viaScope != null -> viaScope.ifEmpty { null }
             rec.route == "tflood" -> regions().firstOrNull() // scoped, but the node did not say which: the narrowest
             rec.isDirect -> regions().firstOrNull()
             else -> null // an unscoped report gets an unscoped reply
@@ -615,10 +619,12 @@ class Bridge(
     private val heardPa = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 2_048
     }
-    /** y -> when an "ack sent" note of another bridge for it arrived. */
-    private val ackNotes = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 2_048
+    /** y -> (when, pubkey) of "ack sent" notes of other bridges; whether one counts is decided per entry. */
+    private val ackNotes = object : LinkedHashMap<String, MutableList<Pair<Long, String>>>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableList<Pair<Long, String>>>?) = size > 2_048
     }
+    /** ACK budget slots held by ACK sends in progress (claim round, takeover wait, radio). */
+    private var ackReserved = 0
 
     /** A command sent zero-hop with `both`, or along a path: the 0xFF6C flood follows unless an answer comes. */
     private class Fallback(
@@ -699,7 +705,12 @@ class Bridge(
             "rx_time" to meta.receivedAtMs?.let { it / 1000.0 }, "stale" to (now - heardAt > config.liveRxMs).takeIf { it },
             "queued" to meta.queued, "first" to first, "heard_direct" to direct)
         if (config.libretagCommands && p.size == Lt2.REPORT_LEN) { // path record of a report only (Wi-Fi/BLE packets just go up)
-            val scope = if (meta.route == "tflood") QuietMesh.replyScope(meta.scope, meta.transportCode, Frames.DATA_TYPE_LIBRETAG, p, regions()) else null
+            // named / "" unscoped / null unknown (DIRECT, or a scoped flood this bridge cannot name), as lt2svc.py
+            val scope = when (meta.route) {
+                "tflood" -> QuietMesh.replyScope(meta.scope, meta.transportCode, Frames.DATA_TYPE_LIBRETAG, p, regions())
+                "flood" -> ""
+                else -> null
+            }
             reportPaths.put(y, hops, if (meta.isDirect) null else meta.path, meta.pathHashSize ?: 1, heardAt, meta.route,
                 if (live && first) p else null, scope, live)
             persist()
@@ -715,7 +726,7 @@ class Bridge(
         if (!receipt && !uplink) return
         val content = Base64.getEncoder().encodeToString(p)
         // fast publish (0.3 to 0.8 s) for a report heard directly or over a path, when no untimed command waits
-        val pathOk = hops != null && hops in 1..2 && meta.floodPath(c) != null
+        val pathOk = hops != null && hops in 1..QuietMesh.ACK_PATH_MAX_HOPS && meta.floodPath(c) != null // 3: routed ACK (0.11.2)
         val fast = live && (direct || pathOk) && !waiting
         val (lo, hi) = if (fast) QuietMesh.FAST_PUBLISH_MIN_MS to QuietMesh.FAST_PUBLISH_MAX_MS
             else config.reportHoldMinMs to maxOf(config.reportHoldMinMs, config.reportHoldMaxMs)
@@ -831,7 +842,11 @@ class Bridge(
      * A plan and the hash size of the path it uses (a DIRECT arrival's path comes from its `via` record).
      * [pathX]: for a path send, the x of the path record whose path it uses (the "ack sent" note's `via`).
      */
-    private class Planned(val plan: QuietMesh.Plan, val hashSize: Int, val pathX: String? = null) {
+    private class Planned(
+        val plan: QuietMesh.Plan, val hashSize: Int, val pathX: String? = null,
+        /** 0.11.2 (P3.3): for a DIRECT arrival, the scope of the flood its path came from. */
+        val viaScope: String? = null,
+    ) {
         val send get() = plan.send
     }
 
@@ -846,7 +861,8 @@ class Bridge(
             fb = cmd.fb, maxHops = config.directMaxHops, canZeroHop = canZeroHop, canPath = canPath, blind = blind,
         )
         val pathX = if (plan.send == "path") (stored?.first ?: rec)?.x else null
-        return Planned(plan, stored?.first?.hashSize ?: rec?.hashSize ?: 1, pathX)
+        val viaScope = if (rec?.isDirect == true) stored?.first?.knownScope else null
+        return Planned(plan, stored?.first?.hashSize ?: rec?.hashSize ?: 1, pathX, viaScope)
     }
 
     private fun routeOf(p: Planned): Route? = when (p.plan.send) {
@@ -921,12 +937,26 @@ class Bridge(
 
     // ------------------------------------------------------------------ ACK entries (PROTOCOL.md 4.3)
 
-    /** The ACK budget (120 an hour) has room; it is consumed in [ackSend] when an ACK actually went out. */
-    private fun ackAllowed(now: Long): Boolean {
-        if (acksHour.allow(now, "")) return true
-        count("lt_ack_limited")
-        return false
+    /**
+     * Reserves one slot of the ACK budget (120 an hour) before any wait or claim round, so a bridge at the cap
+     * never claims (it would win the round and keep the others from sending); sends in progress count. The
+     * slot is charged in [ackSend] when the ACK went out and released by [ackUnreserve] in every case.
+     */
+    private fun ackReserve(now: Long): Boolean {
+        val ok = synchronized(lock) {
+            (acksHour.used(now, "") + ackReserved < config.acksPerHour).also { if (it) ackReserved++ }
+        }
+        if (!ok) count("lt_ack_limited")
+        return ok
     }
+
+    private fun ackUnreserve() = synchronized(lock) { if (ackReserved > 0) ackReserved-- }
+
+    /** An "ack sent" note for [y] since [sinceMs] that counts for entry [a]: the trust rule of ACK claims. */
+    private fun noted(a: Mailbox.Command, y: String, sinceMs: Long, now: Long): Boolean =
+        synchronized(lock) { ackNotes[y]?.toList() }.orEmpty().any { (t, pk) ->
+            t >= sinceMs && (pk in peerKeys || isAnnounced(pk, now) || pk in a.p)
+        }
 
     /**
      * A live ACK entry for report [y]: the near form zero-hop after a random 100 to 600 ms (skipped if the
@@ -941,7 +971,7 @@ class Bridge(
             fl("tx_skip", "xa" to a.payload.copyOf(4), "what" to "ack", "reason" to if (rec.isDirect) "not_direct" else "no_path")
             return false
         }
-        if (!ackAllowed(now)) {
+        if (!ackReserve(now)) {
             fl("tx_skip", "xa" to a.payload.copyOf(4), "what" to "ack", "reason" to "hourly_cap")
             return false
         }
@@ -949,7 +979,7 @@ class Bridge(
         mailboxChanged()
         busyCount.incrementAndGet()
         ackJob(y, scope.launch {
-            try { ackSend(a, y, rec, plan, null) } finally { busyCount.decrementAndGet() }
+            try { ackSend(a, y, rec, plan, null) } finally { ackUnreserve(); busyCount.decrementAndGet() }
         })
         return true
     }
@@ -987,13 +1017,26 @@ class Bridge(
                 return Tx.CANCELLED
             }
         } else if (atMs == null && !rec.isDirect) {
-            // the first routed ACK of a flood: bridges that heard it over hops claim (fewest hops wins)
+            // the first routed ACK of a flood: bridges that heard it over hops claim (an ACK claim, no proof)
             val t0 = clock()
-            val won = claimAndWait(y, rec.hops ?: 255, QuietMesh.CLAIM_ROUTED_ACK_MS, a, rec.p?.unhex())
-            val noted = synchronized(lock) { ackNotes[y] }?.let { it >= t0 - 1_000 } == true
-            if (!won || noted) {
+            val place = claimPlace(y, rec.hops ?: 255, QuietMesh.CLAIM_ROUTED_ACK_MS, a, null)
+            val skip = when {
+                place == 0 -> if (noted(a, y, t0 - 1_000, clock())) "ack_note" else null
+                // the runner-up: the winner sent no note in time (failed, or its radio refused) while the copy is young
+                place == 1 -> {
+                    delay(QuietMesh.ACK_TAKEOVER_MS)
+                    val now = clock()
+                    when {
+                        noted(a, y, t0 - 1_000, now) -> "lost_claim"
+                        now - rec.heardAtMs > QuietMesh.ACK_LIVE_WINDOW_MS -> "lost_claim"
+                        else -> { count("lt_ack_takeover"); fl("ack_takeover", "xa" to xa, "y" to y); null }
+                    }
+                }
+                else -> "lost_claim"
+            }
+            if (skip != null) {
                 mailbox.release(a)
-                fl("tx_skip", "xa" to xa, "what" to "ack_routed", "reason" to if (noted) "ack_note" else "lost_claim")
+                fl("tx_skip", "xa" to xa, "what" to "ack_routed", "reason" to skip)
                 return Tx.CANCELLED
             }
         }
@@ -1013,7 +1056,7 @@ class Bridge(
         // arrival (copy 11) keeps the path under the new x, so the next entry naming it as via finds it
         if (plan.send == "path") {
             val tagPath = plan.tagPath.orEmpty()
-            if (rec.isDirect) reportPaths.storePath(rec.x, tagPath, hs, t) else reportPaths.touch(rec.x, t)
+            if (rec.isDirect) reportPaths.storePath(rec.x, tagPath, hs, t, planned.viaScope) else reportPaths.touch(rec.x, t)
             mailbox.touchLocks(rec.x, t)
             a.vias.forEach { v -> reportPaths.touch(v, t); mailbox.touchLocks(v, t) }
             fl("path_use", "x" to rec.x, "via" to a.via, "hops" to tagPath.size, "what" to what)
@@ -1025,17 +1068,28 @@ class Bridge(
         mailboxChanged()
         count(if (plan.form == "near") "lt_ack_near" else "lt_ack_routed")
         log(Activity.Direction.DOWN, "libretag", "ACK pre $y (${routeText(route)})")
-        ackSentNote(y, if (plan.form == "near") 1 else 2, a.id, a.at, planned.pathX.takeIf { plan.form == "routed" }, a.p)
+        ackSentNote(y, if (plan.form == "near") 1 else 2, a.id, a.at, planned.pathX.takeIf { plan.form == "routed" }, a.p,
+            plan.tagPath?.size?.takeIf { plan.form == "routed" })
         return Tx.OK
     }
 
-    /** "Ack sent" note (PROTOCOL.md 4.3): ephemeral 24244 with the bridge key; nothing waits for it. */
-    private fun ackSentNote(y: String, form: Int, entryId: String, at: Long?, via: String? = null, p: List<String> = emptyList()) {
+    /**
+     * "Ack sent" note (PROTOCOL.md 4.3): ephemeral 24244 with the bridge key; nothing waits for it. A routed
+     * one carries ["hops", n] (path entries in the ACK, 1..3) and, for n <= 2, ["via", x].
+     */
+    internal fun ackSentTags(y: String, form: Int, entryId: String, at: Long?, via: String?, hops: Int?): List<List<String>> =
+        listOf(listOf("y", y), listOf("ack", form.toString()), listOf("e", entryId)) +
+            listOfNotNull(hops?.let { listOf("hops", it.toString()) }) +
+            // a routed one names the path record it used: the tag's next routed copy names it as via; with
+            // 3 hops the ACK is evidence only (the tag stores no path), so no later command may name it
+            listOfNotNull(via?.takeIf { hops == null || hops <= QuietMesh.PATH_MAX_HOPS }?.let { listOf("via", it) }) +
+            listOfNotNull(at?.let { listOf("at", it.toString()) })
+
+    private fun ackSentNote(y: String, form: Int, entryId: String, at: Long?, via: String? = null, p: List<String> = emptyList(),
+                            hops: Int? = null) {
         // ephemeral keys: the key the entry named, else the one this report's receipt used (the app's next `p`)
         val sk = keys.signingKey(via ?: y, p) ?: return
-        // a routed one names the path record it used: the tag's next routed copy names it as via
-        val tags = listOf(listOf("y", y), listOf("ack", form.toString()), listOf("e", entryId)) +
-            listOfNotNull(via?.let { listOf("via", it) }) + listOfNotNull(at?.let { listOf("at", it.toString()) })
+        val tags = ackSentTags(y, form, entryId, at, via, hops)
         val ev = NostrEvent.sign(sk, clock() / 1000, Lt2.KIND_CLAIM, tags, "")
         scope.launch { relays.publish(ev.toJson()) }
     }
@@ -1070,7 +1124,7 @@ class Bridge(
         }
         mailbox.take(cmd, now) // once per x and key, whatever the election says
         mailboxChanged()
-        val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec) else null
+        val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec, plan.viaScope) else null
         scope.launch {
             // the claim round before every untimed send (1.5 s, PROTOCOL.md 4.1), zero-hop included
             if (!claimAndWait(y, planHops(plan, rec), config.electionMs, cmd, rec.p?.unhex())) {
@@ -1098,7 +1152,7 @@ class Bridge(
             cmd.vias.forEach { v -> reportPaths.touch(v, t); mailbox.touchLocks(v, t) }
             persist()
         }
-        if (plan.fallback) armFallback(cmd, floodRegion(plan.scope, rec), via)
+        if (plan.fallback) armFallback(cmd, floodRegion(plan.scope, rec, planned.viaScope), via)
     }
 
     private fun sendRef(cmd: Mailbox.Command, x: String, heardAtMs: Long) {
@@ -1215,24 +1269,32 @@ class Bridge(
      * report [p] heard) without waiting for any relay (R23), waits [waitMs]; true if this bridge won among
      * the claims that count ([counts]), ranked by (index in the entry's p, hops, hash).
      */
-    private suspend fun claimAndWait(y: String, hops: Int, waitMs: Long, cmd: Mailbox.Command, p: ByteArray?): Boolean {
+    private suspend fun claimAndWait(y: String, hops: Int, waitMs: Long, cmd: Mailbox.Command, p: ByteArray?): Boolean =
+        claimPlace(y, hops, waitMs, cmd, p) == 0
+
+    /**
+     * [claimAndWait], returning this bridge's place among the counted claims of the same kind (0 won, 1 the
+     * runner-up). An ACK entry's claim carries ["a", "1"] and no proof, and only ACK claims rank against it.
+     */
+    private suspend fun claimPlace(y: String, hops: Int, waitMs: Long, cmd: Mailbox.Command, p: ByteArray?): Int {
         // ephemeral keys: the key the entry names, else this report's receipt key, else the announcement key (counted
         // by other bridges as named in p or as announced)
         val sk = keys.signingKey(cmd.via ?: y, cmd.p) ?: newKey()
         val pub = NostrEvent.xonly(sk).hex()
-        val proof = if (keys.enabled && !cmd.timed && p != null) Market.claimProof(p, pub) else null
+        val proof = if (keys.enabled && !cmd.timed && !cmd.ack && p != null) Market.claimProof(p, pub) else null
         val mine = Election.Claim(pub, hops, proof)
         rememberOwnKey(pub)
-        val ev = Lt2.claimEvent(y, hops, clock() / 1000, sk, proof)
+        val ev = Lt2.claimEvent(y, hops, clock() / 1000, sk, proof, ack = cmd.ack)
         scope.launch { relays.publish(ev.toJson()) }
         val t0 = clock()
         delay(waitMs)
         val now = clock()
-        val rivals = claims.of(y, now).filter { counts(it, cmd, p, now) }
+        val rivals = claims.of(Lt2.claimKey(y, cmd.ack), now).filter { counts(it, cmd, p, now) }
         val index = { pk: String -> if (cmd.open) 0 else cmd.p.indexOf(pk).takeIf { it >= 0 } ?: cmd.p.size }
-        val won = Election.wins(mine, rivals, y, index)
-        fl("claim", "y" to y, "own" to true, "hops" to hops, "won" to won, "wait_ms" to now - t0, "rivals" to rivals.size)
-        return won
+        val place = Election.place(mine, rivals, y, index)
+        fl("claim", "y" to y, "own" to true, "hops" to hops, "won" to (place == 0), "place" to place,
+            "wait_ms" to now - t0, "rivals" to rivals.size, "ack" to cmd.ack.takeIf { it })
+        return place
     }
 
     private fun rememberOwnKey(pub: String) = synchronized(lock) {
@@ -1241,13 +1303,15 @@ class Bridge(
     }
 
     /**
-     * A rival claim counts (PROTOCOL.md 4.1 "Claims") when it comes from a configured peer, or, for an
-     * untimed entry, when its key has a valid announcement or is named in the entry's p and its proof
-     * matches the report P this bridge heard. Anything else (random keys of older bridges, strangers
-     * on timed entries) is ignored.
+     * A rival claim counts (PROTOCOL.md 4.1 "Claims") when it comes from a configured peer. An ACK claim (one
+     * rule in all three bridges) also from an announced bridge or one the entry names in p, without a proof:
+     * an ACK can never cause a flood. A command claim for an untimed entry also when its key has a valid
+     * announcement or is named in the entry's p and its proof matches the report P this bridge heard.
+     * Anything else (random keys of older bridges, strangers on timed entries) is ignored.
      */
     private fun counts(c: Election.Claim, cmd: Mailbox.Command, p: ByteArray?, now: Long): Boolean {
         if (c.pubkey in peerKeys) return true
+        if (cmd.ack) return isAnnounced(c.pubkey, now) || c.pubkey in cmd.p
         if (cmd.timed || p == null || c.proof == null) return false
         if (!(isAnnounced(c.pubkey, now) || c.pubkey in cmd.p)) return false
         return c.proof == Market.claimProof(p, c.pubkey)
@@ -1486,7 +1550,7 @@ class Bridge(
                 continue
             }
             val route = routeOf(plan)!!
-            if (cmd.ack && !ackAllowed(now)) { // the ACK budget (120 an hour) holds for timed ACKs too
+            if (cmd.ack && !ackReserve(now)) { // the ACK budget (120 an hour) holds for timed ACKs too
                 mailbox.release(cmd)
                 missNote(cmd, "blocked")
                 continue
@@ -1499,7 +1563,7 @@ class Bridge(
             }
             busyCount.incrementAndGet()
             val job = scope.launch {
-                try { runTimed(cmd, rec, plan, route, atMs) } finally { busyCount.decrementAndGet() }
+                try { runTimed(cmd, rec, plan, route, atMs) } finally { if (cmd.ack) ackUnreserve(); busyCount.decrementAndGet() }
             }
             if (cmd.ack) ackJob(slotKey(cmd), job)
         }
@@ -1527,7 +1591,7 @@ class Bridge(
             log(Activity.Direction.INFO, "libretag", "príkaz pre $y vyšle iný most")
             return
         }
-        val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec) else null
+        val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec, plan.viaScope) else null
         afterAck(slotKey(cmd)) // an ACK for the same slot goes first, the command 300 ms after it
         var result = Tx.RADIO
         val ok = timedRetry(cmd, atMs) {
@@ -1780,9 +1844,13 @@ class Bridge(
                     if (ackForm != "1" && ackForm != "2") return
                     val y = ev.tags.firstOrNull { it.size >= 2 && it[0] == "y" }?.get(1)?.takeIf { isLowerHex(it, Lt2.TAG_LEN) } ?: return
                     if (kotlin.math.abs(now / 1000 - ev.createdAt) > 30) return
-                    if (!(ev.pubkey in peerKeys || isAnnounced(ev.pubkey, now))) return
                     if (!ev.verify()) return
-                    synchronized(lock) { ackNotes[y] = now }
+                    // kept from any key: it counts for an entry under the rule of ACK claims ([noted])
+                    synchronized(lock) {
+                        val l = ackNotes.getOrPut(y) { mutableListOf() }
+                        l.removeAll { now - it.first > 120_000 }
+                        if (l.size < 32) l.add(now to ev.pubkey)
+                    }
                     return
                 }
                 if (ev.tags.any { it.size >= 2 && it[0] == "miss" }) return
@@ -1794,7 +1862,7 @@ class Bridge(
                 if (ownKey(ev.pubkey)) return
                 if (kotlin.math.abs(now / 1000 - ev.createdAt) > 30 || !ev.verify()) return
                 // stored whatever the key; whether it counts is decided per entry at election time
-                claims.add(c.y, Election.Claim(ev.pubkey, c.hops, c.proof), now)
+                claims.add(c.key, Election.Claim(ev.pubkey, c.hops, c.proof), now)
             }
             Market.ANNOUNCE_KIND -> onAnnouncement(ev, now)
             Lt2.KIND_COMMAND -> onCommandEvent(ev, relay, now)
@@ -2242,6 +2310,8 @@ class Bridge(
         }
 
         @Synchronized fun allow(now: Long, key: String) = trim(now, key).size < count
+
+        @Synchronized fun used(now: Long, key: String) = trim(now, key).size
 
         @Synchronized fun hit(now: Long, key: String): Boolean {
             val q = trim(now, key)

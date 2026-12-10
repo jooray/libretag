@@ -19,13 +19,13 @@ Times are uptime seconds, positions 1e-7 degrees, as in the C code.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import replace, dataclass, field
 from enum import IntEnum
 from typing import Callable
 
 from .lt2 import Mode
-from .quietmesh import (ack_wait_ms, HOLD_DEFAULT, Ladder, PATH_MAX_HOPS, hold_s,
-                        idle_unscoped_ok, ladder_after_flood, ladder_reset)
+from .quietmesh import (ack_wait_ms, ACK_PATH_MAX_HOPS, HOLD_DEFAULT, Ladder, PATH_MAX_HOPS, hold_s,
+                        idle_unscoped_ok, ladder_after_flood, ladder_reset, ladder_tick, QUIET_ROUNDS)
 
 MOVE_M = 300
 IDLE_BUDGET = 8             # IDLE fallback floods in a rolling 24 h
@@ -292,9 +292,21 @@ def decide(s: LinkState, i: LinkIn) -> LinkOut:
 
 def on_ack(s: LinkState, i: LinkIn, a: Ack, near_taken: bool = False) -> bool:
     """lt_link_on_ack. Returns True if the ACK changed the link."""
+    if near_taken:
+        return False  # PROTOCOL.md 3.3: once a near ACK was taken in this window, a second ACK changes nothing
     if a.routed:
-        if near_taken or not 1 <= a.count <= PATH_MAX_HOPS or not 1 <= a.hash_size <= 3:
+        if not 1 <= a.count <= ACK_PATH_MAX_HOPS or not 1 <= a.hash_size <= 3:
             return False
+        s.lad = replace(s.lad, quiet=False)  # the level reached a bridge
+        if a.count > PATH_MAX_HOPS:
+            # 0.11.2: three repeaters away: the report arrived and the level works, but the path is not
+            # stored; the link stays as it was and the tag keeps flooding
+            s.flood_ok, s.last_flood_s = True, i.now_s
+            s.pending = s.pending_nofix = s.again = False
+            # bk stays: the no-fix backoff counts searches without a fix; this ACK changes no link
+            if i.has_fix:
+                s.ref_fix, s.ref_lat_e7, s.ref_lon_e7 = True, i.lat_e7, i.lon_e7
+            return True
         s.link = Link.ROUTED
         s.path_hs = a.hash_size
         s.path = list(a.path)
@@ -380,7 +392,8 @@ def on_flood_result(s: LinkState, i: LinkIn, n_levels: int, evidence: bool, o: L
     adds one more flood without it. Returns the level of copy 10 to send now, or None."""
     if repeated is None:
         repeated = evidence
-    wide, s.lad = (ladder_after_flood(s.lad, n_levels, evidence, o.important, i.now_s,
+    important = o.important and (not s.lad.quiet or i.mode == Mode.LOST)  # 0.11.2: quiet: no copy 10
+    wide, s.lad = (ladder_after_flood(s.lad, n_levels, evidence, important, i.now_s,
                                       unscoped_ok=_unscoped_ok(s, i.now_s)) if n_levels else (None, s.lad))
     if not evidence and not repeated and o.why == Why.HOLD:
         s.again = True  # R29: the hold flood did not reach the mesh
@@ -392,10 +405,15 @@ def on_flood_result(s: LinkState, i: LinkIn, n_levels: int, evidence: bool, o: L
 def level_next(s: LinkState, now: int, mode: Mode, n_levels: int) -> int:
     if not n_levels:
         return 0
-    s.lad = ladder_reset(s.lad, now)
+    s.lad = ladder_tick(s.lad, now)  # a proven wider level probes one narrower now and then
     lvl = min(s.lad.lvl, n_levels - 1)
-    if n_levels > 1 and lvl == n_levels - 1 and not _unscoped_ok(s, now):
-        lvl, s.lad = 0, Ladder(0, None)  # unscoped only once in 24 h: back round to the narrowest level
+    if n_levels > 1 and lvl == n_levels - 1:
+        # copy 0 never goes unscoped (unscoped is only a copy 10): a level saved at the top (an older
+        # firmware, a shorter level list) goes back round; an unanswered climb from 0 counts as a round
+        lvl = 0
+        rounds = min(s.lad.rounds + 1, 255) if s.lad.from0 else s.lad.rounds
+        s.lad = Ladder(0, None, s.lad.quiet or rounds >= QUIET_ROUNDS, False, 0, True, False, 0, s.lad.probe_bk,
+                       rounds)
     return lvl
 
 

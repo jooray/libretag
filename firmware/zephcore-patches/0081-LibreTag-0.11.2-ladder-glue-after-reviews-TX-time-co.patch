@@ -1,0 +1,2103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 10 Dec 2026 02:06:32 +0100
+Subject: [PATCH] LibreTag 0.11.2: ladder glue after reviews (TX-time commit,
+ attribution, ACK rank, listen tail, boot allowance), GNSS early abort
+ IDLE-only, same-radio neighbour level; bridge: ACK claims [a,1], election,
+ budget reservation, takeover, TX-done hook, P3.3 on copy 11, LRU known
+ bridges, watchdog, periodic SNTP
+
+---
+ zephcore/Kconfig                           |  25 +
+ zephcore/adapters/gps/ZephyrGPSManager.cpp |  68 +++
+ zephcore/adapters/gps/ZephyrGPSManager.h   |   8 +
+ zephcore/adapters/gps/gps_module_cfg.cpp   |  10 +-
+ zephcore/app/BridgeMesh.cpp                | 677 +++++++++++++++++----
+ zephcore/app/BridgeMesh.h                  | 117 +++-
+ zephcore/app/NostrPool.cpp                 |  17 +-
+ zephcore/app/NostrPool.h                   |   3 +
+ zephcore/app/main_bridge.cpp               |  21 +
+ zephcore/boards/common/nostr_bridge.conf   |   1 +
+ zephcore/include/mesh/Dispatcher.h         |   3 +
+ zephcore/src/Dispatcher.cpp                |   2 +
+ zephcore/src/lt_version.h                  |   2 +-
+ zephcore/src/main_tracker.cpp              | 333 ++++++++--
+ 14 files changed, 1075 insertions(+), 212 deletions(-)
+
+diff --git a/zephcore/Kconfig b/zephcore/Kconfig
+index 0350895..d0404d6 100644
+--- a/zephcore/Kconfig
++++ b/zephcore/Kconfig
+@@ -232,6 +232,31 @@ config LIBRETAG_FIX_TIMEOUT_SEC
+ 	int "How long to wait for a GNSS fix before reporting without one"
+ 	default 90
+ 
++config LIBRETAG_NOSAT_ABORT_SEC
++	int "End a GNSS search without a tracked satellite after this many seconds (0 = never)"
++	default 25
++	help
++	  0.11.2: deep indoors the module hears no satellite at all and the
++	  full fix timeout only costs battery. After this many seconds the
++	  search ends as a no-fix if GSV lists arrived during this search, the
++	  last one within 5 s, and none had a satellite with an SNR above 0.
++	  IDLE only: never in TRACK or LOST, on a forced report (ping, console,
++	  a mode's first report) or after a failed check. Never on the first
++	  fix after boot, in the first search of a new mode, after a search with a fix, right after a search that ended
++	  early (no two short searches in a row), or when the last full search
++	  began 24 h ago or more. A module that sends no GSV (or only empty
++	  lists, which the parser drops) always gets the full search.
++
++config LIBRETAG_GNSS_SATELLITES
++	bool
++	default y if LIBRETAG_NOSAT_ABORT_SEC > 0
++	depends on GNSS
++	select GNSS_SATELLITES
++	help
++	  Parse GSV sentences (and have the module send them) for the no-satellite
++	  early end. Costs about 770 bytes of RAM (UART RX buffer and the
++	  satellite array) and some UART traffic while the GNSS searches.
++
+ config LIBRETAG_LOW_BATT_PCT
+ 	int "Battery percentage that sets the LOW_BATT flag"
+ 	default 25
+diff --git a/zephcore/adapters/gps/ZephyrGPSManager.cpp b/zephcore/adapters/gps/ZephyrGPSManager.cpp
+index 3ef8776..f0ca3ba 100644
+--- a/zephcore/adapters/gps/ZephyrGPSManager.cpp
++++ b/zephcore/adapters/gps/ZephyrGPSManager.cpp
+@@ -471,6 +471,43 @@ void gps_sat_tally(uint8_t out[5])
+ }
+ #endif /* CONFIG_ZEPHCORE_GPS_SAT_DIAG */
+ 
++#if defined(CONFIG_GNSS_SATELLITES)
++/* LibreTag 0.11.2: does the current search hear any satellite? A GSV satellite
++ * with an SNR above 0 is heard (the NMEA parser marks "00" tracked too; the UBX
++ * driver's is_tracked means "used in the fix", so only the SNR is looked at).
++ * Deep indoors the module lists the satellites it expects from its almanac,
++ * none with an SNR. The parser drops GSV lists with no satellites at all, so a
++ * module that sends only those gives no evidence and keeps the full search. */
++static int64_t gsv_mark_ms;    /* start of the current search (gps_sky_mark) */
++static int64_t gsv_last_ms;    /* uptime of the last GSV list, 0 = none */
++static int64_t gsv_tracked_ms; /* uptime of the last GSV list with a satellite heard, 0 = none */
++
++static void gnss_tracked_cb(const struct device *dev, const struct gnss_satellite *satellites,
++			    uint16_t size)
++{
++	ARG_UNUSED(dev);
++	if (!gps_enabled || gps_current_state == GPS_STATE_STANDBY) {
++		return;
++	}
++	bool heard = false;
++
++	for (uint16_t i = 0; i < size; i++) {
++		/* SNR only: the u-blox UBX driver sets is_tracked only for satellites used in a fix */
++		heard |= satellites[i].snr > 0;
++	}
++	int64_t now = k_uptime_get();
++
++	k_mutex_lock(&gps_mutex, K_FOREVER);
++	gsv_last_ms = now;
++	if (heard) {
++		gsv_tracked_ms = now;
++	}
++	k_mutex_unlock(&gps_mutex);
++}
++
++GNSS_SATELLITES_CALLBACK_DEFINE(NULL, gnss_tracked_cb);
++#endif
++
+ /* Find and initialize GNSS device */
+ const struct device *gnss_dev = NULL;
+ 
+@@ -1119,6 +1156,37 @@ void gps_stop_acquiring(void)
+ #endif
+ }
+ 
++void gps_sky_mark(void)
++{
++#if HAS_GNSS && defined(CONFIG_GNSS_SATELLITES)
++	k_mutex_lock(&gps_mutex, K_FOREVER);
++	gsv_mark_ms = k_uptime_get();
++	k_mutex_unlock(&gps_mutex);
++#endif
++}
++
++int gps_sky_since_mark(int64_t fresh_ms)
++{
++#if HAS_GNSS && defined(CONFIG_GNSS_SATELLITES)
++	int r;
++	int64_t now = k_uptime_get();
++
++	k_mutex_lock(&gps_mutex, K_FOREVER);
++	if (gsv_tracked_ms && gsv_tracked_ms >= gsv_mark_ms) {
++		r = 1;
++	} else if (gsv_last_ms && gsv_last_ms >= gsv_mark_ms && now - gsv_last_ms <= fresh_ms) {
++		r = 0;
++	} else {
++		r = -1;
++	}
++	k_mutex_unlock(&gps_mutex);
++	return r;
++#else
++	ARG_UNUSED(fresh_ms);
++	return -1;
++#endif
++}
++
+ void gps_get_state_info(struct gps_state_info *info)
+ {
+ 	memset(info, 0, sizeof(*info));
+diff --git a/zephcore/adapters/gps/ZephyrGPSManager.h b/zephcore/adapters/gps/ZephyrGPSManager.h
+index 3d8f5e2..02e0bee 100644
+--- a/zephcore/adapters/gps/ZephyrGPSManager.h
++++ b/zephcore/adapters/gps/ZephyrGPSManager.h
+@@ -122,6 +122,14 @@ void gps_stop_acquiring(void);
+ /* GPS state info for UI display */
+ void gps_get_state_info(struct gps_state_info *info);
+ 
++/* LibreTag 0.11.2: the sky evidence of the current GNSS search. gps_sky_mark()
++ * at the start of a search; gps_sky_since_mark(): 1 = a GSV satellite with an
++ * SNR above 0 since the mark; 0 = GSV lists since the mark, the last one at
++ * most fresh_ms old, none with a satellite heard; -1 = no evidence (no GSV
++ * since the mark, a stale one, or CONFIG_GNSS_SATELLITES off). */
++void gps_sky_mark(void);
++int gps_sky_since_mark(int64_t fresh_ms);
++
+ /* Drive all GPS power-enable GPIOs LOW for System OFF.
+  * Safe to call from any context — only touches GPIO, no BLE or SPI.
+  * Must be called before sys_poweroff() to prevent GPS module drawing
+diff --git a/zephcore/adapters/gps/gps_module_cfg.cpp b/zephcore/adapters/gps/gps_module_cfg.cpp
+index e1e6e44..06d64c7 100644
+--- a/zephcore/adapters/gps/gps_module_cfg.cpp
++++ b/zephcore/adapters/gps/gps_module_cfg.cpp
+@@ -119,9 +119,9 @@ static const char pmtk_aic[] = "$PMTK286,1*23\r\n";
+ 
+ /* PCAS03: NMEA sentence selection. Field order is
+  * GGA,GLL,GSA,GSV,RMC,VTG,ZDA,ANT,... — keep GGA + RMC (position, time) and
+- * add GSV only when the satellite tally needs it, to keep the 9600-baud link
++ * add GSV only when something parses it (tally, LibreTag no-satellite check), to keep the 9600-baud link
+  * from spending its budget on sentences nobody parses. */
+-#ifdef CONFIG_ZEPHCORE_GPS_SAT_DIAG
++#ifdef CONFIG_GNSS_SATELLITES /* the tally or the LibreTag no-satellite check parses GSV */
+ static const char pcas_sentences[] = "$PCAS03,1,0,0,1,1,0,0,0,0,0,0,0,0*1F\r\n";
+ #else
+ static const char pcas_sentences[] = "$PCAS03,1,0,0,0,1,0,0,0,0,0,0,0,0*1E\r\n";
+@@ -170,11 +170,11 @@ static const char pubx_version_query[] = "$PUBX,04*37\r\n";
+ 
+ /* --- u-blox NMEA output trim ($PUBX,40) ---
+  * At 9600 baud the multi-GNSS sentence set does not fit in a second, so GLL,
+- * GSA and VTG are switched off, and GSV unless the satellite tally needs it. */
++ * GSA and VTG are switched off, and GSV unless something parses it. */
+ static const char pubx_off_gll[] = "$PUBX,40,GLL,0,0,0,0,0,0*5C\r\n";
+ static const char pubx_off_gsa[] = "$PUBX,40,GSA,0,0,0,0,0,0*4E\r\n";
+ static const char pubx_off_vtg[] = "$PUBX,40,VTG,0,0,0,0,0,0*5E\r\n";
+-#ifndef CONFIG_ZEPHCORE_GPS_SAT_DIAG
++#ifndef CONFIG_GNSS_SATELLITES
+ static const char pubx_off_gsv[] = "$PUBX,40,GSV,0,0,0,0,0,0*59\r\n";
+ #endif
+ 
+@@ -346,7 +346,7 @@ static void gps_configure_via_uart(void)
+ 	gps_send_nmea(pubx_off_gll);
+ 	gps_send_nmea(pubx_off_gsa);
+ 	gps_send_nmea(pubx_off_vtg);
+-#ifndef CONFIG_ZEPHCORE_GPS_SAT_DIAG
++#ifndef CONFIG_GNSS_SATELLITES
+ 	gps_send_nmea(pubx_off_gsv);
+ #endif
+ 	gps_send_ubx(ubx_cfg_nmea_410, sizeof(ubx_cfg_nmea_410));
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 2ab2c62..dd6b9e0 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -54,7 +54,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	  _last_announce_ms(0), _announced_once(false),
+ 	  _dedup_pos(0), _onair_pos(0), _mb_seq(0),
+ 	  _known_bridge_count(0), _known_bridge_pos(0),
+-	  _sref_pos(0), _done_pos(0)
++	  _sref_pos(0), _done_pos(0), _claim_pos(0), _ack_tx_pos(0), _ack_tx_n(0)
+ {
+ 	memset(&_stats, 0, sizeof(_stats));
+ 	memset(_dedup_ids, 0, sizeof(_dedup_ids));
+@@ -66,7 +66,9 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	memset(_fb, 0, sizeof(_fb));
+ 	memset(_srefs, 0, sizeof(_srefs));
+ 	memset(_done_groups, 0, sizeof(_done_groups));
+-	memset(_pack, 0, sizeof(_pack));
++	memset(_acktx, 0, sizeof(_acktx));
++	memset(_claims, 0, sizeof(_claims));
++	memset(_ack_tx_s, 0, sizeof(_ack_tx_s));
+ 	memset(_bridge_pk, 0, sizeof(_bridge_pk));
+ 	memset(_bridge_npub, 0, sizeof(_bridge_npub));
+ 	memset(_bridge_id16, 0, sizeof(_bridge_id16));
+@@ -154,7 +156,7 @@ const char *BridgeMesh::resolveReplyScope(const Packet *pkt, bool is_direct) con
+ 
+ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 				    const uint8_t *inner, size_t inner_len,
+-				    uint32_t delay_ms)
++				    uint32_t delay_ms, Packet **out)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+@@ -166,6 +168,7 @@ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 	pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;
+ 	pkt->payload_len = (uint16_t)plen;
+ 	pkt->setPathHashSizeAndCount(_cfg ? _cfg->path_hash_size : 2, 0);
++	if (out) *out = pkt;
+ 	sendPacket(pkt, 0, delay_ms);
+ 	return true;
+ }
+@@ -173,20 +176,22 @@ bool BridgeMesh::sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ bool BridgeMesh::sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 				 const uint8_t *inner, size_t inner_len,
+ 				 const uint8_t *path, uint8_t hops, uint8_t hash_size,
+-				 uint32_t delay_ms)
++				 uint32_t delay_ms, Packet **out)
+ {
+ 	Packet *pkt = obtainNewPacket();
+ 	if (!pkt) return false;
+ 	size_t plen = lt_channel_wrap(key, dtype, inner, inner_len, pkt->payload, sizeof(pkt->payload));
+ 	size_t path_bytes = (size_t)hops * hash_size;
+-	if (!plen || path_bytes == 0 || path_bytes > sizeof(pkt->path)) {
++	/* path in tag -> bridge order (as heard); the packet goes the reverse way, bridge -> tag */
++	if (!plen || path_bytes == 0 || path_bytes > sizeof(pkt->path) ||
++	    lt_bridge_reverse_path(path, hops, hash_size, pkt->path, sizeof(pkt->path)) != path_bytes) {
+ 		releasePacket(pkt);
+ 		return false;
+ 	}
+ 	pkt->header = (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT;
+ 	pkt->payload_len = (uint16_t)plen;
+ 	pkt->setPathHashSizeAndCount(hash_size, hops);
+-	memcpy(pkt->path, path, path_bytes);
++	if (out) *out = pkt;
+ 	sendPacket(pkt, 0, delay_ms);
+ 	return true;
+ }
+@@ -365,7 +370,11 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		lk->heard_direct = heard_direct;
+ 		lk->heard_ts = now;
+ 		lk->used_ts = now;
+-		const char *rscope = resolveReplyScope(pkt, is_direct);
++		lk->heard_ms = (uint32_t)k_uptime_get();
++		/* named / unscoped / unknown (P3.3, as lt2svc.py and Bridge.kt): a DIRECT copy carries no scope; it
++		 * learns its via flood's with the path (ackTransmitted), until then a reply uses the narrowest region */
++		const char *rscope = is_direct ? nullptr : resolveReplyScope(pkt, false);
++		lk->scope_known = !is_direct;
+ 		if (rscope && rscope[0]) {
+ 			lk->reply_scoped = true;
+ 			strncpy(lk->reply_scope, rscope, sizeof(lk->reply_scope) - 1);
+@@ -381,8 +390,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			if (pbytes <= sizeof(lk->tag_path)) {
+ 				memcpy(lk->tag_path, pkt->path, pbytes);
+ 			}
+-			lk->has_path = lt_bridge_reverse_path(pkt->path, hops, lk->hash_size,
+-							      lk->rev_path, sizeof(lk->rev_path)) > 0;
++			lk->has_path = pbytes <= sizeof(lk->tag_path);
+ 		}
+ 	}
+ 
+@@ -549,13 +557,22 @@ bool BridgeMesh::isKnownBridge(const uint8_t pk[32]) const
+ 
+ void BridgeMesh::recordKnownBridge(const uint8_t pk[32])
+ {
+-	if (memcmp(pk, _bridge_pk, 32) == 0 || isKnownBridge(pk)) return;
+-	if (_known_bridge_count < KNOWN_BRIDGE_CAP) {
+-		memcpy(_known_bridges[_known_bridge_count++], pk, 32);
+-	} else {
+-		memcpy(_known_bridges[_known_bridge_pos], pk, 32);
+-		_known_bridge_pos = (_known_bridge_pos + 1) % KNOWN_BRIDGE_CAP;
++	/* least recently announced first, most recent last: a bridge that keeps announcing (the hourly
++	 * announcement) is never pushed out by short-lived ones (phones' in-app bridges) */
++	if (memcmp(pk, _bridge_pk, 32) == 0) return;
++	uint8_t i = 0;
++	while (i < _known_bridge_count && memcmp(_known_bridges[i], pk, 32) != 0) i++;
++	if (i == _known_bridge_count) {
++		if (_known_bridge_count < KNOWN_BRIDGE_CAP) {
++			_known_bridge_count++;
++		} else {
++			i = 0; /* full: the least recently announced goes */
++		}
++	}
++	if (i + 1 < _known_bridge_count) {
++		memmove(_known_bridges[i], _known_bridges[i + 1], (size_t)(_known_bridge_count - 1 - i) * 32);
+ 	}
++	memcpy(_known_bridges[_known_bridge_count - 1], pk, 32);
+ }
+ 
+ const BridgeMesh::MailboxEntry *BridgeMesh::findUntimedGroupY(const uint8_t group[8], const uint8_t x[4]) const
+@@ -628,18 +645,48 @@ bool BridgeMesh::authorHasLock(const uint8_t pk[32]) const
+ 	return false;
+ }
+ 
++static bool entry_names(const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, const uint8_t pk[32])
++{
++	return p_count > 0 && lt_bridge_claim_index(pk, p, p_count) < p_count;
++}
++
++BridgeMesh::PathLock *BridgeMesh::findLock(const uint8_t x[4])
++{
++	for (size_t i = 0; i < LOCK_CAP; i++) {
++		if (_locks[i].used && memcmp(_locks[i].x, x, 4) == 0) return &_locks[i];
++	}
++	return nullptr;
++}
++
++const char *BridgeMesh::lockScope(const PathLock &lk) const
++{
++	/* the scope a flood answering this record uses: its own (named or unscoped), else the narrowest region */
++	if (lk.scope_known) return lk.reply_scoped ? lk.reply_scope : nullptr;
++	if (!_cfg || _cfg->region_count == 0 || !_cfg->regions[0][0]) return nullptr;
++	return _cfg->regions[0];
++}
++
++bool BridgeMesh::lockPathValid(const PathLock &lk, uint32_t now) const
++{
++	/* R33 (E-4): a stored path lives 48 h from its last use */
++	uint32_t last_use = lk.used_ts > lk.heard_ts ? lk.used_ts : lk.heard_ts;
++	return lk.used && lk.has_path && (now == 0 || now <= last_use + 172800u);
++}
++
+ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t cmd_delay_ms)
+ {
+ 	if (!_cfg) return -1;
+ 	if (!e.is_ack && !_cfg->lt2_open && !e.has_target_p) return -1;
+-	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return -1;
++	if (e.has_target_p && !entry_names(e.p_keys, e.p_count, _bridge_pk)) return -1;
+ 
+ 	uint32_t now = nowUnix();
+-	/* For a DIRECT arrival (j=11 routed copy), resolve the stored path from any `via` (PROTOCOL.md 4.3). */
++	int64_t up = k_uptime_get();
++	/* For a DIRECT arrival (copy 11) without a path of its own: the path AND the scope come from the same
++	 * unexpired `via` record (PROTOCOL.md 4.3; P3.3). An expired via is not used for either. */
+ 	PathLock *path_lk = &lk;
+-	if (lk.is_direct && !lk.has_path && e.via_count > 0) {
++	if (lk.is_direct && !lockPathValid(lk, now) && e.via_count > 0) {
+ 		for (size_t i = 0; i < LOCK_CAP && path_lk == &lk; i++) {
+-			if (!_locks[i].used || !_locks[i].has_path) continue;
++			if (!lockPathValid(_locks[i], now)) continue;
+ 			for (uint8_t v = 0; v < e.via_count; v++) {
+ 				if (memcmp(_locks[i].x, e.vias[v], 4) == 0) {
+ 					path_lk = &_locks[i];
+@@ -648,13 +695,14 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 			}
+ 		}
+ 	}
+-	/* R33 (E-4): stored path expires 48 h from last use */
+-	uint32_t path_last_use = path_lk->used_ts > path_lk->heard_ts ? path_lk->used_ts : path_lk->heard_ts;
+-	bool path_valid = path_lk->has_path && (now == 0 || now <= path_last_use + 172800u);
++	/* a flood or a fallback flood uses the scope of the record whose path it took (the via flood reached the
++	 * tag); a DIRECT arrival without one uses its own learned scope, else the narrowest region */
++	const PathLock *scope_lk = path_lk;
++	bool path_valid = lockPathValid(*path_lk, now);
+ 
+ 	lt_plan_in_t pi = {
+ 		.is_ack = e.is_ack,
+-		.route = e.route,
++		.route = (lt_mb_route_t)e.route,
+ 		.fb_allowed = e.fb_allowed && e.has_group,
+ 		.is_direct = lk.is_direct,
+ 		.heard_direct = lk.heard_direct,
+@@ -662,60 +710,101 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		.path_hops = path_lk->hops,
+ 		.direct_max_hops = LT_PATH_MAX,
+ 		.is_ack_26b = (e.is_ack && e.payload_len == 26),
++		.is_timed = e.has_at,
+ 	};
+ 	lt_plan_out_t po = lt_bridge_plan(&pi);
+ 	if (po.how == LT_BPLAN_SKIP) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x skipped by plan", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++		if (e.has_at) {
++			/* a timed entry its route does not allow from here: final (not tried again every tick); the
++			 * miss note only from a bridge the entry names, as lt2svc.py _miss_no_path / Bridge.kt */
++			e.sent = true;
++			if (e.has_target_p) publishMissNote(e, "no_path");
++		}
+ 		return -1;
+ 	}
+ 
+-	const uint8_t *tx_buf = e.payload;
+-	size_t tx_len = e.payload_len;
+-	uint8_t routed_buf[LT_ACK_ROUTED_MAX];
+-
+ 	if (e.is_ack) {
+-		const uint8_t *pa = po.use_routed_ack ? (e.payload + LT_ACK_LEN) : e.payload;
+-		if (po.how == LT_BPLAN_PATH) {
+-			/* E-7c: 2 s claim round before transmitting a routed ACK */
+-			if (po.need_claim_round) {
+-				bool queued = false;
+-				for (size_t i = 0; i < PACK_CAP; i++) {
+-					if (!_pack[i].used) {
+-						_pack[i].used = true;
+-						_pack[i].due_ms = k_uptime_get() + 2000;
+-						memcpy(_pack[i].y, e.has_at ? e.y_tags[0] : lk.x, 4);
+-						memcpy(_pack[i].via_x, path_lk->x, 4);
+-						memcpy(_pack[i].ev_id, e.ev_id, 32);
+-						memcpy(_pack[i].pa, pa, LT_ACK_LEN);
+-						_pack[i].hash_size = path_lk->hash_size;
+-						_pack[i].hops = path_lk->hops;
+-						memcpy(_pack[i].tag_path, path_lk->tag_path, sizeof(_pack[i].tag_path));
+-						memcpy(_pack[i].rev_path, path_lk->rev_path, sizeof(_pack[i].rev_path));
+-						_pack[i].at_ts = e.has_at ? e.at_ts : 0;
+-						queued = true;
+-						break;
+-					}
+-				}
+-				if (!queued) return -1;
+-				if (now > 0) {
+-					path_lk->used_ts = now;
+-					lk.used_ts = now;
+-				}
+-				lk.ack_done_ms = (uint32_t)k_uptime_get() + 2000u;
+-				e.sent = true;
+-				return 2000;
++		/* acks_per_hour: a slot is reserved (an _acktx entry) before the claim round, so a bridge at the cap
++		 * never claims and never wins a round it cannot send in */
++		if (!ackBudgetOk()) {
++			bridge_diag("LT ack y=%02x%02x%02x%02x hourly cap", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++			if (e.has_at) {
++				e.sent = true; /* a timed ACK that falls due and is not sent: missed, as the other bridges say */
++				publishMissNote(e, "blocked");
+ 			}
+-			size_t rlen = lt_ack_routed(pa, path_lk->hash_size, path_lk->tag_path, path_lk->hops, routed_buf);
+-			if (!rlen) return -1;
+-			tx_buf = routed_buf;
+-			tx_len = rlen;
++			return -1;
++		}
++		int64_t deadline;
++		if (e.has_at) {
++			int64_t left_s = (now > 0 && now <= e.at_ts + 20u) ? (int64_t)(e.at_ts + 20u - now) : 0;
++			deadline = up + left_s * 1000;
+ 		} else {
+-			tx_buf = pa;
+-			tx_len = LT_ACK_LEN;
++			uint32_t age = (uint32_t)up - lk.heard_ms;
++			if (age > LT_ACK_LIVE_WINDOW_MS) return -1; /* the tag no longer listens for this copy */
++			deadline = up + (int64_t)(LT_ACK_LIVE_WINDOW_MS - age);
+ 		}
++		AckTx *q = nullptr;
++		for (size_t i = 0; i < ACKTX_CAP && !q; i++) {
++			if (_acktx[i].state == ACKTX_FREE) q = &_acktx[i];
++		}
++		if (!q) {
++			if (!e.has_at) e.retry = true; /* planned again on the next tick while the window is open */
++			return -1;
++		}
++		const uint8_t *pa = po.use_routed_ack ? (e.payload + LT_ACK_LEN) : e.payload;
++		if (onairSeen(pa, LT_ACK_LEN)) {
++			bridge_diag("LT ack y=%02x%02x%02x%02x already on air", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++			e.sent = true;
++			return -1;
++		}
++		memset(q, 0, sizeof(*q));
++		q->routed = (po.how == LT_BPLAN_PATH);
++		q->mb_idx = (uint8_t)(&e - _mb);
++		memcpy(q->ev_id, e.ev_id, 32);
++		memcpy(q->note_y, e.has_at ? e.y_tags[0] : lk.x, 4);
++		memcpy(q->lock_x, lk.x, 4);
++		memcpy(q->via_x, path_lk->x, 4);
++		memcpy(q->pa, pa, LT_ACK_LEN);
++		q->at_ts = e.has_at ? e.at_ts : 0;
++		q->deadline_ms = deadline;
++		q->round_ms = up;
++		if (q->routed) {
++			q->hash_size = path_lk->hash_size;
++			q->hops = path_lk->hops;
++			memcpy(q->tag_path, path_lk->tag_path, sizeof(q->tag_path));
++			/* a DIRECT arrival answered along its via's path keeps that path (at most 2 entries, the ones the
++			 * tag stores) and the via flood's scope under its own x once the ACK went on air */
++			q->learn = lk.is_direct && path_lk != &lk && path_lk->hops <= LT_PATH_MAX;
++			q->via_scope_known = path_lk->scope_known;
++			q->via_scoped = path_lk->reply_scoped;
++			memcpy(q->via_scope, path_lk->reply_scope, sizeof(q->via_scope));
++		}
++		e.sent = true; /* in flight: settled by ackTick / logTx / onTxAbandoned */
++		e.inflight = true;
++		e.retry = false;
++		if (po.need_claim_round) {
++			/* E-7c: 2 s claim round before the first (live) routed ACK of a flood copy */
++			q->state = ACKTX_ROUND;
++			q->due_ms = up + 2000;
++			publishAckClaim(lk.x, q->hops);
++			lk.ack_done_ms = (uint32_t)up + 2000u;
++			return 2000;
++		}
++		/* PROTOCOL.md 4.3: a live near ACK waits 150-499 ms jitter; a timed or routed ACK goes at once */
++		uint32_t d = (!q->routed && !e.has_at) ? (150u + (sys_rand32_get() % 350u)) : 0u;
++		if (!ackEnqueue(*q, d)) {
++			ackRelease(*q);
++			return -1;
++		}
++		lk.ack_done_ms = (uint32_t)up + d;
++		return (int32_t)d;
+ 	}
+ 
+-	if (onairSeen(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len)) {
++	const uint8_t *tx_buf = e.payload;
++	size_t tx_len = e.payload_len;
++
++	if (onairSeen(tx_buf, tx_len)) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x already on air", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+ 		e.sent = true;
+ 		return -1;
+@@ -723,7 +812,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 
+ 	/* Cross-tick & late-arrival ACK-before-CMD gap: if an ACK on this lock is still pending
+ 	 * or finished < 300 ms ago, delay the command to ack_done_ms + 300 ms. */
+-	if (!e.is_ack && lk.ack_done_ms != 0u) {
++	if (lk.ack_done_ms != 0u) {
+ 		uint32_t up_now = (uint32_t)k_uptime_get();
+ 		uint32_t target = lk.ack_done_ms + 300u;
+ 		if ((int32_t)(target - up_now) > 0) {
+@@ -733,52 +822,38 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 	}
+ 
+ 	bool ok = false;
+-	uint32_t tx_delay_ms = 0u;
++	uint32_t tx_delay_ms = cmd_delay_ms;
++	const char *scope = lockScope(*scope_lk);
+ 	if (po.how == LT_BPLAN_ZERO_HOP) {
+-		/* PROTOCOL.md 4.3: live near ACK waits 150-499 ms jitter; timed near ACK goes at 0 ms;
+-		 * commands after an ACK wait cmd_delay_ms (ack_delay + 300 ms) so the MORE ACK arrives first. */
+-		tx_delay_ms = e.is_ack ? (e.has_at ? 0u : (150u + (sys_rand32_get() % 350u))) : cmd_delay_ms;
+ 		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, tx_delay_ms);
+ 		if (ok && now > 0) lk.used_ts = now;
+ 	} else if (po.how == LT_BPLAN_PATH) {
+-		tx_delay_ms = e.is_ack ? 0u : cmd_delay_ms;
+ 		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len,
+-				     path_lk->rev_path, path_lk->hops, path_lk->hash_size, tx_delay_ms);
++				     path_lk->tag_path, path_lk->hops, path_lk->hash_size, tx_delay_ms);
+ 		if (ok && now > 0) {
+ 			path_lk->used_ts = now; /* R33: renew 48 h TTL on use */
+ 			lk.used_ts = now;
+ 		}
+ 	} else if (po.how == LT_BPLAN_FLOOD) {
+-		tx_delay_ms = cmd_delay_ms;
+-		const char *scope = lk.reply_scoped ? lk.reply_scope : nullptr;
+ 		ok = sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE, tx_buf, tx_len, scope, tx_delay_ms);
+ 	}
+ 
+-	bridge_diag("LT %s y=%02x%02x%02x%02x how=%d ok=%d", e.is_ack ? "ack" : "cmd",
+-		lk.x[0], lk.x[1], lk.x[2], lk.x[3], (int)po.how, (int)ok);
++	bridge_diag("LT cmd y=%02x%02x%02x%02x how=%d ok=%d", lk.x[0], lk.x[1], lk.x[2], lk.x[3], (int)po.how, (int)ok);
+ 	if (ok) {
+ 		/* P1.2: record on-air dedupe only after the radio accepted the frame */
+-		onairAdd(tx_buf, e.is_ack ? LT_ACK_LEN : tx_len);
++		onairAdd(tx_buf, tx_len);
+ 		e.sent = true;
+-		if (e.is_ack) {
+-			lk.ack_done_ms = (uint32_t)k_uptime_get() + tx_delay_ms;
+-			_stats.lt_tx_acks++;
+-			publishAckNote(e.has_at ? e.y_tags[0] : lk.x, e.ev_id, po.how == LT_BPLAN_PATH,
+-				       po.how == LT_BPLAN_PATH ? path_lk->x : nullptr,
+-				       e.has_at ? e.at_ts : 0);
+-		} else {
+-			_stats.lt_tx_cmds++;
+-			if (e.has_group) {
+-				SendRef &sr = _srefs[_sref_pos];
+-				sr.used = true;
+-				memcpy(sr.group, e.group, 8);
+-				memcpy(sr.ref_x, lk.x, 4);
+-				sr.sent_ts = now;
+-				_sref_pos = (_sref_pos + 1) % SREF_CAP;
+-			}
++		_stats.lt_tx_cmds++;
++		if (e.has_group) {
++			SendRef &sr = _srefs[_sref_pos];
++			sr.used = true;
++			memcpy(sr.group, e.group, 8);
++			memcpy(sr.ref_x, lk.x, 4);
++			sr.sent_ts = now;
++			_sref_pos = (_sref_pos + 1) % SREF_CAP;
+ 		}
+ 
+-		if (po.arm_fallback && !e.is_ack && tx_len == LT_CMD_P_LEN) {
++		if (po.arm_fallback && tx_len == LT_CMD_P_LEN) {
+ 			for (size_t i = 0; i < FB_CAP; i++) {
+ 				if (!_fb[i].used) {
+ 					_fb[i].used = true;
+@@ -789,8 +864,9 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 					memcpy(_fb[i].group, e.group, 8);
+ 					memcpy(_fb[i].ref_x, lk.x, 4);
+ 					_fb[i].sent_ts = now;
+-					_fb[i].reply_scoped = lk.reply_scoped;
+-					memcpy(_fb[i].reply_scope, lk.reply_scope, sizeof(_fb[i].reply_scope));
++					_fb[i].reply_scoped = scope != nullptr;
++					memset(_fb[i].reply_scope, 0, sizeof(_fb[i].reply_scope));
++					if (scope) strncpy(_fb[i].reply_scope, scope, sizeof(_fb[i].reply_scope) - 1);
+ 					break;
+ 				}
+ 			}
+@@ -959,7 +1035,6 @@ void BridgeMesh::onNostrMessage(const char *msg, size_t len)
+ void BridgeMesh::handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at, const char *tags_json)
+ {
+ 	if (memcmp(pk, _bridge_pk, 32) == 0) return;
+-	if (!isKnownBridge(pk)) return;
+ 
+ 	uint32_t now = nowUnix();
+ 	/* Require fresh claim (within 30 s, PROTOCOL.md 4) */
+@@ -973,7 +1048,7 @@ void BridgeMesh::handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at
+ 	 * same ref_x we sent on (unless >= 120 s later). */
+ 	const char *dg = strstr(tags_json, "[\"done\",\"");
+ 	const char *gp = strstr(tags_json, "[\"g\",\"");
+-	if (dg && gp) {
++	if (dg && gp && isKnownBridge(pk)) {
+ 		uint8_t dx[4], g_bytes[8];
+ 		if (lt_hex_decode(dg + 9, dx, 4) && lt_hex_decode(gp + 6, g_bytes, 8)) {
+ 			const MailboxEntry *ex = findUntimedGroupY(g_bytes, dx);
+@@ -1009,20 +1084,345 @@ void BridgeMesh::handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at
+ 			}
+ 		}
+ 	}
+-	/* E-7c: known peer bridge already sent routed ACK -> cancel our pending routed ACK for y */
++	if (dg) return;
++	/* E-7c: a routed-ACK claim (["y"], ["hops"], ["a","1"]) or an "ack sent" note (["y"], ["ack"]), kept with
++	 * its key for the rounds of our ACKs in flight (decided in ackTick). A command claim (no ["a","1"]) never
++	 * takes part in an ACK election. Whether one counts is decided per entry (known bridge or named in p);
++	 * kept here only from a known bridge or for a report this bridge heard, so strangers cannot flush the ring. */
++	const char *yp = strstr(tags_json, "[\"y\",\"");
++	uint8_t y[4];
++	if (!yp || !lt_hex_decode(yp + 6, y, 4) || yp[14] != '"') return;
++	if (!isKnownBridge(pk) && !findLock(y)) return;
++	uint8_t flags = CLAIM_F_USED;
++	unsigned long hops = 255;
++	const char *hp = strstr(tags_json, "[\"hops\",\"");
+ 	if (strstr(tags_json, "[\"ack\",\"")) {
+-		const char *yp = strstr(tags_json, "[\"y\",\"");
+-		uint8_t y[4];
+-		if (yp && lt_hex_decode(yp + 6, y, 4)) {
+-			for (size_t i = 0; i < PACK_CAP; i++) {
+-				if (_pack[i].used && memcmp(_pack[i].y, y, 4) == 0) {
+-					_pack[i].used = false;
++		flags |= CLAIM_F_ACK_NOTE;
++	} else if (hp && strstr(tags_json, "[\"a\",\"1\"]")) {
++		/* ["hops", "<ascii uint, at most 4 digits>"], capped at 255 like lt2svc.py _on_claim */
++		const char *d = hp + 9;
++		size_t nd = 0;
++		hops = 0;
++		while (d[nd] >= '0' && d[nd] <= '9' && nd < 5) hops = hops * 10u + (unsigned long)(d[nd++] - '0');
++		if (nd == 0 || nd > 4 || d[nd] != '"') return;
++		if (hops > 255) hops = 255;
++		flags |= CLAIM_F_ACK_CLAIM;
++	} else {
++		return;
++	}
++	if (isKnownBridge(pk)) flags |= CLAIM_F_KNOWN;
++	HeardClaim &c = _claims[_claim_pos];
++	memcpy(c.y, y, 4);
++	lt_bridge_claim_make(&c.c, pk, y, (uint8_t)hops);
++	c.flags = flags;
++	c.up_ms = (uint32_t)k_uptime_get();
++	_claim_pos = (_claim_pos + 1) % CLAIM_CAP;
++}
++
++void BridgeMesh::publishAckClaim(const uint8_t y[4], uint8_t hops)
++{
++	/* kind 24244 claim as lt2svc.py _claim / Bridge.kt claimPlace: ["y", x], ["hops", h], ["a", "1"] (an ACK
++	 * claim: kept apart from command claims), bridge key, no proof */
++	uint32_t now = nowUnix();
++	if (!now || !_cfg) return;
++	char yh[9], tags[80], json[NOSTR_MAX_EVENT_JSON];
++	lt_hex_encode(y, 4, yh);
++	snprintf(tags, sizeof(tags), "[[\"y\",\"%s\"],[\"hops\",\"%u\"],[\"a\",\"1\"]]", yh, (unsigned)hops);
++	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_CLAIM,
++						tags, "", 0, json, sizeof(json), NULL);
++	if (jlen > 0) nostr_pool_publish(json, jlen);
++}
++
++void BridgeMesh::publishMissNote(const MailboxEntry &e, const char *reason)
++{
++	/* "miss" note (PROTOCOL.md 4.3): ["e", id], ["g", g] when it has one, ["at", at], ["miss", reason] */
++	uint32_t now = nowUnix();
++	if (!now || !_cfg || !e.has_at) return;
++	char eh[65], gh[17], tags[200], json[NOSTR_MAX_EVENT_JSON];
++	lt_hex_encode(e.ev_id, 32, eh);
++	size_t o = (size_t)snprintf(tags, sizeof(tags), "[[\"e\",\"%s\"]", eh);
++	if (e.has_group) {
++		lt_hex_encode(e.group, 8, gh);
++		o += (size_t)snprintf(tags + o, sizeof(tags) - o, ",[\"g\",\"%s\"]", gh);
++	}
++	snprintf(tags + o, sizeof(tags) - o, ",[\"at\",\"%lu\"],[\"miss\",\"%s\"]]", (unsigned long)e.at_ts, reason);
++	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_CLAIM,
++						tags, "", 0, json, sizeof(json), NULL);
++	if (jlen > 0) nostr_pool_publish(json, jlen);
++}
++
++/* ---- ACKs in flight (review 2026-12-10 #5; the same election as lt2svc.py and Bridge.kt) ---- */
++
++BridgeMesh::MailboxEntry *BridgeMesh::ackEntry(const AckTx &q)
++{
++	if (q.mb_idx >= MB_CAP) return nullptr;
++	MailboxEntry &e = _mb[q.mb_idx];
++	if (!e.used || memcmp(e.ev_id, q.ev_id, 32) != 0) return nullptr;
++	uint32_t now = nowUnix();
++	if (now > 0 && e.expires_ts > 0 && now >= e.expires_ts) return nullptr;
++	return &e;
++}
++
++bool BridgeMesh::noteCounts(const MailboxEntry &e, const HeardClaim &c) const
++{
++	return lt_bridge_ack_claim_counts(false, (c.flags & CLAIM_F_KNOWN) != 0, c.c.id, e.p_keys, e.p_count);
++}
++
++bool BridgeMesh::ackNoted(const AckTx &q, const MailboxEntry &e) const
++{
++	/* an "ack sent" note for this copy that came since the round began (1 s of slack, as lt2svc.py) */
++	uint32_t up = (uint32_t)k_uptime_get();
++	uint32_t since = up - (uint32_t)q.round_ms;
++	for (size_t i = 0; i < CLAIM_CAP; i++) {
++		const HeardClaim &c = _claims[i];
++		if (!(c.flags & CLAIM_F_ACK_NOTE) || memcmp(c.y, q.note_y, 4) != 0) continue;
++		uint32_t age = up - c.up_ms;
++		if (age <= since + 1000u && age <= 30000u && noteCounts(e, c)) return true;
++	}
++	return false;
++}
++
++size_t BridgeMesh::ackPlace(const AckTx &q, const MailboxEntry &e) const
++{
++	/* rank (index in p, hops, SHA-256(pubkey || y)) among the ACK claims of the last 30 s that count */
++	lt_claim_t mine, rivals[CLAIM_CAP];
++	lt_bridge_claim_make(&mine, _bridge_pk, q.lock_x, q.hops);
++	size_t n = 0;
++	uint32_t up = (uint32_t)k_uptime_get();
++	for (size_t i = 0; i < CLAIM_CAP; i++) {
++		const HeardClaim &c = _claims[i];
++		if (!(c.flags & CLAIM_F_ACK_CLAIM) || memcmp(c.y, q.lock_x, 4) != 0) continue;
++		if (up - c.up_ms > 30000u || !noteCounts(e, c)) continue;
++		rivals[n++] = c.c;
++	}
++	return lt_bridge_claim_place(&mine, rivals, n, e.p_keys, e.p_count);
++}
++
++bool BridgeMesh::ackEnqueue(AckTx &q, uint32_t delay_ms)
++{
++	uint8_t buf[LT_ACK_ROUTED_MAX];
++	Packet *pkt = nullptr;
++	bool ok;
++	if (q.routed) {
++		size_t len = lt_ack_routed(q.pa, q.hash_size, q.tag_path, q.hops, buf);
++		if (!len) return false;
++		ok = sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, buf, len, q.tag_path, q.hops, q.hash_size,
++				     delay_ms, &pkt);
++	} else {
++		ok = sendChannelZeroHop(_key_libretag, LT_CHANNEL_DATA_TYPE, q.pa, LT_ACK_LEN, delay_ms, &pkt);
++	}
++	if (!ok || !pkt) return false;
++	q.state = ACKTX_QUEUED;
++	q.pkt = pkt;
++	memcpy(q.pkt_sig, pkt->payload, sizeof(q.pkt_sig));
++	bridge_diag("LT ack y=%02x%02x%02x%02x queued %s", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3],
++		q.routed ? "routed" : "near");
++	return true;
++}
++
++void BridgeMesh::ackFinish(AckTx &q, bool final_entry)
++{
++	/* settled without a transmission from here: lost, noted, too late, or given up */
++	MailboxEntry *e = ackEntry(q);
++	if (e) {
++		e->inflight = false;
++		e->sent = final_entry;
++		e->retry = false;
++	}
++	q.state = ACKTX_FREE;
++}
++
++void BridgeMesh::ackRelease(AckTx &q)
++{
++	/* not on air (no packet, or the radio gave it up): the entry is due again. A live one is planned again on
++	 * the next tick while its window is open; a timed one by the timed loop until at + 20 s */
++	MailboxEntry *e = ackEntry(q);
++	if (e) {
++		e->inflight = false;
++		e->sent = false;
++		e->retry = !e->has_at && k_uptime_get() < q.deadline_ms;
++		if (e->has_at) e->wait_ticks = 8; /* the radio gave it up: tried again in ~2 s until at + 20 s */
++	}
++	q.state = ACKTX_FREE;
++}
++
++bool BridgeMesh::ackUnqueue(AckTx &q)
++{
++	/* take the packet out of the radio queue if it is still waiting there (not on air yet) */
++	if (!q.pkt) return false;
++	int total = _mgr->getOutboundTotal();
++	for (int i = 0; i < total; i++) {
++		Packet *p = _mgr->getOutboundByIdx(i);
++		if (p == q.pkt && memcmp(p->payload, q.pkt_sig, sizeof(q.pkt_sig)) == 0) {
++			Packet *r = _mgr->removeOutboundByIdx(i);
++			if (r) releasePacket(r);
++			q.pkt = nullptr;
++			return true;
++		}
++	}
++	return false;
++}
++
++void BridgeMesh::ackTransmitted(AckTx &q)
++{
++	/* the ACK went on air: only now the dedup mark, the budget charge, the path renewal and the note */
++	uint32_t now = nowUnix();
++	onairAdd(q.pa, LT_ACK_LEN);
++	_stats.lt_tx_acks++;
++	ackBudgetHit();
++	PathLock *lk = findLock(q.lock_x);
++	if (lk && now) lk->used_ts = now;
++	if (q.routed) {
++		PathLock *v = findLock(q.via_x);
++		if (v && now) v->used_ts = now; /* R33: a use restarts the 48 h of the path record */
++		if (q.learn && lk && lk->is_direct) {
++			/* P3.3: the path and the via flood's scope are now this x's too, so a later entry naming only this
++			 * x as via finds both (lt2svc.py report_path_learn, Bridge.kt storePath) */
++			if (!lk->has_path) {
++				lk->hash_size = q.hash_size;
++				lk->hops = q.hops;
++				memcpy(lk->tag_path, q.tag_path, sizeof(lk->tag_path));
++				lk->has_path = true;
++			}
++			if (!lk->scope_known && q.via_scope_known) {
++				lk->scope_known = true;
++				lk->reply_scoped = q.via_scoped;
++				memcpy(lk->reply_scope, q.via_scope, sizeof(lk->reply_scope));
++			}
++		}
++	}
++	MailboxEntry *e = ackEntry(q);
++	if (e) {
++		for (uint8_t i = 0; i < e->via_count; i++) {
++			PathLock *v = findLock(e->vias[i]);
++			if (v && now) v->used_ts = now;
++		}
++		e->inflight = false;
++		e->sent = true;
++		e->retry = false;
++	}
++	bridge_diag("LT ack y=%02x%02x%02x%02x on air", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++	publishAckNote(q.note_y, q.ev_id, q.routed, q.routed ? q.via_x : nullptr, q.routed ? q.hops : 0, q.at_ts);
++	q.state = ACKTX_FREE;
++}
++
++void BridgeMesh::logTx(Packet *pkt, int len)
++{
++	ARG_UNUSED(len);
++	for (size_t i = 0; i < ACKTX_CAP; i++) {
++		AckTx &q = _acktx[i];
++		if (q.state == ACKTX_QUEUED && q.pkt == pkt && memcmp(pkt->payload, q.pkt_sig, sizeof(q.pkt_sig)) == 0) {
++			q.pkt = nullptr;
++			ackTransmitted(q);
++			return;
++		}
++	}
++}
++
++void BridgeMesh::onTxAbandoned(Packet *pkt)
++{
++	for (size_t i = 0; i < ACKTX_CAP; i++) {
++		AckTx &q = _acktx[i];
++		if (q.state == ACKTX_QUEUED && q.pkt == pkt && memcmp(pkt->payload, q.pkt_sig, sizeof(q.pkt_sig)) == 0) {
++			bridge_diag("LT ack y=%02x%02x%02x%02x tx failed", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++			q.pkt = nullptr;
++			ackRelease(q);
++			return;
++		}
++	}
++}
++
++void BridgeMesh::ackTick(int64_t up)
++{
++	for (size_t i = 0; i < ACKTX_CAP; i++) {
++		AckTx &q = _acktx[i];
++		if (q.state == ACKTX_FREE) continue;
++		MailboxEntry *e = ackEntry(q); /* re-validated at every step: deleted or expired entries do not go out */
++		if (q.state == ACKTX_ROUND || q.state == ACKTX_TAKEOVER) {
++			if (up < q.due_ms) continue;
++			if (!e) {
++				q.state = ACKTX_FREE;
++				continue;
++			}
++			if (ackNoted(q, *e)) {
++				bridge_diag("LT ack y=%02x%02x%02x%02x noted", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++				ackFinish(q, true);
++				continue;
++			}
++			if (q.state == ACKTX_ROUND) {
++				size_t place = ackPlace(q, *e);
++				if (place == 1) {
++					/* the runner-up: sends when the winner's note does not come in LT_ACK_TAKEOVER_MS */
++					q.state = ACKTX_TAKEOVER;
++					q.due_ms = up + LT_ACK_TAKEOVER_MS;
++					continue;
++				}
++				if (place > 1) {
++					bridge_diag("LT ack y=%02x%02x%02x%02x lost claim", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++					ackFinish(q, true);
++					continue;
+ 				}
++			} else {
++				if (up > q.deadline_ms) {
++					ackFinish(q, true);
++					continue;
++				}
++				bridge_diag("LT ack y=%02x%02x%02x%02x takeover", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++			}
++			if (onairSeen(q.pa, LT_ACK_LEN)) {
++				ackFinish(q, true);
++			} else if (!ackEnqueue(q, 0)) {
++				ackRelease(q);
++			}
++			continue;
++		}
++		/* ACKTX_QUEUED */
++		if (!e && !q.cancelled) {
++			if (ackUnqueue(q)) {
++				q.state = ACKTX_FREE; /* deleted or expired before it went on air */
++				continue;
++			}
++			q.cancelled = true; /* on air right now: logTx or onTxAbandoned settles it */
++		}
++		if (up > q.deadline_ms) {
++			/* not on air by the end of its window: useless to the tag, taken out of the queue */
++			bool taken = ackUnqueue(q);
++			if (taken || up > q.deadline_ms + 10000) {
++				bridge_diag("LT ack y=%02x%02x%02x%02x window ended in queue", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++				if (e && e->has_at) publishMissNote(*e, "radio");
++				ackFinish(q, true);
+ 			}
+ 		}
+ 	}
+ }
+ 
++size_t BridgeMesh::ackInflight() const
++{
++	size_t n = 0;
++	for (size_t i = 0; i < ACKTX_CAP; i++) {
++		if (_acktx[i].state != ACKTX_FREE) n++;
++	}
++	return n;
++}
++
++bool BridgeMesh::ackBudgetOk() const
++{
++	/* ACKs on air in the last hour plus the ACKs in flight (each holds a reserved slot) */
++	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
++	size_t used = 0;
++	for (size_t i = 0; i < _ack_tx_n; i++) {
++		if (up_s - _ack_tx_s[i] < 3600u) used++;
++	}
++	return used + ackInflight() < ACKS_PER_HOUR;
++}
++
++void BridgeMesh::ackBudgetHit()
++{
++	_ack_tx_s[_ack_tx_pos] = (uint32_t)(k_uptime_get() / 1000);
++	_ack_tx_pos = (_ack_tx_pos + 1) % ACKS_PER_HOUR;
++	if (_ack_tx_n < ACKS_PER_HOUR) _ack_tx_n++;
++}
++
+ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32],
+ 					uint32_t created_at, const char *tags_json,
+ 					const char *content, size_t content_len)
+@@ -1076,13 +1476,12 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			uint32_t exp = (uint32_t)strtoul(p + 13, NULL, 10);
+ 			if (exp > 0 && exp < e.expires_ts) e.expires_ts = exp;
+ 		} else if (strncmp(p, "p\",\"", 4) == 0) {
+-			/* An entry may name several bridges (one ["p"] each): it is ours when any
+-			 * of them is our key. Keep ours in target_p once seen; else the last one. */
++			/* An entry may name several bridges (one ["p"] each, in order of preference): it is ours when
++			 * any of them is our key. All are kept in order: the claim rank is the index in p. */
+ 			uint8_t tp[32];
+ 			if (lt_hex_decode(p + 4, tp, 32)) {
+-				bool have_mine = e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) == 0;
+-				if (!have_mine) memcpy(e.target_p, tp, 32);
+ 				e.has_target_p = true;
++				if (e.p_count < LT_CLAIM_P_MAX) memcpy(e.p_keys[e.p_count++], tp, LT_CLAIM_ID_LEN);
+ 			}
+ 		} else if (strncmp(p, "g\",\"", 4) == 0) {
+ 			if (lt_hex_decode(p + 4, e.group, 8)) e.has_group = true;
+@@ -1090,8 +1489,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	}
+ 
+ 	if (e.y_count == 0) return;
+-	/* Drop entries explicitly targeted at a different bridge */
+-	if (e.has_target_p && memcmp(e.target_p, _bridge_pk, 32) != 0) return;
++	/* Drop entries explicitly targeted at other bridges */
++	if (e.has_target_p && !entry_names(e.p_keys, e.p_count, _bridge_pk)) return;
+ 	/* Drop already-expired entries */
+ 	if (now > 0 && e.expires_ts > 0 && now >= e.expires_ts) return;
+ 	/* Drop timed entries belonging to an already-closed command group */
+@@ -1208,10 +1607,12 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	MailboxEntry *oldest_any = &_mb[0];
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		bool expired = (now > 0 && _mb[i].expires_ts > 0 && now >= _mb[i].expires_ts);
+-		if (!_mb[i].used || _mb[i].sent || expired) {
++		if (!_mb[i].used || (_mb[i].sent && !_mb[i].inflight) || expired) {
++			if (_mb[i].inflight && !expired) continue; /* an ACK in flight keeps its slot */
+ 			slot = &_mb[i];
+ 			break;
+ 		}
++		if (_mb[i].inflight) continue;
+ 		if (_mb[i].seq < oldest_any->seq) oldest_any = &_mb[i];
+ 		if (!authorHasLock(_mb[i].author_pk)) {
+ 			if (!oldest_unlocked || _mb[i].seq < oldest_unlocked->seq) {
+@@ -1285,17 +1686,18 @@ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ 		uint8_t eid[32];
+ 		if (!lt_hex_decode(p, eid, 32)) continue;
+ 		for (size_t i = 0; i < MB_CAP; i++) {
+-			if (_mb[i].used && !_mb[i].sent &&
++			if (_mb[i].used && (!_mb[i].sent || _mb[i].inflight) && /* an ACK in flight is dropped too */
+ 			    memcmp(_mb[i].ev_id, eid, 32) == 0 &&
+ 			    memcmp(_mb[i].author_pk, pk, 32) == 0) {
+ 				_mb[i].used = false;
++				_mb[i].inflight = false; /* its ACK slot settles on the next tick (ackEntry finds nothing) */
+ 			}
+ 		}
+ 	}
+ }
+ 
+ void BridgeMesh::publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed,
+-				const uint8_t *via_x, uint32_t at_ts)
++				const uint8_t *via_x, uint8_t hops, uint32_t at_ts)
+ {
+ 	uint32_t now = nowUnix();
+ 	if (!now || !_cfg) return;
+@@ -1304,12 +1706,17 @@ void BridgeMesh::publishAckNote(const uint8_t y[4], const uint8_t entry_id[32],
+ 	lt_hex_encode(y, 4, yh);
+ 	lt_hex_encode(entry_id, 32, eh);
+ 	size_t o = 0;
+-	if (routed && via_x) {
+-		char vh[9];
+-		lt_hex_encode(via_x, 4, vh);
++	if (routed) {
++		/* ["hops", n]: path entries in the routed ACK (1..3); ["via", x] only when n <= 2: a 3-hop routed
++		 * ACK is evidence only, the tag stores no path, so no later entry may name it as via */
+ 		o = (size_t)snprintf(tags, sizeof(tags),
+-				     "[[\"y\",\"%s\"],[\"ack\",\"2\"],[\"e\",\"%s\"],[\"via\",\"%s\"]",
+-				     yh, eh, vh);
++				     "[[\"y\",\"%s\"],[\"ack\",\"2\"],[\"e\",\"%s\"],[\"hops\",\"%u\"]",
++				     yh, eh, (unsigned)hops);
++		if (via_x && hops <= LT_PATH_MAX && o + 20 < sizeof(tags)) {
++			char vh[9];
++			lt_hex_encode(via_x, 4, vh);
++			o += (size_t)snprintf(tags + o, sizeof(tags) - o, ",[\"via\",\"%s\"]", vh);
++		}
+ 	} else {
+ 		o = (size_t)snprintf(tags, sizeof(tags),
+ 				     "[[\"y\",\"%s\"],[\"ack\",\"%s\"],[\"e\",\"%s\"]",
+@@ -1378,20 +1785,21 @@ void BridgeMesh::tick()
+ 	int64_t up_ms = k_uptime_get();
+ 	uint32_t now = nowUnix();
+ 
+-	/* 0. Fire pending routed ACKs after 2 s claim round (E-7c) */
+-	for (size_t i = 0; i < PACK_CAP; i++) {
+-		if (!_pack[i].used || up_ms < _pack[i].due_ms) continue;
+-		_pack[i].used = false;
+-		uint8_t routed_buf[LT_ACK_ROUTED_MAX];
+-		size_t rlen = lt_ack_routed(_pack[i].pa, _pack[i].hash_size, _pack[i].tag_path,
+-					    _pack[i].hops, routed_buf);
+-		if (rlen && !onairSeen(routed_buf, LT_ACK_LEN)) {
+-			if (sendChannelPath(_key_libretag, LT_CHANNEL_DATA_TYPE, routed_buf, rlen,
+-					    _pack[i].rev_path, _pack[i].hops, _pack[i].hash_size)) {
+-				onairAdd(routed_buf, LT_ACK_LEN);
+-				_stats.lt_tx_acks++;
+-				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x, _pack[i].at_ts);
+-			}
++	/* 0. ACKs in flight: claim rounds, runner-up takeovers, queued ACKs past their window (ackTick) */
++	ackTick(up_ms);
++
++	/* 0b. A live ACK released while its window is open (no free slot, the radio gave it up) is planned again:
++	 * the report's later copies are deduplicated, so nothing else would trigger it */
++	for (size_t i = 0; i < MB_CAP; i++) {
++		MailboxEntry &e = _mb[i];
++		if (!e.used || !e.is_ack || e.has_at || e.sent || !e.retry) continue;
++		e.retry = false;
++		for (uint8_t k = 0; k < e.y_count; k++) {
++			PathLock *lk = findLock(e.y_tags[k]);
++			if (!lk || !lk->pk_locked || memcmp(lk->pk, e.author_pk, 32) != 0) continue;
++			if ((uint32_t)up_ms - lk->heard_ms > LT_ACK_LIVE_WINDOW_MS) continue;
++			executeMailboxEntry(e, *lk);
++			break;
+ 		}
+ 	}
+ 
+@@ -1420,6 +1828,10 @@ void BridgeMesh::tick()
+ 				}
+ 				if (!e.has_at) continue;
+ 				if (now < e.at_ts) continue;
++				if (e.wait_ticks > 0) {
++					e.wait_ticks--; /* R20 pacing: a failed timed send is tried again every ~2 s, not every tick */
++					continue;
++				}
+ 				if (now > e.at_ts + 20u) {
+ 					e.sent = true; /* missed window */
+ 					continue;
+@@ -1441,6 +1853,7 @@ void BridgeMesh::tick()
+ 									uint32_t cmd_delay = (pass == 1 && max_ack_delay >= 0) ? ((uint32_t)max_ack_delay + 300u) : 0u;
+ 									int32_t d = executeMailboxEntry(e, _locks[j], cmd_delay);
+ 									if (pass == 0 && d > max_ack_delay) max_ack_delay = d;
++									if (d < 0 && !e.sent) e.wait_ticks = 8;
+ 								}
+ 								matched = true;
+ 								break;
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 4993ad1..2686ba4 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -78,27 +78,32 @@ class BridgeMesh : public Dispatcher {
+ 
+ 	/* LT2 signed mailbox payload entries (kind 4244 ACKs & commands) */
+ 	struct MailboxEntry {
++		/* one-byte fields first, then byte arrays, then words: no padding (DRAM is tight on the V3) */
+ 		bool used;
+ 		bool is_ack;
+ 		bool fb_allowed;
+ 		bool has_at;
+-		bool has_target_p;
+-		bool sent;
+-		lt_mb_route_t route;
++		bool has_target_p;  /* names bridges in ["p"]: this one among them (others are dropped on arrival) */
++		bool sent;          /* not due again: transmitted, given up, or an ACK in flight (inflight) */
++		bool inflight;      /* an ACK in its claim round, takeover wait or the radio queue (_acktx) */
++		bool retry;         /* a live ACK released while its window is open: planned again on the next tick */
++		bool has_group;
++		uint8_t wait_ticks; /* a timed entry not sent at its try: next try after this many ticks (~2 s) */
++		uint8_t route;      /* lt_mb_route_t */
++		uint8_t p_count;    /* the ["p"] keys in the entry's order: the claim rank is the index in p */
++		uint8_t y_count;
++		uint8_t via_count;
++		uint8_t payload_len;
+ 		uint8_t ev_id[32];
+ 		uint8_t author_pk[32];
+-		uint8_t target_p[32];
+-		uint8_t y_count;
++		uint8_t p_keys[LT_CLAIM_P_MAX][LT_CLAIM_ID_LEN]; /* first bytes of each key */
+ 		uint8_t y_tags[5][4];
+-		uint8_t via_count;
+ 		uint8_t vias[3][4];
+ 		uint8_t group[8];
+-		bool has_group;
++		uint8_t payload[32];
+ 		uint32_t at_ts;
+ 		uint32_t expires_ts;
+ 		uint32_t seq;
+-		uint8_t payload[32];
+-		uint8_t payload_len;
+ 	};
+ #ifdef CONFIG_ESP_SPIRAM
+ 	static constexpr size_t ANCHOR_CAP = 384;
+@@ -127,10 +132,11 @@ class BridgeMesh : public Dispatcher {
+ 		bool has_path;
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+-		uint8_t tag_path[LT_ACK_PATH_MAX * 3]; /* tag -> bridge order (for lt_ack_routed payload) */
+-		uint8_t rev_path[LT_ACK_PATH_MAX * 3]; /* bridge -> tag order (for DIRECT packet header) */
+-		bool reply_scoped;
++		uint8_t tag_path[LT_ACK_PATH_MAX * 3]; /* tag -> bridge order (lt_ack_routed; sendChannelPath reverses it) */
++		bool scope_known;   /* false: a DIRECT arrival whose scope was not learned yet (the narrowest region) */
++		bool reply_scoped;  /* with scope_known: a named scope; else an unscoped flood */
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
++		uint32_t heard_ms;  /* uptime ms of the hearing, wrapping (the live ACK window) */
+ 		uint32_t heard_ts;
+ 		uint32_t used_ts;
+ 		uint32_t ack_done_ms; /* uptime ms when last ACK TX finishes (for ACK-before-CMD gap) */
+@@ -180,22 +186,62 @@ class BridgeMesh : public Dispatcher {
+ 	DoneGroup _done_groups[DONE_CAP];
+ 	size_t _done_pos;
+ 
+-	/* Pending routed ACKs waiting for 2 s claim round (E-7c) */
+-	struct PendingAck {
+-		bool used;
+-		int64_t due_ms;
+-		uint8_t y[4];
+-		uint8_t via_x[4];
++	/* ACKs in flight (PROTOCOL.md 4.3; review 2026-12-10 #5): each holds one slot of the hourly ACK budget
++	 * from before its claim round until it went on air (logTx), failed (onTxAbandoned) or its window ended.
++	 * ROUND: the 2 s claim round of a live routed ACK of a flood copy. TAKEOVER: lost as the runner-up, waits
++	 * LT_ACK_TAKEOVER_MS for the winner's "ack sent" note. QUEUED: in the radio queue (pkt); the note, the
++	 * dedup mark and the budget charge wait for the actual transmission. */
++	enum : uint8_t { ACKTX_FREE = 0, ACKTX_ROUND, ACKTX_TAKEOVER, ACKTX_QUEUED };
++	struct AckTx {
++		uint8_t state;
++		bool routed;      /* routed form along the reversed tag_path (else near form, zero-hop) */
++		bool learn;       /* a DIRECT arrival answered along its via's path: keep path and scope under lock_x */
++		bool cancelled;   /* the entry went away while the packet was being sent */
++		uint8_t mb_idx;   /* its _mb[] slot (checked against ev_id) */
++		int64_t due_ms;   /* ROUND / TAKEOVER: when the wait ends */
++		int64_t round_ms; /* when the claim round began ("ack sent" notes since then count) */
++		int64_t deadline_ms; /* live: heard + LT_ACK_LIVE_WINDOW_MS; timed: at + 20 s */
++		uint8_t note_y[4];   /* the y of the "ack sent" note (for a timed entry its own y) */
++		uint8_t lock_x[4];   /* the report copy answered */
++		uint8_t via_x[4];    /* the path record whose path it uses */
+ 		uint8_t ev_id[32];
+ 		uint8_t pa[LT_ACK_LEN];
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+ 		uint8_t tag_path[LT_ACK_PATH_MAX * 3];
+-		uint8_t rev_path[LT_ACK_PATH_MAX * 3];
+ 		uint32_t at_ts;
++		bool via_scope_known; /* learn: the scope of the via flood the path came from (P3.3) */
++		bool via_scoped;
++		char via_scope[BRIDGE_REGION_NAME_LEN];
++		Packet *pkt;         /* QUEUED: the packet, identified also by its first payload bytes */
++		uint8_t pkt_sig[8];
++	};
++	static constexpr size_t ACKTX_CAP = 6;
++	AckTx _acktx[ACKTX_CAP];
++
++	/* Kind 24244 routed-ACK claims (["y"], ["hops"], ["a","1"]) and "ack sent" notes (["y"], ["ack"]), kept
++	 * 30 s with their key: whether one counts is decided per entry when the round ends (peer, announced, or
++	 * named in the entry's p). Command claims (no ["a","1"]) never enter an ACK election. */
++	struct HeardClaim {
++		uint8_t y[4];
++		lt_claim_t c;     /* key id, SHA-256(pubkey || y) prefix, hops (255: unknown) */
++		uint8_t flags;    /* CLAIM_F_* */
++		uint32_t up_ms;   /* uptime ms when received (wrapping) */
+ 	};
+-	static constexpr size_t PACK_CAP = 8;
+-	PendingAck _pack[PACK_CAP];
++	static constexpr uint8_t CLAIM_F_USED = 1, CLAIM_F_ACK_NOTE = 2, CLAIM_F_ACK_CLAIM = 4, CLAIM_F_KNOWN = 8;
++#ifdef CONFIG_ESP_SPIRAM
++	static constexpr size_t CLAIM_CAP = 32;
++#else
++	static constexpr size_t CLAIM_CAP = 16;
++#endif
++	HeardClaim _claims[CLAIM_CAP];
++	size_t _claim_pos;
++
++	/* ACK budget: at most ACKS_PER_HOUR ACKs on air per rolling hour (acks_per_hour of the other bridges) */
++	static constexpr size_t ACKS_PER_HOUR = 120;
++	uint32_t _ack_tx_s[ACKS_PER_HOUR]; /* uptime s of the last ACKs on air, ring */
++	size_t _ack_tx_pos;
++	size_t _ack_tx_n;
+ 
+ 	/* Helpers */
+ 	bool dedupSeenOrAdd(const uint8_t id[32]);
+@@ -221,20 +267,39 @@ class BridgeMesh : public Dispatcher {
+ 	void handleRelayDelete5(const uint8_t pk[32], const char *tags_json);
+ 	void handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at, const char *tags_json);
+ 
++	/* These only enqueue (Dispatcher sends later, after duty-cycle and LBT checks): *out gets the packet */
+ 	bool sendChannelZeroHop(const uint8_t key[16], uint16_t dtype,
+ 				const uint8_t *inner, size_t inner_len,
+-				uint32_t delay_ms = 0);
++				uint32_t delay_ms = 0, Packet **out = nullptr);
+ 	bool sendChannelPath(const uint8_t key[16], uint16_t dtype,
+ 			     const uint8_t *inner, size_t inner_len,
+-			     const uint8_t *path, uint8_t hops, uint8_t hash_size,
+-			     uint32_t delay_ms = 0);
++			     const uint8_t *tag_path, uint8_t hops, uint8_t hash_size,
++			     uint32_t delay_ms = 0, Packet **out = nullptr); /* tag_path: tag -> bridge, reversed here */
+ 	bool sendChannelFlood(const uint8_t key[16], uint16_t dtype,
+ 			      const uint8_t *inner, size_t inner_len,
+ 			      const char *scope, uint32_t delay_ms = 0);
+ 
+ 	void publishAnnouncement(bool radio_up);
+ 	void publishAckNote(const uint8_t y[4], const uint8_t entry_id[32], bool routed, const uint8_t *via_x,
+-			    uint32_t at_ts = 0);
++			    uint8_t hops, uint32_t at_ts = 0);
++	void publishAckClaim(const uint8_t y[4], uint8_t hops);
++	void publishMissNote(const MailboxEntry &e, const char *reason);
++	bool noteCounts(const MailboxEntry &e, const HeardClaim &c) const;
++	bool ackNoted(const AckTx &q, const MailboxEntry &e) const;
++	size_t ackPlace(const AckTx &q, const MailboxEntry &e) const;
++	MailboxEntry *ackEntry(const AckTx &q);
++	bool ackEnqueue(AckTx &q, uint32_t delay_ms);
++	void ackFinish(AckTx &q, bool final_entry);
++	void ackRelease(AckTx &q);
++	void ackTransmitted(AckTx &q);
++	bool ackUnqueue(AckTx &q);
++	void ackTick(int64_t up_ms);
++	PathLock *findLock(const uint8_t x[4]);
++	const char *lockScope(const PathLock &lk) const;
++	bool lockPathValid(const PathLock &lk, uint32_t now) const;
++	size_t ackInflight() const;
++	bool ackBudgetOk() const;
++	void ackBudgetHit();
+ 	/** Returns scheduled TX delay in ms (>= 0), or -1 if skipped / failed. */
+ 	int32_t executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t cmd_delay_ms = 0);
+ 	bool authorHasLock(const uint8_t pk[32]) const;
+@@ -242,6 +307,8 @@ class BridgeMesh : public Dispatcher {
+ 
+ protected:
+ 	void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
++	void logTx(Packet *pkt, int len) override;
++	void onTxAbandoned(Packet *pkt) override;
+ 	DispatcherAction onRecvPacket(Packet *pkt) override;
+ 
+ public:
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index d3aa920..43f4313 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -422,6 +422,13 @@ static void sync_config_urls(uint8_t *active_n)
+ 	g_stats.relays_up = 0;
+ }
+ 
++static volatile int64_t g_pool_alive_ms;
++
++int64_t nostr_pool_alive_ms(void)
++{
++	return g_pool_alive_ms;
++}
++
+ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ {
+ 	ARG_UNUSED(p1);
+@@ -437,6 +444,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 	sync_config_urls(&active_n);
+ 
+ 	while (true) {
++		g_pool_alive_ms = k_uptime_get(); /* the watchdog in main_bridge checks this thread is alive */
+ 		if (!zc_wifi_station_is_connected()) {
+ 			for (uint8_t i = 0; i < active_n; i++) {
+ 				if (g_conns[i].ws_sock >= 0) { snprintf(g_conns[i].last_err, sizeof(g_conns[i].last_err), "wifi"); close_relay(&g_conns[i]); }
+@@ -452,12 +460,19 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 
+ 		int64_t now = k_uptime_get();
+ 		static int64_t last_sntp_try_ms = -20000;
++		static int64_t last_sntp_ok_ms;
+ 		static bool was_synced = false;
+-		if (now_unix_s() == 0 && g_set_unix_fn && (now - last_sntp_try_ms) >= 15000) {
++		/* until the first sync every 15 s; then again every 6 h, so the uptime-based clock does not drift
++		 * out of the +-30 s claim and note windows over weeks */
++		bool unsynced = now_unix_s() == 0;
++		if (g_set_unix_fn && (unsynced ? (now - last_sntp_try_ms) >= 15000
++					       : (now - last_sntp_ok_ms) >= 6LL * 3600 * 1000 &&
++							 (now - last_sntp_try_ms) >= 600000)) {
+ 			last_sntp_try_ms = now;
+ 			struct sntp_time st;
+ 			if (sntp_simple("pool.ntp.org", 3000, &st) == 0 && st.seconds > 1700000000ULL) {
+ 				g_set_unix_fn((uint32_t)st.seconds);
++				last_sntp_ok_ms = now;
+ 			}
+ 		}
+ 		if (!was_synced && now_unix_s() > 0) {
+diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
+index b0112e9..5eecae0 100644
+--- a/zephcore/app/NostrPool.h
++++ b/zephcore/app/NostrPool.h
+@@ -49,6 +49,9 @@ void nostr_pool_start(const struct BridgeConfig *cfg, struct k_event *ev_obj, ui
+ /* Notify the pool that relay list / road_downlink / tls_verify changed (triggers reconnect). */
+ void nostr_pool_reload(void);
+ 
++/** Uptime (ms) of the pool thread's last loop pass; the bridge's watchdog stops feeding when it is stale. */
++int64_t nostr_pool_alive_ms(void);
++
+ /* Enqueue a Nostr ["EVENT",{...}] JSON string to publish to all connected relays. Non-blocking. */
+ bool nostr_pool_publish(const char *json, size_t len);
+ 
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+index ce9292f..75a35c0 100644
+--- a/zephcore/app/main_bridge.cpp
++++ b/zephcore/app/main_bridge.cpp
+@@ -11,6 +11,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <zephyr/drivers/uart.h>
++#include <zephyr/drivers/watchdog.h>
+ #include <zephyr/kernel.h>
+ #include <zephyr/logging/log.h>
+ #include <zephyr/net/net_if.h>
+@@ -654,6 +655,23 @@ int main(void)
+ 
+ 	k_timer_start(&tick_timer, K_MSEC(250), K_MSEC(250));
+ 
++	/* 0.11.2: a hardware watchdog for an unattended bridge. The main loop feeds it on its 250 ms tick while
++	 * the Nostr pool thread is alive too (a pass at least every 10 min); a hang in either resets the node
++	 * after 120 s. Faults already reset on their own. */
++	const struct device *wdt = DEVICE_DT_GET_OR_NULL(DT_ALIAS(watchdog0));
++	int wdt_ch = -1;
++	if (wdt && device_is_ready(wdt)) {
++		struct wdt_timeout_cfg wc = {};
++		wc.window.min = 0;
++		wc.window.max = 120000;
++		wc.flags = WDT_FLAG_RESET_SOC;
++		wdt_ch = wdt_install_timeout(wdt, &wc);
++		if (wdt_ch >= 0 && wdt_setup(wdt, WDT_OPT_PAUSE_HALTED_BY_DBG) != 0) {
++			wdt_ch = -1;
++		}
++		LOG_INF("watchdog %s", wdt_ch >= 0 ? "on (120 s)" : "failed");
++	}
++
+ 	static char rx_json[NOSTR_MAX_EVENT_JSON];
+ 	for (;;) {
+ 		uint32_t ev = k_event_wait(&mesh_events, MESH_EVENT_ALL, false, K_FOREVER);
+@@ -673,6 +691,9 @@ int main(void)
+ 			process_cli_rx();
+ 		}
+ 		if (ev & MESH_EVENT_TICK) {
++			if (wdt_ch >= 0 && k_uptime_get() - nostr_pool_alive_ms() < 600000) {
++				wdt_feed(wdt, wdt_ch);
++			}
+ 			bridge_mesh.tick();
+ 			bridge_mesh.loop();
+ 		}
+diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
+index fc23a3b..335d37e 100644
+--- a/zephcore/boards/common/nostr_bridge.conf
++++ b/zephcore/boards/common/nostr_bridge.conf
+@@ -78,3 +78,4 @@ CONFIG_HEAP_MEM_POOL_SIZE=65536
+ 
+ # USB serial for CLI (ESP32-S3 uses native USB-Serial/JTAG, not CDC ACM)
+ CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT=n
++CONFIG_WATCHDOG=y
+diff --git a/zephcore/include/mesh/Dispatcher.h b/zephcore/include/mesh/Dispatcher.h
+index 0bc6947..c65f82b 100644
+--- a/zephcore/include/mesh/Dispatcher.h
++++ b/zephcore/include/mesh/Dispatcher.h
+@@ -220,6 +220,9 @@ protected:
+   virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
+   virtual void logTx(Packet* packet, int len) { }
+   virtual void logTxFail(Packet* packet, int len) { }
++  // ZEPHCORE: a queued packet is given up for good (send timed out, or invalid) and is about to be
++  // released; logTxFail alone cannot tell this from an LBT refusal, which re-queues the packet.
++  virtual void onTxAbandoned(Packet* packet) { }
+   virtual const char* getLogDateTime() { return ""; }
+ 
+   virtual uint32_t getCADFailRetryDelay() const;
+diff --git a/zephcore/src/Dispatcher.cpp b/zephcore/src/Dispatcher.cpp
+index 3dc0801..1de3fe4 100644
+--- a/zephcore/src/Dispatcher.cpp
++++ b/zephcore/src/Dispatcher.cpp
+@@ -156,6 +156,7 @@ void Dispatcher::loop() {
+ 
+       _radio->onSendFinished();
+       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
++      onTxAbandoned(outbound);
+ 
+       releasePacket(outbound);  // return to pool
+       outbound = NULL;
+@@ -441,6 +442,7 @@ void Dispatcher::checkSend() {
+ 
+     if (len + outbound->payload_len > MAX_TRANS_UNIT) {
+       MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): FATAL: Invalid packet queued... too long, len=%d", getLogDateTime(), len + outbound->payload_len);
++      onTxAbandoned(outbound);
+       _mgr->free(outbound);
+       outbound = NULL;
+     } else {
+diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
+index d32e1e1..cc76966 100644
+--- a/zephcore/src/lt_version.h
++++ b/zephcore/src/lt_version.h
+@@ -1,4 +1,4 @@
+ /* Generated by firmware/tools/zephcore.sh; do not edit. */
+ #pragma once
+-#define LT_FW_VERSION "0.10.6"
++#define LT_FW_VERSION "0.11.2"
+ #define LT_ZEPHCORE_BASE "da3513aa6d08"
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 23dab2a..e743431 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -366,6 +366,7 @@ BUILD_ASSERT(offsetof(struct persisted, prev_preset) == offsetof(struct persiste
+ 		     offsetof(struct persisted, prev_preset) % 4 == 0 && sizeof(struct persisted) % 4 == 0,
+ 	     "0.9.6 state: the new fields start where the 0.9.5 CRC was");
+ #define BORDER_M 3000U /* within this of a border, the neighbour's network is a candidate */
++#define COUNTRY_KEEP_M 1500U /* same-radio border: keep the current country while it is this close (0.11.2) */
+ /* Second copy on the neighbour's network only when the home network was silent in this many
+  * listen windows in a row: if home repeaters are audible (often true just across a border), they
+  * carry the report and a second flood only loads the mesh. */
+@@ -403,6 +404,13 @@ static uint32_t test_interval_s;
+ static int64_t test_due_ms; /* when the last test report was due; the next is interval_s later */
+ static bool first_fix_pending = true;
+ static bool gps_wait;  /* 0.7.8: fix_timer bounds a GPS search (not a Bluetooth or discover wait) */
++static int64_t nosat_from_ms; /* 0.11.2: start of a search that may end early without satellites, 0 = may not */
++static bool nosat_prev_short;  /* the last search ended early (nosat_check): the next one is full */
++static bool nosat_prev_fix;    /* the last search (or the answer during it) got a fix */
++static int64_t nosat_full_ms;  /* start of the last full search, 0 = none since boot */
++static uint8_t nosat_mode = 0xFF; /* the mode of the last search: a search in a new mode is full */
++#define NOSAT_FULL_EVERY_MS (24LL * 3600 * 1000) /* a full search at least this often */
++#define NOSAT_FRESH_MS 5000 /* the negative GSV evidence must be this recent (lists come every second) */
+ /* quiet (PROTOCOL.md 2.1) */
+ static lt_wake_cfg_t wake_cfg;
+ static lt_wake_state_t wake_st;
+@@ -435,6 +443,8 @@ static bool slot_on[2];         /* this wake-up is (also) slot gx[i].k of grid i
+ static uint16_t chk_k;          /* the slot of the anchor's grid at this wake-up (0 = none), for the log */
+ /* 0.10.0 link policy (SPEC 3.2) and the report under way */
+ static lt_link_state_t lk;
++static uint32_t uptime_s(void);
++static void ladder_commit(void);
+ enum { RT_FLOOD = 0, RT_NEAR = 1, RT_PATH = 2 };
+ #define REP_COPIES 6
+ static struct {
+@@ -455,7 +465,16 @@ static struct {
+ 	int64_t t_flood;
+ 	bool decide_armed;        /* the decision point is pending */
+ 	bool wide_armed;          /* the copy 10 check is pending */
+-	bool wide_sent;           /* copy 10 went out in this wake-up */
++	bool wide_restart;        /* copy 0 is on air: restart the copy 10 wait when it ends (0.11.2) */
++	bool wide_sent;           /* copy 10 was queued in this wake-up */
++	bool wide_on_air;         /* copy 10 started on air: a later answer may be for it (0.11.2) */
++	bool routed_sent;         /* copy 11 started on air in this window */
++	uint8_t c11_hs, c11_n;    /* the path copy 11 went along (a routed ACK along it answers copy 11) */
++	uint8_t c11_path[LT_PATH_MAX * 3];
++	bool batch_flood;         /* the batch on air carries a flood copy: the listen window gets a tail */
++	lt_ladder_t lad_base;     /* the ladder when the report was planned ... */
++	lt_ladder_t lad_plan;     /* ... and after its level step, applied only when copy 0 goes on air */
++	uint8_t ack_rank;         /* the best ACK taken: 3 near, 2 routed with a path, 1 evidence only */
+ 	bool acked, ack_routed, ack_more;
+ 	uint16_t ack_k;
+ 	uint32_t ack_ms;
+@@ -487,6 +506,7 @@ static bool fix_in_suspend;       /* a fix came during the answer */
+ static bool mode_report_now;      /* after the quick answer to Lost or Track: the mode's first report now */
+ static bool check_acked;          /* an ACK for (n, k) came at this wake-up's slot */
+ static bool check_ack_routed;     /* ... and was routed (near upgrades routed, equal/lower ignored) */
++static uint8_t check_ack_rank;    /* its rank: 3 near, 2 routed with a path, 1 evidence only (0.11.2) */
+ static bool check_more;           /* ... with MORE */
+ static bool check_ack_tail;       /* a listen-only slot took an ACK without MORE: the receiver closes soon */
+ #define CHECK_ACK_TAIL_MS 1000    /* receiver after that ACK: a command 300 ms behind it still lands */
+@@ -1362,9 +1382,16 @@ static void lk_load(void)
+ 	lk.ref_lat_e7 = cfg.ref_lat_e7;
+ 	lk.ref_lon_e7 = cfg.ref_lon_e7;
+ 	lk.lad.lvl = cfg.lvl;
++	/* 0.11.2: the unscoped allowance lives in RAM. After a reset loop count it as spent, so crashing
++	 * never floods unscoped more than once a day; a clean power-on, `reboot` or DFU keeps it */
++	if (boot_resets_at_boot > 1) {
++		lk.unscoped_ok = true;
++		lk.last_unscoped_s = uptime_s();
++	}
++	lk.lad.from0 = cfg.lvl == 0; /* a climb from the narrowest level */
+ 	if (lk.lad.lvl) {
+ 		lk.lad.widened = true;
+-		lk.lad.widened_at_s = 0; /* reset 24 h after boot if nothing widens it again */
++		lk.lad.widened_at_s = 0; /* not proven after a boot (RAM): the next flood at it proves it or climbs on */
+ 	}
+ 	area_init_from_cfg();
+ 	if (cfg.ack_patience < 1 || cfg.ack_patience > 2) {
+@@ -1376,7 +1403,9 @@ static void lk_load(void)
+ static void lk_save(void)
+ {
+ 	/* never persist an unscoped level whose 24 h allowance is already spent (RAM-only unscoped_ok is lost on reboot) */
+-	uint8_t save_lvl = (rp.n_levels > 1 && lk.lad.lvl >= rp.n_levels - 1 && lk.unscoped_ok) ? 0 : lk.lad.lvl;
++	uint8_t cur_lvl = lk.lad.probe ? lk.lad.back : lk.lad.lvl; /* a probe in flight: the proven level */
++	uint8_t save_lvl = (rp.n_levels > 1 && cur_lvl >= rp.n_levels - 1 &&
++			    !lt_idle_unscoped_ok(lk.unscoped_ok, lk.last_unscoped_s, uptime_s())) ? 0 : cur_lvl; /* spent today */
+ 	bool ch = cfg.link != lk.link || cfg.hold != lk.hold || cfg.path_hs != lk.path_hs || cfg.path_n != lk.path_n ||
+ 		  memcmp(cfg.path, lk.path, sizeof(cfg.path)) || cfg.path_fix != lk.path_fix || cfg.lvl != save_lvl ||
+ 		  cfg.ref_fix != lk.ref_fix || cfg.ref_lat_e7 != lk.ref_lat_e7 || cfg.ref_lon_e7 != lk.ref_lon_e7 ||
+@@ -1551,6 +1580,25 @@ static size_t plan_networks(const lt_report_t *r)
+ 			break;
+ 		}
+ 	}
++	/* 0.11.2: the same on a same-radio border (SK/HU, DE/AT, DE/CH ...), where the plan has one network
++	 * and the country is that of the fix's 0.05 degree cell: keep the current country and its region
++	 * while it is within COUNTRY_KEEP_M, so GNSS jitter across a cell edge does not flip the scope
++	 * (flash write, home_changed drops a stored path, the ladder starts again). */
++	if (cfg.country && cfg.country < lt_country_count && cfg.country != nets[pri].country &&
++	    lt_countries[cfg.country].preset >= 0 &&
++	    lt_preset_same_radio(&lt_presets[lt_countries[cfg.country].preset], &lt_presets[nets[pri].preset])) {
++		uint8_t near[16];
++		size_t k = lt_countries_near(r->lat_e7, r->lon_e7, COUNTRY_KEEP_M, near, sizeof(near));
++
++		for (size_t i = 0; i < k; i++) {
++			if (near[i] == cfg.country) {
++				/* path hash size: lt_region_plan already took the larger one within BORDER_M */
++				nets[pri].country = cfg.country;
++				nets[pri].scope = lt_countries[cfg.country].scope;
++				break;
++			}
++		}
++	}
+ 	adopt_net(&nets[pri]);
+ 	if (nn < 2 || home_silent < HOME_SILENT_WINDOWS) {
+ 		return 1;
+@@ -1562,6 +1610,24 @@ static size_t plan_networks(const lt_report_t *r)
+ 	return 2;
+ }
+ 
++/* 0.11.2: the region of a same-radio neighbour near the last fix, a ladder level after the home ones
++ * (lt_levels). lt_region_plan merges that neighbour into the home copy, so without it a tag on the home
++ * side of Chiasso or Kreuzlingen never floods in `ch`, and Swiss repeaters deny the unscoped level. Seen
++ * within BORDER_M, kept while within 2 x BORDER_M: GNSS jitter at the 3 km edge must not change the level
++ * list (that resets the ladder). RAM only; after a reboot it is taken again from the persisted fix. */
++static uint8_t border_nb;
++
++static const char *border_scope(void)
++{
++	if (cfg.region_manual || !cfg.last_fix_time || !cfg.country) {
++		border_nb = 0;
++		return NULL;
++	}
++	border_nb = lt_border_neighbour(cfg.last_lat_e7, cfg.last_lon_e7, cfg.country, border_nb, BORDER_M,
++					2 * BORDER_M);
++	return border_nb ? lt_countries[border_nb].scope : NULL;
++}
++
+ /* The route of every queued packet (0.10.0, PROTOCOL.md 3.4): zero-hop, along the stored path, or a
+  * flood at a scope level (path hash size and transport codes); copy 1 on alt_net as before. */
+ static void txq_route_all(void)
+@@ -1741,6 +1807,18 @@ static uint16_t check_window_s(void)
+ 	return lt_check_window_s(cfg.check_s, cfg.sf, (uint32_t)lroundf(cfg.bw * 1000.0f), cfg.cr);
+ }
+ 
++/* 0.11.2 (review F7): waits for an answer scale with the radio preset like the check window: the copy
++ * 10 check 12 s on SF7/62.5/CR5, about 23 s on SF8/62.5/CR8; the decision point after a hello alike */
++static uint32_t radio_scaled_ms(uint32_t ms)
++{
++	return lt_scale_ms(ms, cfg.sf, (uint32_t)lroundf(cfg.bw * 1000.0f), cfg.cr);
++}
++
++static uint32_t wide_after_ms(void)
++{
++	return radio_scaled_ms(LT_WIDE_AFTER_MS);
++}
++
+ /* ---- 0.10.0 slots on the anchor's grid (PROTOCOL.md 2.6) ----
+  * Slot k of grid i lies at t0 + gx[i].off_s; the receiver is on from t_k - g_k - early to
+  * t_k + window + g_k. Wake-ups k with k mod report_every = 0 of the anchor's grid look (GPS) and may
+@@ -2106,7 +2184,7 @@ static void txq_reset(void)
+ }
+ 
+ /* 0.10.0: a copy of the report under way starts: the copies of the log, the decision point, the
+- * anchor (a flood copy moves it), the copy 10 check 8 s after copy 0 */
++ * anchor (a flood copy moves it), the copy 10 check after copy 0 (wide_after_ms, restarted when it ends) */
+ static void tx_started_report(uint8_t j)
+ {
+ 	int64_t now = tx_start_ms;
+@@ -2120,7 +2198,7 @@ static void tx_started_report(uint8_t j)
+ 		rp.cheap_first = j == LT_J_NEAR || j == LT_J_ROUTED;
+ 		if (rp.o.decide_ms && !rp.acked && rp.cheap_first) {
+ 			rp.decide_armed = true;
+-			k_timer_start(&decide_tmr, K_MSEC(rp.o.decide_ms), K_NO_WAIT);
++			k_timer_start(&decide_tmr, K_MSEC(radio_scaled_ms(rp.o.decide_ms)), K_NO_WAIT);
+ 		}
+ 	}
+ 	if (rp.copies < REP_COPIES) {
+@@ -2133,6 +2211,9 @@ static void tx_started_report(uint8_t j)
+ 
+ 			rp.flood_sent = true;
+ 			rp.t_flood = now;
++			if (j == LT_J_HOME) {
++				ladder_commit(); /* the level step of this flood, now that copy 0 is on air */
++			}
+ 			sched_flood(rp.n, now);
+ 			rp.in.now_s = uptime_s();
+ 			lt_link_on_flood_sent(&lk, &rp.in, &rp.o, rp.n_levels && !rp.levels[MIN(rp.lvl, rp.n_levels - 1)]);
+@@ -2142,14 +2223,27 @@ static void tx_started_report(uint8_t j)
+ 				hist_cur.rsv[1] = (uint8_t)(rp.lvl + 1);
+ 			}
+ 		}
++		rp.batch_flood = true;
++		if (j == LT_J_WIDE) {
++			rp.wide_on_air = true;
++		}
+ 		if (j == LT_J_HOME) {
+ 			rp.wide_armed = true;
+-			k_timer_start(&retx_timer, K_MSEC(LT_WIDE_AFTER_MS), K_NO_WAIT);
++			rp.wide_restart = true; /* counted again from the end of copy 0 (tx_finished) */
++			k_timer_start(&retx_timer, K_MSEC(wide_after_ms()), K_NO_WAIT);
+ 		} else if (j == LT_J_WIDE && hist_open) {
+ 			hist_cur.rsv[0] |= HF3_WIDE;
+ 		}
+-	} else if (hist_open) {
+-		hist_cur.rsv[0] |= j == LT_J_NEAR ? HF3_NEAR : HF3_ROUTED;
++	} else {
++		if (j == LT_J_ROUTED) {
++			rp.routed_sent = true;
++			rp.c11_hs = lk.path_hs;
++			rp.c11_n = lk.path_n;
++			memcpy(rp.c11_path, lk.path, sizeof(rp.c11_path));
++		}
++		if (hist_open) {
++			hist_cur.rsv[0] |= j == LT_J_NEAR ? HF3_NEAR : HF3_ROUTED;
++		}
+ 	}
+ }
+ 
+@@ -2222,10 +2316,10 @@ static uint32_t listen_len_ms(void)
+ 	uint32_t ms = (uint32_t)cfg.listen_s * 1000U;
+ 
+ 	if (rp.on && rp.o.decide_ms) {
+-		ms = MAX(ms, rp.o.decide_ms + 3000U);
++		ms = MAX(ms, radio_scaled_ms(rp.o.decide_ms) + 3000U);
+ 	}
+ 	if (rp.on && rp.o.first == LT_SEND_FLOOD) {
+-		ms = MAX(ms, LT_WIDE_AFTER_MS + 3000U);
++		ms = MAX(ms, wide_after_ms() + 5000U); /* + copy 0's own airtime and a margin */
+ 	}
+ 	return ms;
+ }
+@@ -2237,9 +2331,17 @@ static void tx_queue_done(void)
+ 	radio_home();
+ 	if (listen_start_ms) {
+ 		/* 0.10.0: a later batch of the report (its flood, copy 10, the packets after an ACK): its
+-		 * window goes on with its own timers */
++		 * window goes on with its own timers. 0.11.2: a flood copy in it gets time for its answer. */
+ 		phase = PH_LISTEN;
+ 		radio.recoverRxState();
++		if (rp.on && rp.batch_flood && !rp.acked) {
++			uint32_t tail = wide_after_ms() + 3000U;
++			uint32_t left = (uint32_t)k_timer_remaining_get(&listen_timer);
++			if (left < tail) {
++				k_timer_start(&listen_timer, K_MSEC(tail), K_NO_WAIT);
++			}
++		}
++		rp.batch_flood = false;
+ 		return;
+ 	}
+ #if IS_ENABLED(CONFIG_BT_OBSERVER)
+@@ -2255,6 +2357,7 @@ static void tx_queue_done(void)
+ 		return;
+ 	}
+ 	phase = PH_LISTEN;
++	rp.batch_flood = false;
+ 	listen_start_ms = k_uptime_get();
+ 	fl_win(FLW_LISTEN, true, 0, cfg.listen_s, 0);
+ 	k_timer_start(&listen_timer, K_MSEC(ms), K_NO_WAIT);
+@@ -2263,6 +2366,14 @@ static void tx_queue_done(void)
+ /* one packet sent: next one after a short random gap, or open the RX window */
+ static void tx_finished(void)
+ {
++	if (rp.on && rp.wide_restart) {
++		/* 0.11.2 (review F7): the copy 10 wait counts from the end of copy 0, not its start: on SF8/CR8
++		 * the tag's own copy 0 takes most of a second */
++		rp.wide_restart = false;
++		if (rp.wide_armed) {
++			k_timer_start(&retx_timer, K_MSEC(wide_after_ms()), K_NO_WAIT);
++		}
++	}
+ 	if (tx_start_ms) {
+ 		en_tx_ms += (uint32_t)(k_uptime_get() - tx_start_ms);
+ 		tx_start_ms = 0;
+@@ -2710,7 +2821,7 @@ static void report_lt3_fields(lt_report_t *r, uint32_t n)
+ 	r->sched_report_every = report_every();
+ 	r->check_s = cfg.check_s;
+ 	r->idle_floods_left = lt_link_budget_left(&lk, now);
+-	r->flood_lvl = lk.lad.lvl & 0x03;
++	r->flood_lvl = (rp.on && rp.o.first == LT_SEND_FLOOD ? rp.lvl : lk.lad.lvl) & 0x03; /* the planned level */
+ 	r->hold_cfg = lk.hold & LT_ACK_HOLD;
+ 	r->ack_patience = cfg.ack_patience;
+ 	r->hold_left_q = LT_HOLD_LEFT_NONE;
+@@ -2724,7 +2835,7 @@ static void report_lt3_fields(lt_report_t *r, uint32_t n)
+ /* the flood levels at the tag's last fix (PROTOCOL.md 2.7): a state-file area row of the home
+  * network, else the region (kraj) at the fix; its macro-region if any (e.g. sk-zapad); the
+  * country's region; unscoped */
+-static char last_area[16];
++static uint32_t last_lv_key; /* the level list the ladder belongs to (0.11.2: the whole list) */
+ static uint8_t cur_subregion; /* 0.10.3: the region the tag is in, with LT_SUBREGION_MARGIN_M hysteresis */
+ 
+ static const char *narrow_scope(const char **macro_out)
+@@ -2747,36 +2858,106 @@ static const char *narrow_scope(const char **macro_out)
+ 	return a ? a->scope : lt_subregion_scope(net, cur_subregion);
+ }
+ 
+-/* seed last_area from the persisted pre-boot fix so rebooting in the same area/kraj keeps cfg.lvl */
+-static void area_init_from_cfg(void)
++/* the level list of the current place: narrow, macro-region, country, a same-radio neighbour's region
++ * near the border (0.11.2, border_scope), unscoped */
++static uint8_t levels_fill(const char *out[LT_LEVELS_MAX])
+ {
+-	const char *narrow = narrow_scope(NULL);
++	const char *macro = NULL;
++	const char *narrow = narrow_scope(&macro);
++
++	return (uint8_t)lt_levels(narrow, macro, cfg.scope[0] ? cfg.scope : NULL, border_scope(), out);
++}
+ 
+-	memset(last_area, 0, sizeof(last_area));
+-	if (narrow) {
+-		strncpy(last_area, narrow, sizeof(last_area) - 1);
++/* 0.11.2: the ladder is reset when the ordered level list or the country changes, not only the narrowest
++ * scope (France [*] -> Switzerland [ch, *] has no narrow scope on either side) */
++static uint32_t levels_key(const char *const lv[], uint8_t n)
++{
++	uint32_t h = 2166136261u;
++
++	for (uint8_t i = 0; i < n; i++) {
++		const char *t = lv[i] ? lv[i] : "*";
++		for (; *t; t++) {
++			h = (h ^ (uint8_t)*t) * 16777619u;
++		}
++		h = (h ^ '|') * 16777619u;
+ 	}
++	h = (h ^ (uint8_t)cfg.country) * 16777619u;
++	return h ? h : 1;
+ }
+ 
+-static void levels_compute(lt_link_in_t *in)
++/* seed the key from the persisted pre-boot fix so rebooting at the same place keeps cfg.lvl */
++static void area_init_from_cfg(void)
+ {
+-	const char *macro = NULL;
+-	const char *narrow = narrow_scope(&macro);
++	const char *lv[LT_LEVELS_MAX];
++	uint8_t n = levels_fill(lv);
++
++	last_lv_key = levels_key(lv, n);
++}
+ 
+-	rp.n_levels = (uint8_t)lt_levels(narrow, macro, cfg.scope[0] ? cfg.scope : NULL, false, rp.levels);
++static void levels_compute(lt_link_in_t *in)
++{
++	rp.n_levels = levels_fill(rp.levels);
+ 	for (uint8_t i = 0; i < rp.n_levels; i++) {
+ 		if (rp.levels[i]) {
+ 			lt_scope_key(rp.levels[i], rp.lvl_key[i]);
+ 		}
+ 	}
+-	if (strcmp(last_area, narrow ? narrow : "")) {
+-		/* entering or leaving an area or a region: the ladder starts at the narrowest level again */
+-		strncpy(last_area, narrow ? narrow : "", sizeof(last_area) - 1);
++	uint32_t key = levels_key(rp.levels, rp.n_levels);
++	if (key != last_lv_key) {
++		/* entering or leaving an area, a region or a country: the ladder starts at the narrowest again */
++		last_lv_key = key;
++		uint8_t was = lk.lad.lvl;
+ 		lt_ladder_reset(&lk.lad, in->now_s, false, true);
++		if (lk.lad.lvl != was) {
++			ev_log(EVT_LVL, was, lk.lad.lvl, rp.n_levels, rp.n);
++		}
++	}
++	/* 0.11.2: the level step (a probe starting, back round) is planned on a copy and applied only when
++	 * copy 0 goes on air (ladder_commit): a hello, a routed copy or a refused send changes nothing */
++	lt_link_state_t tmp = lk;
++
++	rp.lad_base = lk.lad;
++	rp.lvl = lt_level_next(&tmp, in->now_s, mode, rp.n_levels);
++	rp.lad_plan = tmp.lad;
++}
++
++static void ladder_commit(void)
++{
++	const lt_ladder_t *a = &lk.lad, *b = &rp.lad_base; /* field by field: struct padding is not copied */
++	if (a->lvl != b->lvl || a->quiet != b->quiet || a->proven != b->proven || a->miss != b->miss ||
++	    a->from0 != b->from0 || a->rounds != b->rounds || a->probe != b->probe || a->back != b->back ||
++	    a->probe_bk != b->probe_bk || a->widened_at_s != b->widened_at_s) {
++		return; /* the ladder moved since the plan (an answer came): it stands */
+ 	}
+ 	uint8_t was = lk.lad.lvl;
+ 
+-	rp.lvl = lt_level_next(&lk, in->now_s, mode, rp.n_levels);
++	lk.lad = rp.lad_plan;
++	if (lk.lad.lvl != was) {
++		ev_log(EVT_LVL, was, lk.lad.lvl, rp.n_levels, rp.n);
++	}
++}
++
++static uint8_t ack_rank(const lt_ack_t *a)
++{
++	return !a->routed ? 3 : a->count <= LT_PATH_MAX ? 2 : 1;
++}
++
++/* An ACK or a command for report n while its window is open. It proves the level of copy 0 only when
++ * copy 0 is the one copy that can have earned it: not when copy 10 was on air too, nor when it may answer
++ * copy 11 (a command, or a routed ACK along copy 11's path). Then the report got through and nothing is
++ * proven (0.11.2: a late answer must not prove a scope that did not deliver). */
++static void ladder_answer(bool maybe_c11)
++{
++	if (!rp.on || !rp.flood_sent) {
++		return;
++	}
++	uint8_t was = lk.lad.lvl;
++
++	if (rp.wide_on_air || maybe_c11) {
++		lt_ladder_delivered(&lk.lad);
++	} else {
++		lt_ladder_evidence(&lk.lad, rp.lvl, uptime_s());
++	}
+ 	if (lk.lad.lvl != was) {
+ 		ev_log(EVT_LVL, was, lk.lad.lvl, rp.n_levels, rp.n);
+ 	}
+@@ -3188,7 +3369,7 @@ static void report_decide(void)
+ 		rp.extras = false;
+ 		return;
+ 	}
+-	LOG_INF("n=%u not confirmed in %u ms: flood at level %u", rp.n, rp.o.decide_ms, rp.lvl);
++	LOG_INF("n=%u not confirmed in %u ms: flood at level %u", rp.n, radio_scaled_ms(rp.o.decide_ms), rp.lvl);
+ 	txq_reset();
+ 	queue_flood(LT_J_HOME, rp.lvl);
+ 	queue_extras(RT_FLOOD);
+@@ -3215,8 +3396,11 @@ static void report_wide(void)
+ 	rp.wide_armed = false;
+ 	rp.in.now_s = uptime_s();
+ 	bool evidence = rp.acked || rp.cmd;
++	if (evidence) {
++		return; /* the answer already moved the ladder (ladder_answer) */
++	}
+ 	uint8_t was = lk.lad.lvl;
+-	int w = lt_link_on_flood_result(&lk, &rp.in, rp.n_levels, evidence, evidence || rp.rep_heard, &rp.o);
++	int w = lt_link_on_flood_result(&lk, &rp.in, rp.n_levels, false, rp.rep_heard, &rp.o);
+ 
+ 	if (lk.lad.lvl != was) {
+ 		ev_log(EVT_LVL, was, lk.lad.lvl, rp.n_levels, rp.n);
+@@ -3502,6 +3686,25 @@ static void start_report(void)
+ 		gps_wait = true;
+ 		fl_gps_ms = k_uptime_get();
+ 		fl_gps(FLG_START, to);
++		/* 0.11.2: an early end when no satellite is heard (nosat_check), in IDLE only: never in TRACK or
++		 * LOST, on a forced report (ping, console, a mode's first report), after a failed check (moved
++		 * without GPS), on the first fix after boot, in the first search of a new mode (a quick command answer without a search
++		 * does not use that up), when the last search had a fix, right after a search that ended
++		 * early (no two short ones in a row), or when the last full search began 24 h ago or more. */
++		bool new_mode = nosat_mode != (uint8_t)mode;
++
++		nosat_mode = (uint8_t)mode;
++		bool can_cut = CONFIG_LIBRETAG_NOSAT_ABORT_SEC > 0 && !first_fix_pending && mode == LT_MODE_IDLE &&
++			       !wake_forced && !check_failed_now && !new_mode && !(ev_next & LT_EV_MODE) && !nosat_prev_fix && !nosat_prev_short &&
++			       nosat_full_ms && fl_gps_ms - nosat_full_ms < NOSAT_FULL_EVERY_MS;
++
++		nosat_from_ms = can_cut ? fl_gps_ms : 0;
++		if (!can_cut) {
++			nosat_full_ms = fl_gps_ms;
++		}
++		nosat_prev_short = false;
++		nosat_prev_fix = false;
++		gps_sky_mark();
+ 		LOG_INF("waiting up to %u s for a fix", to);
+ 		/* Indoors last time: ask the repeaters around while the GPS searches. One 8-byte zero-hop
+ 		 * packet; answers come within seconds. 0.10.0: only when FAR or ROUTED (a NEAR tag sends
+@@ -3578,6 +3781,7 @@ static void gps_fix_cb(double lat, double lon, int64_t utc)
+ 	fix_time = utc > 0 ? (uint32_t)utc : now_unix();
+ 	fl_gps(FLG_FIX, 0);
+ 	first_fix_pending = false;
++	nosat_prev_fix = true;
+ 	if (fix_time) {
+ 		/* the next report without a fix carries this (with its GPS time) */
+ 		cfg.last_fix_time = fix_time;
+@@ -3840,8 +4044,16 @@ static void take_command(const lt_command_t *c, bool direct, bool retry, uint16_
+ 	lc.ms = (uint32_t)(k_uptime_get() - (check_rx ? check_rx_ms : listen_start_ms ? listen_start_ms : wake_start_ms));
+ 	LOG_INF("command op=%u seq=%u at %s%u, %s%s%s", c->op, c->seq, k ? "slot " : "the window of n=", k ? k : n_report,
+ 		ble ? "bluetooth" : direct ? "direct" : "flood", retry ? ", data type 0xFF6C" : "", dup ? ", repeat" : "");
+-	if (rp.on) {
+-		rp.cmd = true; /* evidence that the level works; it changes no link state */
++	if (!ble) {
++		/* 0.11.2: a command over the mesh is an answer. It is applied to the ladder here: the answer below
++		 * (look_now, quick_answer) closes the report window, so the copy 10 check never runs for it. It
++		 * proves copy 0's level only when no other copy can have earned it (ladder_answer). */
++		if (rp.on && k == 0) {
++			rp.cmd = true;
++			ladder_answer(rp.routed_sent); /* a command can answer copy 11 as well */
++		} else {
++			lt_ladder_delivered(&lk.lad); /* a command at a check slot: the mesh reaches the tag */
++		}
+ 	}
+ 	check_cmd = k != 0;
+ 	apply_command(c);
+@@ -3875,12 +4087,15 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 		return true; /* a routed ACK is taken only from the last hop of its path */
+ 	}
+ 	bool win = k == 0 && rp.on && rp.n == n_report;
+-	if (win && rp.acked && (!rp.ack_routed || a.routed)) {
+-		return true; /* PROTOCOL.md 3.3: a second ACK of equal or lower rank in the same window changes nothing */
++	if (win && rp.acked && ack_rank(&a) <= rp.ack_rank) {
++		return true; /* PROTOCOL.md 3.3: a second ACK of equal or lower rank in the same window changes nothing
++		              * (0.11.2: near > routed with a path > routed evidence only, over 3 repeaters) */
+ 	}
+-	if (!win && check_acked && (!check_ack_routed || a.routed)) {
++	if (!win && check_acked && ack_rank(&a) <= check_ack_rank) {
+ 		return true; /* same rank rule on a timed check slot */
+ 	}
++	bool along_c11 = a.routed && rp.routed_sent && a.count == rp.c11_n && a.hash_size == rp.c11_hs &&
++			 !memcmp(a.path, rp.c11_path, (size_t)a.count * a.hash_size);
+ 	lt_link_in_t in = win ? rp.in : link_in(last_sent.has_fix, last_sent.lat_e7, last_sent.lon_e7, false);
+ 	uint8_t was = lk.link;
+ 
+@@ -3889,15 +4104,8 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	if (!lt_link_on_ack(&lk, &in, &a, near_taken)) {
+ 		return true;
+ 	}
+-	if (win && a.routed && rp.flood_sent && !rp.wide_sent && lk.lad.lvl != rp.lvl) {
+-		/* a routed ACK for copy 0 arrived after report_wide() wrapped/widened without sending copy 10:
+-		 * restore copy 0's level, which is the one that actually reached the bridge */
+-		uint8_t was_lvl = lk.lad.lvl;
+-
+-		lk.lad.lvl = rp.lvl;
+-		lk.lad.widened = rp.lvl > 0;
+-		lk.lad.widened_at_s = rp.lvl > 0 ? in.now_s : 0;
+-		ev_log(EVT_LVL, was_lvl, lk.lad.lvl, rp.n_levels, rp.n);
++	if (win && a.routed) {
++		ladder_answer(along_c11);
+ 	}
+ 	ev_link_changed(was);
+ 	LOG_INF("%s ACK for n=%u k=%u hold %u%s%s", a.routed ? "routed" : "near", n_report, k, a.hold,
+@@ -3921,11 +4129,13 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	if (!win) {
+ 		check_acked = true;
+ 		check_ack_routed = a.routed;
++		check_ack_rank = ack_rank(&a);
+ 		check_more = a.more; /* MORE: a command follows, the slot's window stays open */
+ 		return true;
+ 	}
+ 	rp.acked = true;
+ 	rp.ack_routed = a.routed;
++	rp.ack_rank = ack_rank(&a);
+ 	rp.ack_more = a.more;
+ 	rp.ack_k = k;
+ 	rp.ack_ms = rp.first_sent ? (uint32_t)(k_uptime_get() - rp.t_first) : 0;
+@@ -3946,7 +4156,7 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	if (rp.extras || rp.wifi_pkt) {
+ 		/* LOST packets by the route the ACK came */
+ 		txq_reset();
+-		queue_extras(a.routed ? RT_PATH : RT_NEAR);
++		queue_extras(a.routed && lk.path_n ? RT_PATH : a.routed ? RT_FLOOD : RT_NEAR); /* 3 hops: no path */
+ 		if (txq_n) {
+ 			txq_send();
+ 		}
+@@ -5321,7 +5531,7 @@ static void ble_cmd_done(void)
+ 	}
+ 	/* 0.10.0: the route of their report (the answer) when it was ACKed, else a flood */
+ 	for (int i = 0; i < txq_n; i++) {
+-		txq_rt[i] = rp.on && rp.acked ? (rp.ack_routed ? RT_PATH : RT_NEAR) : RT_FLOOD;
++		txq_rt[i] = rp.on && rp.acked ? (rp.ack_routed ? (lk.path_n ? RT_PATH : RT_FLOOD) : RT_NEAR) : RT_FLOOD;
+ 		txq_lvl[i] = rp.lvl;
+ 	}
+ 	txq_no_listen = !rp.on;
+@@ -6873,6 +7083,31 @@ static void fl_check(void)
+ 
+ /* ---- 0.10.0: phase deadlines in the main loop (SPEC 3.2): past one the phase ends the normal way
+  * with a `stall` event, no reset (the watchdog stays the last resort) ---- */
++/* 0.11.2: deep indoors the module hears no satellite at all; after CONFIG_LIBRETAG_NOSAT_ABORT_SEC the
++ * search ends as a no-fix instead of running the full fix timeout, but only on fresh negative evidence
++ * from this search: GSV lists since it began, the last one under NOSAT_FRESH_MS old, none with a
++ * satellite with an SNR. One look per search; otherwise it runs full (and counts as the full one). */
++static void nosat_check(void)
++{
++	if (!nosat_from_ms || phase != PH_WAIT_FIX || !gps_wait || search_suspended || mode != LT_MODE_IDLE) {
++		return;
++	}
++	int64_t from = nosat_from_ms;
++
++	if (k_uptime_get() - from < (int64_t)CONFIG_LIBRETAG_NOSAT_ABORT_SEC * 1000) {
++		return;
++	}
++	nosat_from_ms = 0;
++	if (gps_sky_since_mark(NOSAT_FRESH_MS) != 0) {
++		nosat_full_ms = from; /* a satellite heard, or no evidence: this search runs full */
++		return;
++	}
++	nosat_prev_short = true;
++	LOG_INF("no satellite in %u s: search over", (unsigned)CONFIG_LIBRETAG_NOSAT_ABORT_SEC);
++	k_timer_stop(&fix_timer);
++	k_event_post(&events, EV_FIX_TIMEOUT);
++}
++
+ static void phase_deadline(void)
+ {
+ 	int64_t now = k_uptime_get();
+@@ -7027,9 +7262,7 @@ static bool scope_start(void)
+ 		return false;
+ 	}
+ 	memset(&st, 0, sizeof(st));
+-	const char *macro = NULL;
+-	const char *narrow = narrow_scope(&macro);
+-	st.n = (uint8_t)lt_levels(narrow, macro, cfg.scope[0] ? cfg.scope : NULL, false, st.lv);
++	st.n = levels_fill(st.lv);
+ 	st.on = true;
+ 	scope_send();
+ 	return true;
+@@ -9034,6 +9267,7 @@ int main(void)
+ 			report_decide();
+ 		}
+ 		if (ev & EV_PHASE) {
++			nosat_check();
+ 			phase_deadline();
+ 		}
+ 		if (ev & EV_SCOPE) {
+@@ -9064,6 +9298,9 @@ int main(void)
+ 		}
+ 		if ((ev & EV_LISTEN_END) && phase == PH_LISTEN) {
+ 			report_listen_end();
++		} else if ((ev & EV_LISTEN_END) && phase == PH_TX && listen_start_ms) {
++			/* 0.11.2: the window ran out while a later batch was on air: look again after it */
++			k_timer_start(&listen_timer, K_MSEC(1000), K_NO_WAIT);
+ 		}
+ 		if (ev & EV_SCAN_END) {
+ 			scan_end();

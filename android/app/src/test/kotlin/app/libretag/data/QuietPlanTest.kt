@@ -349,17 +349,146 @@ class QuietPlanTest {
     // ---------------------------------------------------------------- silence by link (4.4, 9.3)
 
     @Test fun linkFromTheLastCopy() {
-        assertEquals(QuietPlan.Link.NEAR_BRIDGE, QuietPlan.link(tag(pos(5, 0, j = 9))))
+        // without a note in the window: the tag's own reported link (a FAR tag sends its hello too)
+        assertEquals(QuietPlan.Link.NEAR_BRIDGE, QuietPlan.link(tag(pos(5, 0, j = 9).copy(link = LibreTag.LINK_NEAR))))
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(5, 0, j = 9).copy(link = LibreTag.LINK_FAR))))
+        assertEquals(QuietPlan.Link.ROUTED, QuietPlan.link(tag(pos(5, 0, j = 9).copy(link = LibreTag.LINK_ROUTED))))
         assertEquals(QuietPlan.Link.NEAR_NODE, QuietPlan.link(tag(pos(5, 0, j = 9, via = "mesh", nodeDirect = true))))
         assertEquals(QuietPlan.Link.ROUTED, QuietPlan.link(tag(pos(5, 0, j = 11))))
         assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(5, 0, j = 0))))
-        assertEquals(QuietPlan.Link.NEAR_BRIDGE, QuietPlan.link(tag(pos(5, 0, j = 0), ack = AckRec(5, now, 4, "both", "nostr"))))
+        // a live ACK the app published is no evidence until a bridge says it sent it
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(5, 0, j = 0), ack = AckRec(5, now, 4, "both", "nostr"))))
         assertEquals(QuietPlan.Link.UNKNOWN, QuietPlan.link(tag(pos(5, 0, j = -1))))
+        // F8: a flood answered only by a routed ACK over 3 repeaters is evidence only: the tag stored no path, stays FAR
+        val far3 = AckRec(5, now, 4, "both", "nostr", noteAt = now + 500, noteHops = 3)
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(5, 0, j = 0), ack = far3)))
+        // a routed ACK over 1 or 2 repeaters left a path on the tag: ROUTED; a near one: NEAR
+        assertEquals(QuietPlan.Link.ROUTED, QuietPlan.link(tag(pos(5, 0, j = 0), ack = far3.copy(noteHops = 2))))
+        assertEquals(QuietPlan.Link.NEAR_BRIDGE, QuietPlan.link(tag(pos(5, 0, j = 0), ack = far3.copy(noteHops = 0))))
+        // finding 11: an unACKed copy 9 of a FAR tag after a 3-hop note for the previous report is not NEAR
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(4, 600_000, j = 0), pos(5, 0, j = 9).copy(link = LibreTag.LINK_FAR),
+            ack = far3.copy(n = 4))))
+        // a note whose hops was malformed (noteHops null) says nothing about the path: the tag's link
+        val noted = AckRec(5, now, 4, "both", "nostr", noteAt = now + 500)
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(tag(pos(5, 0, j = 0), ack = noted)))
+    }
+
+    @Test fun ackNoteHopsAndEvidenceOnly() {
+        fun note(vararg t: Pair<String, String>) = listOf(listOf("y", "00".repeat(4))) + t.map { listOf(it.first, it.second) }
+        assertEquals(0, QuietPlan.ackNoteHops("1", note("ack" to "1")))
+        assertEquals(3, QuietPlan.ackNoteHops("2", note("ack" to "2", "hops" to "3")))
+        assertEquals(2, QuietPlan.ackNoteHops("2", note("ack" to "2", "hops" to "2", "via" to "a1b2c3d4")))
+        // an older bridge's routed note (no hops): today's behaviour, a path the tag stored
+        assertEquals(1, QuietPlan.ackNoteHops("2", note("ack" to "2", "via" to "a1b2c3d4")))
+        // present but malformed or out of range: null, the note is ignored for the path
+        assertNull(QuietPlan.ackNoteHops("2", note("ack" to "2", "hops" to "9")))
+        assertNull(QuietPlan.ackNoteHops("2", note("ack" to "2", "hops" to "x")))
+        assertNull(QuietPlan.ackNoteHops("2", note("ack" to "2", "hops" to "0")))
+        assertNull(QuietPlan.ackNoteHops("2", listOf(listOf("ack", "2"), listOf("hops"))))
+        assertTrue(QuietPlan.ackNoteStoresPath(2))
+        assertFalse(QuietPlan.ackNoteStoresPath(3))
+
+        fun on(a: AckRec?, e: String?, keyN: Long, hops: Int?, timed: Boolean = false, form: String = "2", via: String? = null, by: String = "B") =
+            QuietPlan.applyAckNote(a, e, keyN, timed, now + 500, form, hops, via, by)
+        val sent = AckRec(10, now, 4, "both", "nostr", eventId = "e1", entryIds = listOf("e1"))
+        val first = on(sent, "e1", 10, 3, via = "a1b2c3d4").ack!!
+        assertEquals(now + 500, first.noteAt)
+        assertEquals("e1", first.settledBy)
+        assertTrue(QuietPlan.evidenceOnly(first))
+        // a 3-hop note gives no route
+        assertNull(on(sent, "e1", 10, 3, via = "a1b2c3d4").route)
+        // a near ACK from another bridge for the same report: the tag heard it zero-hop
+        val second = on(first, "e1", 10, 0, form = "1").ack!!
+        assertEquals(now + 500, second.noteAt)
+        assertEquals(0, second.noteHops)
+        assertFalse(QuietPlan.evidenceOnly(second))
+        // a note for another entry (another report) changes nothing
+        val other = on(first, "e9", 9, 0, form = "1")
+        assertFalse(other.matched)
+        assertEquals(first, other.ack)
+        assertFalse(QuietPlan.evidenceOnly(sent))
+        assertNull(on(null, "e1", 10, 0).ack)
+        // a malformed hops: the note settles the ACK but says nothing about the path
+        val bad = on(sent, "e1", 10, null, via = "a1b2c3d4")
+        assertTrue(bad.matched)
+        assertEquals(now + 500, bad.ack!!.noteAt)
+        assertNull(bad.ack!!.noteHops)
+        assertNull(bad.route)
+    }
+
+    @Test fun ackNoteMatchingByEntryAndWindow() {
+        val live = AckRec(11, now, 4, "both", "nostr", eventId = "L", entryIds = listOf("L"))
+        // finding 11: a late timed note for report 10's timed entry must not alter the newer live record of 11
+        assertFalse(QuietPlan.ackNoteMatches(live, "T10", keyN = 9, timedNote = true))
+        val r = QuietPlan.applyAckNote(live, "T10", 9, true, now + 500, "1", 0, null, "B")
+        assertFalse(r.matched)
+        assertEquals(live, r.ack)
+        // a timed note without e matches nothing; a live one without e only by the counter
+        assertFalse(QuietPlan.ackNoteMatches(live, null, keyN = 11, timedNote = true))
+        assertTrue(QuietPlan.ackNoteMatches(live, null, keyN = 11, timedNote = false))
+        assertFalse(QuietPlan.ackNoteMatches(live, null, keyN = 10, timedNote = false))
+        // a timed note for one of the record's own timed entries does match
+        val timed = AckRec(11, now, 4, "near", "nostr", timed = true, entryIds = listOf("T1", "T2"))
+        assertTrue(QuietPlan.ackNoteMatches(timed, "T2", keyN = 8, timedNote = true))
+    }
+
+    @Test fun routedBridgeAndViaAsAPair() {
+        val sent = AckRec(10, now, 4, "both", "nostr", eventId = "e1", entryIds = listOf("e1", "e2"))
+        // bridge A answers over 1 hop with its via: the pair (A, viaA)
+        val a = QuietPlan.applyAckNote(sent, "e1", 10, false, now + 500, "2", 1, "aaaa1111", "A")
+        assertEquals("A" to "aaaa1111", a.route)
+        // a delayed 2-hop note from B for the same report: more hops, the pair stays A's
+        val b = QuietPlan.applyAckNote(a.ack, "e2", 10, false, now + 900, "2", 2, "bbbb2222", "B")
+        assertTrue(b.matched)
+        assertNull(b.route)
+        assertEquals(1, b.ack!!.noteHops)
+        // a routed note without via: no pair at all (its bridge is not combined with another note's via)
+        assertNull(QuietPlan.applyAckNote(sent, "e1", 10, false, now + 500, "2", 1, null, "A").route)
+        // a note for an entry of another report: no pair
+        assertNull(QuietPlan.applyAckNote(sent, "zz", 10, false, now + 500, "2", 1, "cccc3333", "C").route)
+    }
+
+    @Test fun siblingAcks() {
+        // finding 1: copy 0 ACKed live (x0), then copy 10 arrives with another x: a second entry
+        val x0 = "00000000"; val x10 = "10101010"
+        val first = QuietPlan.recordLiveAck(null, AckRec(7, now, 4, "both", "nostr", eventId = "e0",
+            tries = listOf(AckTry(x0, "both", "e0")), entryIds = listOf("e0")))
+        assertTrue(QuietPlan.siblingAckAllowed(first, 7, x10, "both"))
+        // the same copy in the same form again: no
+        assertFalse(QuietPlan.siblingAckAllowed(first, 7, x0, "both"))
+        // the same x in another form is another attempt
+        assertTrue(QuietPlan.siblingAckAllowed(first, 7, x0, "near"))
+        val second = QuietPlan.recordLiveAck(first, AckRec(7, now + 12_000, 4, "both", "nostr", eventId = "e10",
+            tries = listOf(AckTry(x10, "both", "e10")), entryIds = listOf("e10")))
+        assertEquals(listOf("e0", "e10"), second.entryIds)
+        assertEquals(2, second.tries.size)
+        assertEquals("e10", second.eventId)
+        // a note for either entry settles n: no third entry (copy 9 or copy 1 arriving later)
+        val noted = QuietPlan.applyAckNote(second, "e0", 7, false, now + 13_000, "2", 3, null, "A").ack!!
+        assertEquals("e0", noted.settledBy)
+        assertFalse(QuietPlan.siblingAckAllowed(noted, 7, "09090909", "near"))
+        assertFalse(QuietPlan.siblingAckAllowed(noted, 7, "01010101", "both"))
+        // a new report starts over
+        assertTrue(QuietPlan.siblingAckAllowed(noted, 8, x0, "both"))
+        // a timed record without a note does not block a live sibling
+        val timed = QuietPlan.recordTimedAck(first, AckRec(7, now, 4, "both", "nostr", timed = true), listOf("t1"))
+        assertFalse(timed.timed)   // the live record stays, the timed ids join it
+        assertEquals(listOf("e0", "t1"), timed.entryIds)
+        assertTrue(QuietPlan.siblingAckAllowed(timed, 7, x10, "both"))
+        val onlyTimed = QuietPlan.recordTimedAck(null, AckRec(7, now, 4, "both", "nostr", timed = true), listOf("t1"))
+        assertTrue(QuietPlan.siblingAckAllowed(onlyTimed, 7, x10, "both"))
+    }
+
+    @Test fun ackClaimIsNoCommandClaim() {
+        assertTrue(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("hops", "2"), listOf("a", "1"))))
+        assertFalse(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("hops", "2"))))
+        assertFalse(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("a"))))
     }
 
     @Test fun nearTagWaitsForHold() {
         // a hello 4 h ago, ACKed: hold 12 h, period 3 h -> silent only after t_ack + 12 h + 3 h + 30 min
-        val p = pos(5, 4 * h, j = 9)
+        // a NEAR tag's hello (LT3 link NEAR; a FAR tag's hello is no sign of a hold, see linkFromTheLastCopy)
+        val p = pos(5, 4 * h, j = 9).copy(link = LibreTag.LINK_NEAR)
         val t = tag(p, ack = AckRec(5, now - 4 * h, 4, "near", "nostr"))
         val base = now - h // the plain schedule would say silent an hour ago
         assertEquals(now - 4 * h + 15 * h + 30 * min, QuietPlan.silentDeadline(t, base, now))
@@ -420,9 +549,16 @@ class QuietPlanTest {
         assertFalse(QuietPlan.noAnswers(tag(pos(5, 0)).copy(acksNoNote = 1)))
         // floods from the same place after an ACK: the downlink is broken
         val r = (6..8).map { pos(it.toLong(), (9 - it) * h, j = 0) }
-        assertTrue(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = AckRec(8, now - h, 4, "both", "nostr"))))
+        assertTrue(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = AckRec(8, now - h, 4, "both", "nostr", noteAt = now - h + 3000))))
+        // the note is still on its way: no warning yet (a missing note is the acksNoNote case)
+        assertFalse(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = AckRec(8, now - h, 4, "both", "nostr"))))
         assertFalse(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = AckRec(5, now - 5 * h, 4, "near", "nostr"))))
         assertFalse(QuietPlan.noAnswers(tag(*r.toTypedArray())))
+        // F8: a standing tag 3 hops away, answered by a routed ACK every time, keeps flooding from one place by design
+        val ack3 = AckRec(8, now - h, 4, "both", "nostr", noteAt = now - h + 3000, noteHops = 3)
+        assertFalse(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = ack3)))
+        // answered over 1 or 2 hops (or by an older bridge) and still flooding: the ACKs do not reach it
+        assertTrue(QuietPlan.noAnswers(tag(*r.toTypedArray(), ack = ack3.copy(noteHops = 2))))
         assertFalse(QuietPlan.noAnswers(tag(pos(5, 0)).copy(acksNoNote = 3, sharedBy = "x", sharedControl = false)))
     }
 
@@ -433,12 +569,11 @@ class QuietPlanTest {
         val recorded = QuietPlan.recordLiveAck(prev, sent)
         assertEquals(10L, recorded.n)
         assertNull(recorded.noteAt)
-        assertTrue(QuietPlan.ackNoteApplies(recorded, keyN = 10, timedNote = false))
-        assertFalse(QuietPlan.ackNoteApplies(recorded, keyN = 9, timedNote = false))
-        assertTrue(QuietPlan.ackNoteApplies(recorded, keyN = 9, timedNote = true))
+        assertTrue(QuietPlan.ackNoteMatches(recorded, null, keyN = 10, timedNote = false))
+        assertFalse(QuietPlan.ackNoteMatches(recorded, null, keyN = 9, timedNote = false))
+        assertFalse(QuietPlan.ackNoteMatches(recorded, null, keyN = 9, timedNote = true))
 
         val noted = recorded.copy(noteAt = now + 80)
-        assertFalse(QuietPlan.ackNoteApplies(noted, keyN = 10, timedNote = false))
         // a second sighting or rollback when a note already arrived must keep noteAt
         assertEquals(noted, QuietPlan.recordLiveAck(noted, sent.copy(at = now + 200)))
         assertEquals(noted, QuietPlan.rollbackLiveAck(noted, sent, prev))

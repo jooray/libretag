@@ -109,3 +109,72 @@ export function moreRepublish(set, t, nowS) {
   if (!set || set.plan.live || set.plan.more || !t?.pending || t.lastN !== set.plan.n || !(set.lastAt > nowS + 2)) return null;
   return { ...set.plan, more: true };
 }
+
+/**
+ * A kind 24244 claim for a routed ACK (PROTOCOL.md 4.1, 4.3) carries ["a", "1"] like the ACK entries. Its y is a report
+ * copy's x, which the command entries for that report name too: it never means "command sent".
+ */
+export function isAckClaim(ev) {
+  return (ev?.tags ?? []).some((x) => x[0] === 'a' && x[1] === '1');
+}
+
+/**
+ * Sibling ACKs (finding 1): may this app publish a live ACK entry for copy `x` of report `n` in `form`? Positions and
+ * notifications go by n, live ACK attempts by (n, x, form): a copy of an n already ACKed gets its own entry (a live
+ * entry names one copy's x, a bridge that heard only a sibling cannot use it) while no "ack sent" note has settled
+ * one of n's entries; once one did, no more.
+ */
+export function siblingAckAllowed(lastAck, n, x, form) {
+  if (!lastAck || lastAck.n !== n) return true;
+  if (lastAck.noteAt != null || lastAck.settledBy) return false;
+  const tries = lastAck.tries ?? (lastAck.x ? [{ x: lastAck.x, form: lastAck.form }] : []);
+  return !tries.some((t) => t.x === x && t.form === form);
+}
+
+/** The entry ids of an ACK record (live and timed entries of its report). */
+export function ackIds(lastAck) {
+  return lastAck ? [...new Set([...(lastAck.ids ?? []), ...(lastAck.eventId ? [lastAck.eventId] : [])])] : [];
+}
+
+/**
+ * The record after ACK entries `ids` of `plan` were published: for the same report the attempts and ids add up and
+ * a note already recorded stays; a new report starts a new record.
+ */
+export function recordAck(lastAck, plan, ids, now) {
+  const fresh = { n: plan.n, at: now, hold: plan.hold, form: plan.form, live: plan.live, keepAnchor: !!plan.keepAnchor,
+    eventId: ids[0] ?? '', x: plan.x ?? null, ids: [...ids], tries: plan.live && plan.x ? [{ x: plan.x, form: plan.form, id: ids[0] ?? '' }] : [] };
+  if (!lastAck || lastAck.n !== plan.n) return fresh;
+  const merged = { ids: [...new Set([...ackIds(lastAck), ...ids])],
+    tries: [...(lastAck.tries ?? (lastAck.x ? [{ x: lastAck.x, form: lastAck.form, id: lastAck.eventId ?? '' }] : [])), ...fresh.tries] };
+  // a live record (or one a note settled) stays; timed entries only add their ids
+  if (lastAck.noteAt != null || !plan.live) return { ...lastAck, ...merged };
+  return { ...fresh, ...merged, noteAt: lastAck.noteAt, settledBy: lastAck.settledBy };
+}
+
+/**
+ * An "ack sent" note (kind 24244 with ["ack"]) for one of this app's own entries, matched by its ["e"] to the record
+ * (so to its report window, never by the counter alone): the first one sets noteAt and settledBy. Returns the new
+ * record, or null when the note does not belong to `lastAck`.
+ */
+export function ackNoteSettles(lastAck, ev) {
+  const e = (ev?.tags ?? []).find((x) => x[0] === 'e')?.[1];
+  if (!lastAck || !e || !ackIds(lastAck).includes(e)) return null;
+  if (lastAck.noteAt != null) return lastAck;
+  return { ...lastAck, noteAt: (ev.created_at ?? 0) * 1000, settledBy: e };
+}
+
+/**
+ * The live ACK plan for a second copy (copy `j`, tag `x`) of the newest report `n`, or null: only while
+ * siblingAckAllowed, only live (a late copy has the timed entries of the first, which name every copy), never copy 11.
+ * A sibling carries the KEEP_ANCHOR choice of the first entry of n, so whichever copy's ACK lands, the tag does the same.
+ */
+export function siblingAckPlan(t, n, j, x, receivedAt, r, now) {
+  if (!x || j == null || j === J_ROUTED || ![0, 1, 9, 10].includes(j)) return null;
+  if (!siblingAckAllowed(t.lastAck, n, x, formFor(j))) return null;
+  const base = [...(t.positions ?? [])].reverse().find((p) => p.n === n) ?? {};
+  if (base.approxUntil != null) return null;
+  const plan = ackPlan(t, { ...(r ?? {}), ...base, n, j, x, receivedAt }, now);
+  if (!plan?.live) return null;
+  const prev = t.lastAck?.n === n ? t.lastAck : null;
+  return prev ? { ...plan, keepAnchor: !!prev.keepAnchor } : plan;
+}

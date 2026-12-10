@@ -341,7 +341,8 @@ static void test_tables(void)
 	s.lad.lvl = 2;
 	s.lad.widened = true;
 	s.lad.widened_at_s = 0;
-	CHECK(lt_level_next(&s, 10, LT_MODE_IDLE, 3) == 2, "unscoped allowed once");
+	CHECK(lt_level_next(&s, 10, LT_MODE_IDLE, 3) == 0 && s.lad.lvl == 0, "a saved top level: copy 0 never unscoped, back round");
+	s.lad.lvl = 2;
 	s.unscoped_ok = true;
 	s.last_unscoped_s = 5;
 	CHECK(lt_level_next(&s, 10, LT_MODE_TRACK, 3) == 0 && s.lad.lvl == 0,
@@ -349,7 +350,27 @@ static void test_tables(void)
 	s.lad.lvl = 1;
 	s.lad.widened = true;
 	s.lad.widened_at_s = 10;
-	CHECK(lt_level_next(&s, 86400 + 11, LT_MODE_IDLE, 3) == 0, "24 h after widening: back to the narrowest");
+	CHECK(lt_level_next(&s, 86400 + 11, LT_MODE_IDLE, 3) == 1, "24 h after widening, unproven: the climb goes on");
+	s.lad.proven = true;
+	CHECK(lt_level_next(&s, 86400 + 11, LT_MODE_IDLE, 3) == 0 && s.lad.probe && s.lad.back == 1,
+	      "24 h after a proven wider level: a probe one level narrower");
+
+	/* review F1: a standing tag flooding once a day (heartbeat, no-fix backoff) with a bridge only on the
+	 * country level of four still reaches it and stays there */
+	lt_link_init(&s);
+	memset(&o, 0, sizeof(o));
+	{
+		uint32_t t = 1000;
+		unsigned got = 0;
+		for (int d = 0; d < 12; d++, t += 86412) {
+			in = in_at(t, false, 0, 0);
+			uint8_t l = lt_level_next(&s, t, LT_MODE_IDLE, 4);
+			bool ev = l == 2;
+			int w = lt_link_on_flood_result(&s, &in, 4, ev, ev, &o);
+			if (ev || w == 2) got++;
+		}
+		CHECK(got >= 9 && s.lad.lvl == 2 && s.lad.proven, "F1: daily floods reach the country level: %u of 12", got);
+	}
 
 	/* 0.11.1: only an ACK or a command is evidence; the ladder cycles through the scoped levels */
 	lt_link_init(&s);
@@ -359,13 +380,12 @@ static void test_tables(void)
 	o.important = true;
 	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 1 && s.lad.lvl == 1, "no ACK: copy 10 at the macro-region");
 	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 2 && s.lad.lvl == 2, "no ACK: copy 10 at the country");
-	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 3 && s.unscoped_ok && s.last_unscoped_s == 1000,
-	      "no ACK: unscoped copy 10, counted for the 24 h rule");
-	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == -1 && s.lad.lvl == 0, "past unscoped: back round, no copy 10");
+	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == 3 && s.lad.lvl == 0 && s.unscoped_ok &&
+	      s.last_unscoped_s == 1000, "no ACK: unscoped only as copy 10, counted for the day, then back round");
 	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
 	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
 	CHECK(lt_link_on_flood_result(&s, &in, 4, false, false, &o) == -1 && s.lad.lvl == 0,
-	      "unscoped used within 24 h: from the country straight back round");
+	      "unscoped used within the day: from the country straight back round, no copy 10");
 	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
 	lt_link_on_flood_result(&s, &in, 4, false, false, &o);
 	CHECK(s.lad.lvl == 2, "at the country");
@@ -594,10 +614,72 @@ static void test_scenarios(void)
 	CHECK(c.floods == 3 && s.link == LT_LINK_FAR, "far standing 3 days: %u floods (3)", c.floods);
 }
 
+static void test_quiet_ladder(void)
+{
+	/* 0.11.2: a whole cycle unanswered makes the ladder quiet: no copy 10 except in LOST; evidence ends it */
+	lt_link_state_t s;
+	lt_link_out_t o;
+	lt_link_in_t in = in_at(1000, true, HOME_LAT, HOME_LON);
+
+	memset(&s, 0, sizeof(s));
+	memset(&o, 0, sizeof(o));
+	s.lad.from0 = true; /* a climb from the narrowest level, the second unanswered round in a row */
+	s.lad.rounds = 1;
+	o.important = true;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) == 1, "quiet: copy 10 at 1");
+	in.now_s = 2000;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) == 2 && s.lad.lvl == 0 && s.lad.quiet,
+	      "quiet: the unscoped copy 10 ends the second unanswered round: back round, quiet");
+	in.now_s = 4000;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) < 0 && s.lad.lvl == 1 && s.lad.quiet,
+	      "quiet: steps without copy 10");
+	in.now_s = 5000;
+	in.mode = LT_MODE_LOST;
+	s.lad.lvl = 0;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) == 1, "quiet: LOST still sends copy 10");
+	in.mode = LT_MODE_IDLE;
+	in.now_s = 6000;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, true, true, &o) < 0 && !s.lad.quiet && s.lad.lvl == 1,
+	      "quiet: evidence ends it, the level stays");
+	/* a proven level survives one lost ACK (no copy 10), the second miss in a row widens */
+	in.now_s = 7000;
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) < 0 && s.lad.lvl == 1 && s.lad.miss == 1,
+	      "proven: one miss stays, no copy 10");
+	in.now_s = 8000; /* unscoped went out at 2000: not again within 24 h, so back round */
+	CHECK(lt_link_on_flood_result(&s, &in, 3, false, false, &o) < 0 && s.lad.lvl == 0 && !s.lad.proven &&
+	      !s.lad.quiet && s.lad.from0,
+	      "proven: the second miss moves on; a proven level that stopped working is no full cycle, not quiet");
+
+	/* a routed ACK over 3 repeaters: evidence, no stored path, the link stays */
+	lt_ack_t a;
+	memset(&a, 0, sizeof(a));
+	a.routed = true;
+	a.hash_size = 1;
+	a.count = 3;
+	s.lad.quiet = true;
+	s.lad.lvl = 2;
+	s.bk = 3;
+	CHECK(lt_link_on_ack(&s, &in, &a, false) && s.link == LT_LINK_FAR && s.path_n == 0 && s.lad.lvl == 2 &&
+	      !s.lad.quiet && s.bk == 3, "3-hop routed ACK: evidence only, the no-fix backoff stays");
+	/* an answer whose copy is unknown: delivered, nothing proven or left */
+	s.lad.quiet = true;
+	s.lad.rounds = 2;
+	s.lad.miss = 1;
+	s.lad.proven = false;
+	lt_ladder_delivered(&s.lad);
+	CHECK(!s.lad.quiet && !s.lad.rounds && !s.lad.miss && !s.lad.proven && s.lad.lvl == 2, "delivered: no proof");
+	/* the unscoped allowance: once a day with 10 min of slack */
+	CHECK(!lt_idle_unscoped_ok(true, 1000, 1000 + 86400 - 601) && lt_idle_unscoped_ok(true, 1000, 1000 + 86400 - 600),
+	      "unscoped: a day less 10 min");
+	a.count = 4;
+	CHECK(!lt_link_on_ack(&s, &in, &a, false), "4-hop routed ACK refused");
+}
+
 int main(void)
 {
 	test_tables();
 	test_scenarios();
+	test_quiet_ladder();
 	if (fails) {
 		printf("%d of %d checks FAILED\n", fails, checks);
 		return 1;

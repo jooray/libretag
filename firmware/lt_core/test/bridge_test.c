@@ -147,24 +147,93 @@ static void test_base64_and_commit_and_plan(void)
 		assert(!lt_bridge_commit_check(V_REPORTS[i].pk, P, 61));
 	}
 
-	/* Quiet mesh planner checks */
+	/* Quiet mesh planner checks (mirrors quietmesh.plan across flood, 0-hop, DIRECT hello, DIRECT copy 11) */
 	lt_plan_in_t pi = {
 		.is_ack = true, .route = LT_ROUTE_DIRECT, .fb_allowed = false,
-		.heard_direct = false, .has_path = true, .path_hops = 2,
+		.is_direct = false, .heard_direct = false, .has_path = true, .path_hops = 2,
 		.direct_max_hops = 2, .is_ack_26b = true
 	};
 	lt_plan_out_t po = lt_bridge_plan(&pi);
 	assert(po.how == LT_BPLAN_PATH && po.use_routed_ack && po.need_claim_round && !po.arm_fallback);
+	/* a timed routed ACK goes at its slot: no claim round */
+	pi.is_timed = true;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && po.use_routed_ack && !po.need_claim_round);
+	pi.is_timed = false;
 
+	/* 3-hop flood ACK -> along the path (0.11.2: evidence for the tag's ladder); 4 hops -> skipped */
 	pi.path_hops = 3;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && po.use_routed_ack);
+	pi.path_hops = 4;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_SKIP);
+	/* a command on a 3-hop flood still floods: paths for commands stay at direct_max_hops */
+	pi.is_ack = false;
+	pi.route = LT_ROUTE_FLOOD;
+	pi.path_hops = 3;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_FLOOD);
+	pi.is_ack = true;
+	pi.route = LT_ROUTE_DIRECT;
+
+	/* 0-hop flood ACK (26 B both) -> near zero-hop; 13 B routed-only -> skipped */
+	pi = (lt_plan_in_t){
+		.is_ack = true, .route = LT_ROUTE_DIRECT, .is_direct = false, .heard_direct = true,
+		.has_path = false, .direct_max_hops = 2, .is_ack_26b = true
+	};
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_ZERO_HOP && !po.use_routed_ack);
+	pi.is_ack_26b = false;
 	po = lt_bridge_plan(&pi);
 	assert(po.how == LT_BPLAN_SKIP);
 
-	/* Command route=both heard directly -> zero-hop + fallback */
-	pi.is_ack = false;
+	/* DIRECT copy 11 ACK (route=direct): with via path -> PATH (13 B or 26 B); without -> SKIP (never zero-hop!) */
+	pi = (lt_plan_in_t){
+		.is_ack = true, .route = LT_ROUTE_DIRECT, .is_direct = true, .heard_direct = true,
+		.has_path = true, .path_hops = 2, .direct_max_hops = 2, .is_ack_26b = true
+	};
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && po.use_routed_ack && !po.need_claim_round); /* DIRECT: no claim round */
+	pi.is_ack_26b = false;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && !po.use_routed_ack && !po.need_claim_round);
+	pi.has_path = false;
+	pi.is_ack_26b = true;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_SKIP);
+
+	/* DIRECT copy 9 ACK (route=near) -> zero-hop near */
+	pi = (lt_plan_in_t){
+		.is_ack = true, .route = LT_ROUTE_NEAR, .is_direct = true, .heard_direct = true,
+		.has_path = false, .direct_max_hops = 2, .is_ack_26b = false
+	};
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_ZERO_HOP && !po.use_routed_ack);
+
+	/* DIRECT copy 11 command with via path (PROTOCOL 4.3): MUST send along path (not zero-hop!) */
+	pi = (lt_plan_in_t){
+		.is_ack = false, .route = LT_ROUTE_FLOOD, .fb_allowed = true,
+		.is_direct = true, .heard_direct = true, .has_path = true, .path_hops = 2, .direct_max_hops = 2
+	};
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && po.arm_fallback && po.need_claim_round);
+	pi.route = LT_ROUTE_DIRECT;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && !po.arm_fallback && po.need_claim_round);
 	pi.route = LT_ROUTE_BOTH;
-	pi.fb_allowed = true;
-	pi.heard_direct = true;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_PATH && po.arm_fallback && po.need_claim_round);
+	/* route=near stays zero-hop even if a via path was present */
+	pi.route = LT_ROUTE_NEAR;
+	po = lt_bridge_plan(&pi);
+	assert(po.how == LT_BPLAN_ZERO_HOP && !po.arm_fallback);
+
+	/* Command route=both heard directly (no via path) -> zero-hop + fallback */
+	pi = (lt_plan_in_t){
+		.is_ack = false, .route = LT_ROUTE_BOTH, .fb_allowed = true,
+		.is_direct = true, .heard_direct = true, .has_path = false, .direct_max_hops = 2
+	};
 	po = lt_bridge_plan(&pi);
 	assert(po.how == LT_BPLAN_ZERO_HOP && po.arm_fallback && !po.need_claim_round);
 
@@ -190,12 +259,62 @@ static void test_base64_and_commit_and_plan(void)
 	assert(lt_bridge_scope_code("", 0x05, grp, sizeof(grp)) == 0);
 }
 
+static void test_claim_election(void)
+{
+	/* the shared rank (index in p, hops, SHA-256(pubkey || y)) and the runner-up place */
+	const uint8_t y[4] = { 0x11, 0x22, 0x33, 0x44 };
+	uint8_t pk_me[32], pk_a[32], pk_b[32], pk_c[32];
+	memset(pk_me, 0x01, 32);
+	memset(pk_a, 0x02, 32);
+	memset(pk_b, 0x03, 32);
+	memset(pk_c, 0x04, 32);
+	lt_claim_t me, a, b, b0;
+	lt_bridge_claim_make(&me, pk_me, y, 2);
+	lt_bridge_claim_make(&a, pk_a, y, 1);
+	lt_bridge_claim_make(&b, pk_b, y, 3);
+	lt_bridge_claim_make(&b0, pk_b, y, 0);
+	lt_claim_t r1[] = { a, b };
+	assert(lt_bridge_claim_place(&me, r1, 2, NULL, 0) == 1); /* open entry: a (fewer hops) wins, me runner-up */
+	lt_claim_t r2[] = { a, a, me };
+	assert(lt_bridge_claim_place(&me, r2, 3, NULL, 0) == 1); /* repeats and my own claim count once / never */
+	lt_claim_t r3[] = { a, b0 };
+	assert(lt_bridge_claim_place(&me, r3, 2, NULL, 0) == 2); /* third: never takes over */
+	/* named entry: the order of p beats hops, a key not named ranks after every named one */
+	uint8_t pv[2][LT_CLAIM_ID_LEN];
+	memcpy(pv[0], pk_me, LT_CLAIM_ID_LEN);
+	memcpy(pv[1], pk_a, LT_CLAIM_ID_LEN);
+	const uint8_t (*pp)[LT_CLAIM_ID_LEN] = (const uint8_t (*)[LT_CLAIM_ID_LEN])pv;
+	assert(lt_bridge_claim_index(pk_me, pp, 2) == 0);
+	assert(lt_bridge_claim_index(pk_b, pp, 2) == 2);
+	assert(lt_bridge_claim_place(&me, r3, 2, pp, 2) == 0);
+	memcpy(pv[0], pk_a, LT_CLAIM_ID_LEN);
+	memcpy(pv[1], pk_me, LT_CLAIM_ID_LEN);
+	assert(lt_bridge_claim_place(&me, r3, 2, pp, 2) == 1);
+	/* equal index and hops: the smaller SHA-256(pubkey || y) wins, as in lt2svc.claim_score */
+	lt_claim_t c;
+	lt_bridge_claim_make(&c, pk_c, y, 2);
+	uint8_t buf[36], s_me[32], s_c[32];
+	memcpy(buf, pk_me, 32);
+	memcpy(buf + 32, y, 4);
+	lt_sha256(buf, 36, s_me);
+	memcpy(buf, pk_c, 32);
+	lt_sha256(buf, 36, s_c);
+	assert((lt_bridge_claim_cmp(&c, &me, NULL, 0) < 0) == (memcmp(s_c, s_me, 32) < 0));
+	/* trust: peer, announced, or named in p; nothing else */
+	assert(lt_bridge_ack_claim_counts(true, false, pk_c, NULL, 0));
+	assert(lt_bridge_ack_claim_counts(false, true, pk_c, NULL, 0));
+	assert(!lt_bridge_ack_claim_counts(false, false, pk_c, NULL, 0));
+	assert(lt_bridge_ack_claim_counts(false, false, pk_a, pp, 2));
+	assert(!lt_bridge_ack_claim_counts(false, false, pk_c, pp, 2));
+}
+
 int main(void)
 {
 	test_geohash();
 	test_road_report_and_vote();
 	test_dm4x_and_note_decode();
 	test_base64_and_commit_and_plan();
-	printf("OK (bridge_test: road, dm4x, base64, plan, reverse_path)\n");
+	test_claim_election();
+	printf("OK (bridge_test: road, dm4x, base64, plan, reverse_path, claim election)\n");
 	return 0;
 }

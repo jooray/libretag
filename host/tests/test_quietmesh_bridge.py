@@ -241,11 +241,11 @@ def test_near_ack_entry_accepted_and_sent_zero_hop_with_a_note_even_without_open
     assert br.stats.c["lt_ack_sent_near"] == 1
 
 
-def test_ack_refused_over_three_hops_from_an_unlocked_key_and_never_flooded():
+def test_ack_refused_over_four_hops_from_an_unlocked_key_and_never_flooded():
     p = report(301, 0)
 
     async def go(dg, sk=None, route="direct", radio=None, content=None):
-        br = make(radio=radio)
+        br = make(radio=radio, key=ME)
         await br.start()
         await br.on_datagram(dg)
         await br.on_relay_event(ack_event(content or ack_content(301, "both"), p[:4], route, sk=sk).to_dict(), "wss://a")
@@ -254,7 +254,14 @@ def test_ack_refused_over_three_hops_from_an_unlocked_key_and_never_flooded():
         return br
 
     p3 = [b"\x01\x01", b"\x02\x02", b"\x03\x03"]
-    assert run(go(flood(p, p3))).radio.sent == []                               # 3 hops: no ACK at all
+    br3 = run(go(flood(p, p3)))
+    sent = br3.radio.sent                                                       # 3 hops: along the path (0.11.2)
+    assert len(sent) == 1 and sent[0].route_type == "direct"
+    tags3 = notes(br3, "ack")[0]["tags"]
+    assert ["ack", "2"] in tags3 and ["hops", "3"] in tags3                     # evidence only: the tag stores no path
+    assert not any(t[0] == "via" for t in tags3)                                # so no later command may name it
+    p4 = p3 + [b"\x04\x04"]
+    assert run(go(flood(p, p4))).radio.sent == []                               # 4 hops: no ACK at all
     br = run(go(flood(p, P2[:1]), sk=k(99)))                                    # a stranger's key
     assert br.radio.sent == [] and br.stats.c["lt_mailbox_unsigned"] == 1
     br = run(go(flood(p, []), route="flood"))                                   # an ACK never floods
@@ -284,7 +291,9 @@ def test_routed_ack_for_one_and_two_hops_matches_the_vectors(hops):
     assert d.payload.hex() == vec["datagram"] and d.path == list(reversed(path)) and d.path_hash_size == 2
     assert ["ack", "2"] in notes(br, "ack")[0]["tags"]
     assert ["via", p[:4].hex()] in notes(br, "ack")[0]["tags"]  # the path record: the flood copy itself
-    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])]
+    assert ["hops", str(hops)] in notes(br, "ack")[0]["tags"]
+    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])
+              and not any(t[0] == "ack" for t in e["tags"])]  # an "ack sent" note carries hops too
     assert len(claims) == 1  # the first routed ACK of a flood: a claim round
 
 
@@ -644,7 +653,8 @@ def test_routed_ack_of_a_flood_copy_runs_the_claim_round_also_with_a_via():
 
     br = run(go())
     assert len(br.radio.sent) == 1
-    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])]
+    claims = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and any(t[0] == "hops" for t in e["tags"])
+              and not any(t[0] == "ack" for t in e["tags"])]  # an "ack sent" note carries hops too
     assert len(claims) == 1
 
 
@@ -1030,3 +1040,157 @@ def test_example_config_loads_and_unknown_keys_are_refused(tmp_path):
     f.write_text('[radio]\nregions = ["sk"]\n[libretag]\nack_window_s = 180\n')
     with pytest.raises(TypeError, match="ack_window_s"):
         Config.load(f)
+
+
+def test_fallback_after_a_copy_11_path_send_floods_in_the_via_floods_scope():
+    """0.11.2 (P3.3): copy 11 arrives DIRECT and carries no scope. A command sent along the stored path
+    falls back to a flood in the scope the via flood came in (`sk`), not the narrowest region served here."""
+    x0 = report(300, 0)
+    c11, pc = report(304, 11), command(304)
+    fl = flood(x0, P2)
+    fl.scope = "sk"
+
+    async def go():
+        br = make()
+        br.cfg.radio.regions = ["sk-test", "sk"]
+        await br.start()
+        await br.on_datagram(fl)
+        await br.drain()
+        await br.on_relay_event(mailbox_event(pc, [c11[:4]], "flood", binding=True,
+                                              extra=[["g", G], ["via", x0[:4].hex()]]).to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(direct(c11))
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    sent = [(d.payload, d.data_type, d.path, d.scope) for d in br.radio.sent]
+    assert sent[0][:3] == (pc, 0xFF4C, list(reversed(P2)))
+    assert sent[-1] == (pc, 0xFF6C, None, "sk")
+
+
+def test_routed_ack_lengths_cover_three_hops_of_three_byte_hashes():
+    # 0.11.2: a routed ACK over 3 repeaters with 3-byte hashes is 13 + 1 + 9 = 23 B
+    from nostrmesh import lt2svc
+    assert list(lt2svc.ROUTED_ACK_LENS) == list(range(15, 24))
+    p = q.ack_routed(bytes(13), 3, [b"\xa5\xe1\x01", b"\xb7\xd2\x02", b"\xc3\xf4\x03"])
+    assert len(p) == 23 and len(p) in lt2svc.ROUTED_ACK_LENS
+
+
+# ---------------------------------------------------------------- the ACK claim round (shared rules, review 5)
+
+
+def _ack_claim(sk, y, hops, ack=True, proof=None):
+    tags = [["y", y.hex()], ["hops", str(hops)]] + ([["a", "1"]] if ack else []) + ([["proof", proof]] if proof else [])
+    return sign_event(sk, T0, lt2.NOSTR_CLAIM_KIND, tags, "")
+
+
+def _announce(sk):
+    return sign_event(sk, T0, market.ANNOUNCE_KIND, market.announce_tags("sk", T0), "{}")
+
+
+def _ack_round(rivals=(), announce=(), note_from=None, p_tags=None, **lt):
+    """A routed ACK for a flood copy heard over 2 repeaters, with rival claims (built from y) on the relays
+    before the round ends, and optionally an "ack sent" note from `note_from` arriving during the takeover wait."""
+    n, p = 460, report(460, 0)
+    lt = {"ack_takeover_s": 0.1, **lt}
+
+    async def go():
+        br = make(key=ME, **lt)
+        await br.start()
+        for a in announce:
+            await br.on_relay_event(_announce(a).to_dict(), "wss://a")
+        await br.on_datagram(flood(p, P2))
+        for r in rivals:
+            await br.on_relay_event(r(p[:4]).to_dict(), "wss://b")
+        ev = ack_event(ack_content(n, "both"), p[:4], "direct")
+        if p_tags:
+            ev = sign_event(owner_sk(p[:4]), T0, lt2.NOSTR_COMMAND_KIND, ev.tags + [["p", x] for x in p_tags], ev.content)
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        if note_from is not None:
+            async def note():
+                await asyncio.sleep(0.06)  # after the round (0.02 s), inside the takeover wait
+                tags = [["y", p[:4].hex()], ["ack", "2"], ["e", "00" * 32], ["hops", "1"]]
+                await br.on_relay_event(sign_event(note_from, T0, lt2.NOSTR_CLAIM_KIND, tags, "").to_dict(), "wss://b")
+            await note()
+        await br.drain()
+        await br.stop()
+        return br
+
+    return run(go())
+
+
+def _own_ack_claims(br):
+    return [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and e["pubkey"] == secp.pubkey(ME).hex()
+            and any(t[0] == "hops" for t in e["tags"]) and not any(t[0] == "ack" for t in e["tags"])]
+
+
+OTHER_B, THIRD_B = k(902), k(903)
+
+
+def test_ack_claim_carries_a_1_and_no_proof():
+    br = _ack_round()
+    c = _own_ack_claims(br)
+    assert len(c) == 1 and ["a", "1"] in c[0]["tags"] and not any(t[0] == "proof" for t in c[0]["tags"])
+    assert len(br.radio.sent) == 1
+
+
+def test_ack_claim_counts_from_announced_or_named_bridge_without_proof():
+    better = lambda y: _ack_claim(OTHER_B, y, 1)  # noqa: E731
+    # not announced and not named: ignored, this bridge sends at once
+    br = _ack_round([better], ack_takeover_s=5)
+    assert len(br.radio.sent) == 1 and br.stats.c["lt_ack_takeover"] == 0
+    # announced: it wins the round; this bridge is the runner-up and a note arrives during the wait
+    br = _ack_round([better], announce=[OTHER_B], note_from=OTHER_B)
+    assert br.radio.sent == [] and br.stats.c["lt_ack_lost_claim"] == 1
+    # named in p (an ephemeral app bridge, no announcement): counts too, and so does its note
+    br = _ack_round([better], p_tags=[secp.pubkey(OTHER_B).hex(), secp.pubkey(ME).hex()], note_from=OTHER_B)
+    assert br.radio.sent == [] and br.stats.c["lt_ack_lost_claim"] == 1
+
+
+def test_command_claim_never_takes_part_in_an_ack_election():
+    cmd = lambda y: _ack_claim(OTHER_B, y, 0, ack=False)  # noqa: E731
+    br = _ack_round([cmd], announce=[OTHER_B], peers=[secp.pubkey(OTHER_B).hex()], ack_takeover_s=5)
+    assert len(br.radio.sent) == 1 and br.stats.c["lt_ack_takeover"] == 0
+
+
+def test_runner_up_takes_over_when_the_winner_sends_no_note():
+    better = lambda y: _ack_claim(OTHER_B, y, 1)  # noqa: E731
+    br = _ack_round([better], announce=[OTHER_B])
+    assert len(br.radio.sent) == 1 and br.stats.c["lt_ack_takeover"] == 1
+    assert notes(br, "ack")  # the takeover sends its own "ack sent" note
+    # past the live window: no takeover
+    br = _ack_round([better], announce=[OTHER_B], ack_live_window_s=-1)
+    assert br.radio.sent == [] and br.stats.c["lt_ack_lost_claim"] == 1
+
+
+def test_third_place_never_takes_over():
+    rivals = [lambda y: _ack_claim(OTHER_B, y, 1), lambda y: _ack_claim(THIRD_B, y, 0)]
+    br = _ack_round(rivals, announce=[OTHER_B, THIRD_B])
+    assert br.radio.sent == [] and br.stats.c["lt_ack_takeover"] == 0 and br.stats.c["lt_ack_lost_claim"] == 1
+
+
+def test_a_bridge_at_the_ack_cap_does_not_claim():
+    br = _ack_round(acks_per_hour=0)
+    assert br.radio.sent == [] and _own_ack_claims(br) == [] and br.stats.c["lt_ack_hourly_cap"] == 1
+
+
+def test_ack_reservation_counts_sends_in_progress():
+    br = make(acks_per_hour=1)
+    assert br.lt2._ack_reserve(T0) and not br.lt2._ack_reserve(T0)
+    br.lt2.ack_reserved -= 1
+    assert br.lt2._ack_reserve(T0)
+
+
+def test_report_path_learn_fills_a_missing_scope_of_a_record_with_a_path():
+    led = Ledger()
+    led.report_path_put("aabbccdd", None, None, 2, T0, route="direct")
+    led.report_path_learn("aabbccdd", P2, 2, T0 + 1, scope=None)       # via of unknown scope: path only
+    rp = led.report_path("aabbccdd", T0 - 1)
+    assert rp.path == P2 and rp.scope is None
+    led.report_path_learn("aabbccdd", [b"\x01\x02"], 2, T0 + 2, scope="")  # unscoped flood: scope "" filled
+    rp = led.report_path("aabbccdd", T0 - 1)
+    assert rp.path == P2 and rp.scope == ""                              # the path is never replaced
+    led.report_path_learn("aabbccdd", P2, 2, T0 + 3, scope="sk")
+    assert led.report_path("aabbccdd", T0 - 1).scope == ""               # nor a known scope

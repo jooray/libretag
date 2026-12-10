@@ -79,19 +79,27 @@ object Lt2 {
      * Ephemeral "I take x, heard it over h hops" (bridge coordination). An untimed claim of a bridge
      * with a key carries [proof] = SHA-256(P || pubkey) (PROTOCOL.md 4.1, [Market.claimProof]).
      */
-    fun claimEvent(y: String, hops: Int, nowS: Long, sk: ByteArray, proof: String? = null): NostrEvent =
+    /** A claim; [ack]: for a routed ACK (["a", "1"], no proof), never part of a command's election. */
+    fun claimEvent(y: String, hops: Int, nowS: Long, sk: ByteArray, proof: String? = null, ack: Boolean = false): NostrEvent =
         NostrEvent.sign(sk, nowS, KIND_CLAIM,
-            listOf(listOf("y", y), listOf("hops", hops.toString())) + listOfNotNull(proof?.let { listOf("proof", it) }), "")
+            listOf(listOf("y", y), listOf("hops", hops.toString())) + listOfNotNull(
+                if (ack) listOf("a", "1") else null, proof?.takeIf { !ack }?.let { listOf("proof", it) }), "")
 
-    data class ParsedClaim(val y: String, val hops: Int, val proof: String?)
+    data class ParsedClaim(val y: String, val hops: Int, val proof: String?, val ack: Boolean = false) {
+        /** Claims are kept per (y, ACK or command): an ACK claim never meets a command claim. */
+        val key get() = claimKey(y, ack)
+    }
 
-    /** y, hops and proof of a claim event, or null. */
+    fun claimKey(y: String, ack: Boolean) = if (ack) "a:$y" else y
+
+    /** y, hops, proof and the ACK flag (["a", "1"]) of a claim event, or null. */
     fun parseClaim(ev: NostrEvent): ParsedClaim? {
         if (ev.kind != KIND_CLAIM) return null
         val y = ev.tags.firstOrNull { it.size >= 2 && it[0] == "y" }?.get(1)?.takeIf { isLowerHex(it, TAG_LEN) } ?: return null
         val h = ev.tags.firstOrNull { it.size >= 2 && it[0] == "hops" }?.get(1)?.toIntOrNull()?.takeIf { it in 0..255 } ?: return null
         val proof = ev.tags.firstOrNull { it.size >= 2 && it[0] == "proof" }?.get(1)?.takeIf { isLowerHex(it, 32) }
-        return ParsedClaim(y, h, proof)
+        val ack = ev.tags.any { it.size >= 2 && it[0] == "a" && it[1] == "1" }
+        return ParsedClaim(y, h, proof, ack)
     }
 
     /** (y, content) of a report event seen on a relay, or null. */
@@ -117,9 +125,13 @@ object Election {
 
     private val order = compareBy<Rank>({ it.index }, { it.hops }, { it.hash })
 
-    fun wins(mine: Claim, others: Collection<Claim>, y: String, index: (String) -> Int = { 0 }): Boolean {
+    fun wins(mine: Claim, others: Collection<Claim>, y: String, index: (String) -> Int = { 0 }): Boolean =
+        place(mine, others, y, index) == 0
+
+    /** This bridge's place among the counted claims: 0 won, 1 the runner-up (an ACK takeover), ... */
+    fun place(mine: Claim, others: Collection<Claim>, y: String, index: (String) -> Int = { 0 }): Int {
         val me = rank(mine, y, index)
-        return others.filter { it.pubkey != mine.pubkey }.none { order.compare(rank(it, y, index), me) < 0 }
+        return others.filter { it.pubkey != mine.pubkey }.count { order.compare(rank(it, y, index), me) < 0 }
     }
 }
 
@@ -793,6 +805,12 @@ class ReportPaths(private val ttlMs: Long = QuietMesh.PATH_RECORD_TTL_MS, privat
         val live: Boolean = true,
     ) {
         val isDirect get() = route == "direct" || route == "tdirect"
+        /**
+         * The scope a reply to this record uses: a name, "" for an unscoped flood (also in records stored
+         * before "" was), or null when unknown (a DIRECT arrival without a learned scope, a scoped flood
+         * whose scope this bridge cannot name). Python's ledger keeps the same three cases.
+         */
+        val knownScope: String? get() = scope ?: if (route == "flood") "" else null
         val lastUseMs get() = maxOf(heardAtMs, usedAtMs)
         /** The path as hex hashes, first hop (the repeater next to the tag) first; null when unknown. */
         val hashes: List<String>? get() = QuietMesh.hashes(path?.unhex(), hashSize)
@@ -834,9 +852,11 @@ class ReportPaths(private val ttlMs: Long = QuietMesh.PATH_RECORD_TTL_MS, privat
 
     /** The path a routed ACK used to answer DIRECT arrival [x] (tag to bridge order) is kept under x. */
     @Synchronized
-    fun storePath(x: String, hashes: List<String>, hashSize: Int, now: Long) {
+    fun storePath(x: String, hashes: List<String>, hashSize: Int, now: Long, scope: String? = null) {
         val e = byX[x] ?: return
-        byX[x] = e.copy(path = QuietMesh.pathBytes(hashes).hex(), hashSize = hashSize, usedAtMs = maxOf(e.usedAtMs, now))
+        // 0.11.2 (P3.3): the scope of the flood the path came from goes with it, for a later fallback flood
+        byX[x] = e.copy(path = QuietMesh.pathBytes(hashes).hex(), hashSize = hashSize, usedAtMs = maxOf(e.usedAtMs, now),
+            scope = e.scope ?: scope)
     }
 
     @Synchronized

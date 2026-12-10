@@ -78,7 +78,7 @@ class Grid:
 
 @dataclass(frozen=True)
 class ProtoConfig:
-    """LT3 protocol (firmware 0.11.1, app 0.17.1) plus ablations that switch one rule off.
+    """LT3 protocol (firmware 0.11.2, app 0.17.1) plus ablations that switch one rule off.
 
     The ablations exist to show that each rule is load-bearing: each one names the scenarios that must
     fail without the rule (`expect_fail`). The checker treats any other failure as a real violation."""
@@ -101,6 +101,14 @@ class ProtoConfig:
     # Tag 0.11.1: only an ACK or a command is evidence that a flood scope works; a heard repeat is not
     # (PROTOCOL.md 2.7). False models 0.11.0, where a repeat stopped the ladder.
     ladder_ack_evidence: bool = True
+    # Tag ladder rules (formal/model/ladder.py): "0.11.2" after the review (proven levels survive one
+    # miss, no time reset of an unproven climb, 24 h probe of one narrower level, quiet only after a climb
+    # from level 0 went round, a quiet ladder never sends copy 0 unscoped); "0.11.2-first" (the 24 h
+    # reset of 0.11.1 plus quiet on every wrap); "0.11.2-review1" (after the first review); "0.11.1"
+    # (24 h reset, copy 10 after every unanswered flood).
+    ladder_rules: str = "0.11.2"
+    # Bridges 0.11.2: a routed ACK goes back over up to 3 repeaters (evidence only for the tag). 2 before.
+    ack_max_hops: int = 3
     expect_fail: tuple[str, ...] = ()
 
     @classmethod
@@ -130,11 +138,44 @@ class ProtoConfig:
                    expect_fail=("S15_two_clients_keep_vs_reanchor_ack",))
 
     @classmethod
+    def lt3_ladder_0_11_1(cls) -> "ProtoConfig":
+        """Firmware 0.11.1: copy 10 after every unanswered flood for ever; ACKs only within 2 hops."""
+        return cls(name="lt3-ladder-0.11.1", ladder_rules="0.11.1", ack_max_hops=2,
+                   expect_fail=("S33_kosice_3hop_ack_settles", "S34_no_answer_goes_quiet",
+                                "S35_idle_heartbeat_four_levels", "S36_indoor_nofix_backoff",
+                                "S37_lossy_3hop_ack_keeps_level", "S39_probe_narrower",
+                                "S30_reboot_ladder_persistence", "S41_quiet_after_two_rounds"))
+
+    @classmethod
+    def lt3_ladder_0_11_2_first(cls) -> "ProtoConfig":
+        """The first 0.11.2 ladder (before the review): the 24 h wall-clock reset of 0.11.1, and every wrap
+        makes the ladder quiet; routed ACKs over 3 repeaters."""
+        return cls(name="lt3-ladder-0.11.2-first", ladder_rules="0.11.2-first",
+                   expect_fail=("S27_flat_country_wildcard_denied", "S35_idle_heartbeat_four_levels",
+                                "S36_indoor_nofix_backoff", "S37_lossy_3hop_ack_keeps_level",
+                                "S38_quiet_flat_country_copy0_scoped", "S39_probe_narrower",
+                                "S30_reboot_ladder_persistence", "S40_ch_day_after_unscoped_copy10",
+                                "S41_quiet_after_two_rounds"))
+
+    @classmethod
+    def lt3_ladder_0_11_2_review1(cls) -> "ProtoConfig":
+        """The 0.11.2 ladder after the first review: proven levels, 24 h probes, no time reset, but quiet
+        after one unanswered round, every ACK restarting the probe clock, unscoped allowed as copy 0, a
+        24 h allowance gap, and an answer to copy 10 proving copy 10's level."""
+        return cls(name="lt3-ladder-0.11.2-review1", ladder_rules="0.11.2-review1",
+                   expect_fail=("S30_reboot_ladder_persistence", "S39_probe_narrower",
+                                "S40_ch_day_after_unscoped_copy10", "S41_quiet_after_two_rounds"))
+
+    @classmethod
     def lt3_ladder_repeat_evidence(cls) -> "ProtoConfig":
         """Firmware 0.11.0: a repeat heard by the tag stopped the scope ladder."""
-        return cls(name="lt3-ladder-repeat-evidence (0.11.0)", ladder_ack_evidence=False,
-                   expect_fail=("S22_kosice_bridge_only_on_country", "S23_no_bridge_cycles", "S24_routed_ack_keeps_level",
-                                "S26_wildcard_denied"))
+        return cls(name="lt3-ladder-repeat-evidence (0.11.0)", ladder_ack_evidence=False, ladder_rules="0.11.1",
+                   ack_max_hops=2,
+                   expect_fail=("S33_kosice_3hop_ack_settles", "S34_no_answer_goes_quiet", "S22_kosice_bridge_only_on_country", "S23_no_bridge_cycles", "S24_routed_ack_keeps_level",
+                                "S26_wildcard_denied", "S29_r29_hold_flood_repeat_vs_silent",
+                                "S35_idle_heartbeat_four_levels", "S36_indoor_nofix_backoff",
+                                "S37_lossy_3hop_ack_keeps_level", "S39_probe_narrower",
+                                "S41_quiet_after_two_rounds"))
 
     @classmethod
     def lt3_fifo_heltec(cls) -> "ProtoConfig":

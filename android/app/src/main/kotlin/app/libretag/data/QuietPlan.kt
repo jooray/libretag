@@ -1,6 +1,7 @@
 package app.libretag.data
 
 import app.libretag.locate.Geo
+import app.libretag.proto.LibreTag
 import app.libretag.proto.QuietMesh
 
 /**
@@ -167,6 +168,12 @@ object QuietPlan {
     }
 
     /**
+     * A kind 24244 claim for a routed ACK (PROTOCOL.md 4.1, 4.3): it carries ["a", "1"] like the ACK entries. Its `y` is a
+     * report copy's x, which the command entries for that report name too, so it must never count as "command sent".
+     */
+    fun isAckClaim(tags: List<List<String>>): Boolean = tags.any { it.size >= 2 && it[0] == "a" && it[1] == "1" }
+
+    /**
      * Is a kind 24244 note with [tags] (PROTOCOL.md 4.3) an "ack sent" note for a live ACK that is not this app's own?
      * [isOwn] tells whether an entry id is one of this app's entries. A note with `at` is for a timed ACK, sent at a
      * slot, which never moves the anchor. A note without `e` cannot be shown to be ours, so it counts as foreign.
@@ -258,21 +265,50 @@ object QuietPlan {
     enum class Link { NEAR_NODE, NEAR_BRIDGE, ROUTED, FAR, UNKNOWN }
 
     /**
-     * The tag's link as the app sees it from its last report and the last ACK: a copy 11 is ROUTED;
-     * a hello or a flood the app ACKed live (or the node heard directly) is NEAR; a flood nobody
-     * answered is FAR.
+     * The tag's link as the app sees it (finding 11): a copy 11 is ROUTED; a copy the own node heard directly and
+     * ACKed (or a hello it heard directly) is NEAR_NODE. Then the evidence of the current window, an "ack sent" note
+     * matched to one of this report's entries: a near ACK (0 hops) makes it NEAR_BRIDGE, a routed one over 1 or 2
+     * repeaters ROUTED (the tag stored that path), one over 3 (evidence only, [evidenceOnly]) FAR. Without such a
+     * note the tag's own reported link (LT3 `link`, the state it sent this report in): a copy 9 does not mean NEAR,
+     * a FAR tag sends its hello too.
      */
     fun link(t: Tracker): Link {
         val p = t.last ?: return Link.UNKNOWN
         if (p.j < 0) return Link.UNKNOWN
-        val acked = t.lastAck?.let { it.n == p.n && !it.timed } == true
+        val ack = t.lastAck?.takeIf { it.n == p.n && !it.timed }
+        val noted = ack?.noteAt != null
+        val hops = ack?.noteHops?.takeIf { noted }
         return when {
             p.j == QuietMesh.J_ROUTED -> Link.ROUTED
-            p.nodeDirect && (acked || p.j == QuietMesh.J_NEAR) -> Link.NEAR_NODE
-            p.j == QuietMesh.J_NEAR || acked -> Link.NEAR_BRIDGE
+            p.nodeDirect && (ack != null || p.j == QuietMesh.J_NEAR) -> Link.NEAR_NODE
+            hops == 0 -> Link.NEAR_BRIDGE
+            hops != null && hops <= QuietMesh.PATH_MAX_HOPS -> Link.ROUTED
+            hops != null -> Link.FAR
+            p.link == LibreTag.LINK_NEAR -> Link.NEAR_BRIDGE
+            p.link == LibreTag.LINK_ROUTED -> Link.ROUTED
             else -> Link.FAR
         }
     }
+
+    /**
+     * The path entries an "ack sent" note of form [form] ("1" near, "2" routed) says its ACK carried (PROTOCOL.md
+     * 4.3): 0 for a near one, ["hops", n] (1..3) for a routed one; an older bridge's routed note without `hops`: 1.
+     * A `hops` tag that is there but malformed or out of range: null, the note says nothing about the path.
+     */
+    fun ackNoteHops(form: String, tags: List<List<String>>): Int? {
+        if (form != "2") return 0
+        val tag = tags.firstOrNull { it.isNotEmpty() && it[0] == "hops" } ?: return 1
+        return tag.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..ACK_NOTE_MAX_HOPS }
+    }
+
+    /** 0.11.2: a routed ACK goes back over at most 3 repeaters (bridges' ACK_PATH_MAX_HOPS). */
+    private const val ACK_NOTE_MAX_HOPS = 3
+
+    /** A routed ACK with [hops] path entries left a path on the tag (its next copy 11 names the note's via). */
+    fun ackNoteStoresPath(hops: Int): Boolean = hops <= QuietMesh.PATH_MAX_HOPS
+
+    /** The bridges answered [a] only with routed ACKs over more than 2 repeaters: the tag stored no path, stays FAR. */
+    fun evidenceOnly(a: AckRec?): Boolean = a?.noteHops?.let { it > QuietMesh.PATH_MAX_HOPS } == true
 
     /**
      * When "silent" is raised (SPEC.md 3.2 "Silence"): NEAR max(next + tolerance, t_ack + hold +
@@ -333,13 +369,72 @@ object QuietPlan {
         return until
     }
 
-    /** Whether an "ack sent" note for entry counter [keyN] (timed when [timedNote]) matches [a]. */
-    fun ackNoteApplies(a: AckRec?, keyN: Long, timedNote: Boolean): Boolean =
-        a != null && a.noteAt == null && (timedNote || keyN < 0 || a.n == keyN)
+    /**
+     * Whether an own "ack sent" note naming entry [e] belongs to the ACK record [a] (finding 11): by the entry id, which
+     * also fixes the report window (the ids are those of [a]'s report). A note without `e` (it cannot name its entry)
+     * matches only a live record by the counter [keyN] of the entry its `y` belongs to; a timed note without `e`
+     * matches nothing, so a late timed note never touches a newer live record.
+     */
+    fun ackNoteMatches(a: AckRec?, e: String?, keyN: Long, timedNote: Boolean): Boolean = when {
+        a == null -> false
+        !e.isNullOrEmpty() -> e in a.entryIds || e == a.eventId
+        else -> !timedNote && !a.timed && keyN >= 0 && a.n == keyN
+    }
 
-    /** Record a live ACK before publishing: preserve any note already recorded for the same report. */
-    fun recordLiveAck(cur: AckRec?, next: AckRec): AckRec =
-        if (cur != null && cur.n == next.n && cur.noteAt != null) cur else next
+    /**
+     * An own "ack sent" note applied to [a]: the record after it, and the routed bridge and its `via` as one pair when
+     * this note is now the best path evidence for the report (null: leave the pair as it is).
+     */
+    data class NoteResult(val ack: AckRec?, val matched: Boolean, val route: Pair<String, String>? = null)
+
+    /**
+     * [a] after an own "ack sent" note (entry [e], at [noteAtMs]) whose ACK carried [hops] path entries ([ackNoteHops],
+     * null: malformed, ignored for the path). Only a note that [ackNoteMatches] changes anything. The first sets noteAt
+     * and [AckRec.settledBy]; every note for the report keeps the fewest hops (a near ACK from one bridge makes a 3-hop
+     * routed one from another irrelevant). A routed note over 1 or 2 hops that names its `via` and has the fewest hops
+     * so far gives the pair (its author [author], its [via]) for the next copy 11 entries: a bridge is never combined
+     * with another note's via.
+     */
+    fun applyAckNote(a: AckRec?, e: String?, keyN: Long, timedNote: Boolean, noteAtMs: Long, form: String, hops: Int?,
+                     via: String?, author: String): NoteResult {
+        if (a == null || !ackNoteMatches(a, e, keyN, timedNote)) return NoteResult(a, false)
+        val best = hops != null && (a.noteHops == null || hops < a.noteHops)
+        val noteHops = if (hops == null) a.noteHops else minOf(hops, a.noteHops ?: hops)
+        val next = if (a.noteAt == null) a.copy(noteAt = noteAtMs, noteHops = noteHops, settledBy = e?.takeIf { it.isNotEmpty() } ?: a.eventId)
+                   else a.copy(noteHops = noteHops)
+        val route = if (form == "2" && best && hops != null && ackNoteStoresPath(hops) && !via.isNullOrEmpty()) author to via else null
+        return NoteResult(next, true, route)
+    }
+
+    /**
+     * Sibling ACKs (finding 1): may the app publish a live ACK entry for copy [x] of report [n] in [form]? Positions and
+     * notifications are deduplicated by n, live ACK attempts by (n, x, form): a copy of an n already ACKed gets its own
+     * entry while no "ack sent" note (or this phone's node) has settled any entry of n; once one did, no more.
+     */
+    fun siblingAckAllowed(a: AckRec?, n: Long, x: String, form: String): Boolean =
+        a == null || a.n != n || (a.noteAt == null && a.settledBy == null && a.tries.none { it.x == x && it.form == form })
+
+    /**
+     * Record a live ACK before publishing. For the same report the attempts and entry ids add up; a note already
+     * recorded stays.
+     */
+    fun recordLiveAck(cur: AckRec?, next: AckRec): AckRec {
+        if (cur == null || cur.n != next.n) return next
+        val tries = (cur.tries + next.tries).distinct()
+        val ids = (cur.entryIds + next.entryIds).distinct()
+        return if (cur.noteAt != null) cur.copy(tries = tries, entryIds = ids) else next.copy(tries = tries, entryIds = ids)
+    }
+
+    /**
+     * Timed ACK entries [ids] for report [n] went out: the record keeps a live one for n (and its note), else becomes
+     * the timed record; the ids join it either way, so their notes match.
+     */
+    fun recordTimedAck(cur: AckRec?, timed: AckRec, ids: Collection<String>): AckRec {
+        if (cur == null || cur.n != timed.n) return timed.copy(entryIds = ids.distinct())
+        val merged = (cur.entryIds + ids).distinct()
+        return if (!cur.timed || cur.noteAt != null) cur.copy(entryIds = merged)
+               else timed.copy(entryIds = merged, tries = cur.tries)
+    }
 
     /** Roll back a pre-recorded live ACK when no relay accepted it, unless a bridge note already arrived. */
     fun rollbackLiveAck(cur: AckRec?, sent: AckRec, prev: AckRec?): AckRec? =
@@ -348,7 +443,8 @@ object QuietPlan {
     /**
      * "<Tag> is heard but does not get the answers": the app ACKed the last two reports live and no
      * bridge said it sent one ([Tracker.acksNoNote]), or floods keep coming from the same place
-     * after hold ran out.
+     * after hold ran out. Not when a bridge answered over 3 repeaters ([evidenceOnly]): such a tag
+     * stores no path and keeps flooding from one place by design.
      */
     fun noAnswers(t: Tracker): Boolean {
         if (!t.canCommand) return false
@@ -356,7 +452,10 @@ object QuietPlan {
         val r = t.positions.filter { it.n >= 0 && it.via != "usb" && it.via != "usb-quiet" }.takeLast(3)
         if (r.size < 3 || !r.all { it.flood && it.mode == "IDLE" && !it.cmdAck }) return false
         // the app answered the floods (at least the one before the last), yet they keep coming from one place
-        val acked = t.lastAck?.let { a -> !a.timed && a.n >= r[1].n } == true
+        // only a confirmed ACK (a bridge's note) counts: right after a report the note is still on its way, and a
+        // missing note is acksNoNote's case above (0.11.2: no false alarm for a tag three repeaters away)
+        val acked = t.lastAck?.let { a -> !a.timed && a.noteAt != null && a.n >= r[1].n } == true
+        if (evidenceOnly(t.lastAck)) return false
         return acked && r.zipWithNext().all { (a, b) -> still(a, b) }
     }
 

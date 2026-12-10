@@ -29,12 +29,19 @@ SHA-256(pubkey || x); claims are published without waiting.
 
 ACK entries (["a", "1"], 13 or 26 B): near form zero-hop only, from a bridge that heard that copy directly,
 after 100 to 600 ms and only if the same Pa was not heard on air meanwhile; routed form along the reversed
-path of a flood heard over 1 or 2 repeaters (after a 2 s claim round, skipped on an "ack sent" note) or
+path of a flood heard over 1 to 3 repeaters (after a 2 s claim round, skipped on an "ack sent" note) or
 along the path stored for `via`, which is then stored under the new x. Never a flood. A use of a path
 record restarts its 48 h and those of its key lock (R33). One live ACK per locked key and report, at most
-`acks_per_hour`; a command for the same report and window goes `ack_before_cmd_s` after the ACK. After
-each ACK an ephemeral "ack sent" note (kind 24244, ["ack", "1"|"2"], ["e", entry], for a routed one ["via", x of
-the path record it used]).
+`acks_per_hour`, a slot of which is reserved before the claim round (a bridge at the cap does not claim);
+a command for the same report and window goes `ack_before_cmd_s` after the ACK.
+ACK claim round (shared with Bridge.kt and the ZephCore bridge): the claim carries ["a", "1"] and no proof;
+claims are kept per (y, ACK or command), so the two never meet in one election. A rival ACK claim counts
+from a peer, an announced bridge or a bridge the entry names in "p"; rank (index in p, hops,
+SHA-256(pubkey || y)), lowest wins. The best-ranked loser (the runner-up) waits `ack_takeover_s` more and
+sends itself when no "ack sent" note for y came since the round began and the copy was heard at most
+`ack_live_window_s` ago (the winner failed or went silent); every other loser stays silent. After
+each ACK an ephemeral "ack sent" note (kind 24244, ["ack", "1"|"2"], ["e", entry], for a routed one ["hops", n]
+and, when n <= 2, ["via", x of the path record it used]; a 3-hop routed ACK is evidence only).
 
 Timed entries (["at", t], ["via", x] per copy of the anchor): sent at `at` by the plan for `via`. A timed
 entry counts as sent only after the radio took the frame; it is retried every 2 s until at + 20 s (R20). When
@@ -86,11 +93,11 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.8.0"  # announced in kind 38244 (0.8: LT3)
+BRIDGE_VERSION = "0.8.2"  # announced in kind 38244 (0.8: LT3)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
-ROUTED_ACK_LENS = range(15, 21)  # 13 + 1 + (1 or 2) x hash size 1..3
+ROUTED_ACK_LENS = range(15, ACK_LEN + 1 + quietmesh.ACK_PATH_MAX_HOPS * 3 + 1)  # 13 + 1 + (1 to 3) x hash size 1..3
 NOTE_ACK_NEAR, NOTE_ACK_ROUTED = "1", "2"
 LT_KEY = channel_key(frames.CHANNEL_LIBRETAG)
 
@@ -191,6 +198,7 @@ class Plan:
     tag_path: list[bytes] = field(default_factory=list)  # routed ACK: the path appended, tag-to-bridge order
     hops: int | None = None           # for the claim's ranking
     path_x: str | None = None         # a path send: x of the path record whose path it uses (the "ack sent" via)
+    report_scope: str | None = None   # the scope the tag's report (or, for a DIRECT copy, its via flood) came in
 
 
 class LibreTagService:
@@ -198,7 +206,8 @@ class LibreTagService:
         self.b = bridge
         self.cfg = bridge.cfg.libretag
         self.sightings: OrderedDict[str, set[str]] = OrderedDict()  # report key -> relays that have it
-        self.claims: dict[str, list[tuple]] = defaultdict(list)  # y -> (t, hops, score, id, pubkey, proof)
+        # y -> (t, hops, score, id, pubkey, proof, ack): ACK claims (["a", "1"]) and command claims never meet
+        self.claims: dict[str, list[tuple]] = defaultdict(list)
         self.own_ids: OrderedDict[str, None] = OrderedDict()
         self._publishing: set[str] = set()
         self.rx_limit = RateLimit(self.cfg.rx_per_min, 60)
@@ -218,6 +227,7 @@ class LibreTagService:
         self.receipt_limit = RateLimit(self.cfg.receipts_per_hour, 3600)
         self.last_announce = 0.0
         self.ack_notes: dict[str, list[tuple[float, str]]] = defaultdict(list)  # y -> (t, pubkey) "ack sent"
+        self.ack_reserved = 0                        # ACK budget slots held by sends in progress
         self.ack_inflight: dict[str, asyncio.Future] = {}  # report key (y, or via@at) -> ACK being sent
         self.ack_done: OrderedDict[str, float] = OrderedDict()  # report key -> when its ACK was done
         self.fallbacks: dict[str, dict] = {}         # entry id -> armed fallback
@@ -450,7 +460,8 @@ class LibreTagService:
         else:
             created = int(heard_at) if 0 <= now - heard_at < 600 else int(now)
             tags = [["y", x], ["expiration", str(created + REPORT_TTL_S)]]
-        path_ok = dg.route in ("flood", "tflood") and dg.hops in (1, 2) and bool(dg.path)
+        path_ok = (dg.route in ("flood", "tflood") and dg.hops is not None
+                   and 1 <= dg.hops <= quietmesh.ACK_PATH_MAX_HOPS and bool(dg.path))  # 3 hops: a routed ACK (0.11.2)
         waiting = bool(self.b.ledger.mailbox_match(x, heard_at + 1, now)) if self.cfg.mailbox else False
         fast = not stale and (dg.heard_direct or path_ok) and not waiting
         delay = self._publish_delay(fast)
@@ -852,7 +863,8 @@ class LibreTagService:
         if not _y(y) or not isinstance(ev.created_at, int) or abs(now - ev.created_at) > CLAIM_MAX_AGE_S:
             return
         if "ack" in t:  # "ack sent" note: a bridge already answered this report copy
-            if t["ack"] in (NOTE_ACK_NEAR, NOTE_ACK_ROUTED) and self.known(ev.pubkey) and ev.verify():
+            # kept from any key; whether it counts is decided per entry (_note_counts: known or named in p)
+            if t["ack"] in (NOTE_ACK_NEAR, NOTE_ACK_ROUTED) and ev.verify():
                 self.ack_notes[y].append((now, ev.pubkey))
                 fieldlog.ev("ack_note", y=y, pubkey=ev.pubkey, form=t["ack"])
             return
@@ -864,7 +876,7 @@ class LibreTagService:
         proof = t.get("proof")
         proof = proof if isinstance(proof, str) and is_lower_hex(proof, 32) else None
         self.claims[y].append((now, min(int(hops), UNKNOWN_HOPS), claim_score(ev.pubkey, bytes.fromhex(y)), ev.id,
-                               ev.pubkey, proof))
+                               ev.pubkey, proof, t.get("a") == "1"))
         fieldlog.ev("claim", now, id=ev.id, pubkey=ev.pubkey, y=y, own=False, hops=int(hops), created_at=ev.created_at,
                     known=self.known(ev.pubkey))
         self.b.stats.inc("lt_claim_seen")
@@ -1082,10 +1094,14 @@ class LibreTagService:
         if q["send"] == "path" and any(len(h) != hs for h in path):
             return None
         how = q["send"]
+        if scope is None and heard is not None and heard["route"] in ("direct", "tdirect") and via_rp is not None:
+            # 0.11.2 (P3.3): a DIRECT copy carries no scope; the flood its path was learned from did, and that
+            # scope reached the tag, so the fallback flood uses it instead of the narrowest region served here
+            scope = via_rp.scope
         flood_scope = self._region(q.get("scope"), scope)
         pl = Plan(how, None if how == "flood" else path, hs, scope=flood_scope if how == "flood" else None,
                   fallback=bool(q.get("fallback")), fallback_scope=flood_scope, form=q.get("form"),
-                  tag_path=[bytes.fromhex(h) for h in q.get("tag_path", [])])
+                  tag_path=[bytes.fromhex(h) for h in q.get("tag_path", [])], report_scope=scope)
         pl.hops = 0 if how == "zero-hop" else len(path) if how == "path" else \
             (len(heard["path"]) if heard and heard.get("path") is not None and heard["route"] in ("flood", "tflood")
              else UNKNOWN_HOPS)
@@ -1205,27 +1221,39 @@ class LibreTagService:
         return (ps.index(pubkey) if pubkey in ps else (len(ps) if ps else 0), hops, score)
 
     def _counts(self, entry: MailboxEntry, pubkey: str, proof: str | None, p: bytes | None) -> bool:
-        """A rival claim counts from a configured peer; for an untimed entry also from an announced bridge
-        (or one the entry names) that proves it heard the report. Timed entries have no secret to prove
-        hearing with, so only peers count there. An ignored claim costs at worst a second identical
-        transmission, which repeaters merge (PROTOCOL.md 4.1, "Claims")."""
+        """A rival claim counts from a configured peer. An ACK claim (one trust rule in all three bridges) also
+        from an announced bridge or one the entry names in "p", without a proof: an ACK can never cause a flood.
+        A command claim for an untimed entry also from an announced bridge (or one the entry names) that proves
+        it heard the report. Timed command entries have no secret to prove hearing with, so only peers count
+        there. An ignored claim costs at worst a second transmission (PROTOCOL.md 4.1, "Claims")."""
         if pubkey in self.peers:
             return True
+        if entry.ack:
+            return pubkey in self.announced or pubkey in entry.p
         if entry.at is not None or p is None or proof is None:
-            return pubkey in self.peers or (entry.ack and (pubkey in self.announced or pubkey in entry.p))
+            return False
         if not (pubkey in self.announced or pubkey in entry.p):
             return False
         return proof == market.claim_proof(p, pubkey)
 
+    def _note_counts(self, entry: MailboxEntry, pubkey: str) -> bool:
+        """An "ack sent" note counts under the same rule as an ACK claim."""
+        return self.known(pubkey) or pubkey in entry.p
+
+    def _noted(self, entry: MailboxEntry, y: str, since: float) -> bool:
+        return any(t >= since and self._note_counts(entry, pk) for t, pk in self.ack_notes.get(y, ()))
+
     async def _claim(self, entry: MailboxEntry, hops: int | None, wait_s: float, p: bytes | None = None,
-                     y: str | None = None) -> bool:
-        """Publish a kind 24244 claim for the entry's `y` (without waiting for the relays), wait `wait_s`,
-        True if this bridge won."""
+                     y: str | None = None) -> int:
+        """Publish a kind 24244 claim for the entry's `y` (without waiting for the relays), wait `wait_s`, and
+        return this bridge's place among the counted claims of the same kind: 0 won, 1 the runner-up, ..."""
         y = y or entry.y
         hops = hops if hops is not None else UNKNOWN_HOPS
         now = self.b.clock()
         tags = [["y", y], ["hops", str(hops)]]
-        if p is not None and self.key and entry.at is None:
+        if entry.ack:
+            tags.append(["a", "1"])  # an ACK claim: never part of a command's election, and no proof
+        elif p is not None and self.key and entry.at is None:
             tags.append(["proof", market.claim_proof(p, self.pubkey)])
         claim = self._sign(int(now), NOSTR_CLAIM_KIND, tags)
         mine = self._rank(entry, claim.pubkey, hops, claim_score(claim.pubkey, bytes.fromhex(y)))
@@ -1233,17 +1261,16 @@ class LibreTagService:
         self.b._spawn(self.b.pool.publish(claim.to_dict(), retry=False))
         await asyncio.sleep(wait_s)
         now = self.b.clock()
-        rivals = [self._rank(entry, pk, h, s) for t, h, s, eid, pk, proof in self.claims.get(y, ())
-                  if now - t <= CLAIM_MAX_AGE_S and eid != claim.id and pk != claim.pubkey
-                  and self._counts(entry, pk, proof, p)]
-        ignored = sum(1 for c in self.claims.get(y, ()) if now - c[0] <= CLAIM_MAX_AGE_S and c[3] != claim.id) \
-            - len(rivals)
+        same = [c for c in self.claims.get(y, ()) if now - c[0] <= CLAIM_MAX_AGE_S and c[3] != claim.id
+                and c[4] != claim.pubkey and c[6] == entry.ack]
+        rivals = [self._rank(entry, c[4], c[1], c[2]) for c in same if self._counts(entry, c[4], c[5], p)]
+        ignored = len(same) - len(rivals)
         if ignored > 0:
             self.b.stats.inc("lt_claim_ignored", ignored)
-        won = not rivals or mine < min(rivals)
-        fieldlog.ev("claim", id=claim.id, y=y, own=True, hops=hops, won=won, rivals=len(rivals),
-                    ignored=max(ignored, 0) or None, wait_ms=round(wait_s * 1000), at=entry.at)
-        return won
+        place = sum(1 for r in rivals if r < mine)
+        fieldlog.ev("claim", id=claim.id, y=y, own=True, hops=hops, won=place == 0, place=place, rivals=len(rivals),
+                    ignored=ignored or None, wait_ms=round(wait_s * 1000), at=entry.at, ack=entry.ack or None)
+        return place
 
     def _inflight(self, key: str) -> None:
         """Mark an ACK for this report (y, or via@at for a slot) as on its way: a command for it waits."""
@@ -1284,7 +1311,7 @@ class LibreTagService:
             stats.inc(why)
             fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason=self._reason(why))
             return
-        if self.cfg.claim and not await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref):
+        if self.cfg.claim and await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref) != 0:
             stats.inc("lt_cmd_lost_claim")
             fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="lost_claim")
             # Close all sibling y tags of this report entry (e.g. copy 10 arriving 8 s later)
@@ -1454,8 +1481,39 @@ class LibreTagService:
         finally:
             self._ack_finished(key)
 
+    def _ack_reserve(self, now: float) -> bool:
+        """Reserve one slot of the hourly ACK budget before any wait or claim round: a bridge at the cap must
+        not claim (it would win the round and keep the others from sending). Sends in progress count."""
+        if self.b.ledger.ack_tx_count(now - 3600) + self.ack_reserved >= self.cfg.acks_per_hour:
+            return False
+        self.ack_reserved += 1
+        return True
+
     async def _deliver_ack_inner(self, entry: MailboxEntry, plan: Plan, y: str, rp: ReportPath,
                                  at: int | None) -> bool:
+        stats, cfg = self.b.stats, self.cfg
+        if not self._ack_reserve(self.b.clock()):
+            stats.inc("lt_ack_hourly_cap")
+            what = "ack_near" if plan.form == "near" else "ack_routed"
+            fieldlog.ev("tx_skip", id=entry.event_id, y=y, what=what, at=at, reason="hourly_cap")
+            if at is not None:
+                self._miss(entry, "blocked", self.b.clock())  # a timed ACK that falls due and is not sent
+            return False
+        try:
+            return await self._deliver_ack_reserved(entry, plan, y, rp, at)
+        finally:
+            self.ack_reserved -= 1
+
+    async def _ack_takeover(self, entry: MailboxEntry, y: str, rp: ReportPath, t0: float) -> bool:
+        """The runner-up of a lost ACK round: send when the winner's "ack sent" note does not come within
+        ack_takeover_s after the round while the copy is still within ack_live_window_s."""
+        await asyncio.sleep(self.cfg.ack_takeover_s)
+        if self._noted(entry, y, t0 - 1):
+            return False
+        return self.b.clock() - rp.heard_at <= self.cfg.ack_live_window_s
+
+    async def _deliver_ack_reserved(self, entry: MailboxEntry, plan: Plan, y: str, rp: ReportPath,
+                                    at: int | None) -> bool:
         stats, ledger, cfg = self.b.stats, self.b.ledger, self.cfg
         pa, dg = self._ack_datagram(entry, plan)
         what = "ack_near" if plan.form == "near" else "ack_routed"
@@ -1470,14 +1528,17 @@ class LibreTagService:
             await asyncio.sleep(self.b.rng.uniform(cfg.ack_jitter_min_s, cfg.ack_jitter_max_s))
         elif not rp.is_direct and cfg.claim:
             # the first routed ACK of a flood: several bridges may have heard it over hops
-            won = await self._claim(entry, plan.hops, cfg.claim_routed_ack_s, None, y)
-            if not won:
-                stats.inc("lt_ack_lost_claim")
-                skip("lost_claim")
-                return False
-            if any(t >= t0 - 1 for t, _ in self.ack_notes.get(y, ())):
+            place = await self._claim(entry, plan.hops, cfg.claim_routed_ack_s, None, y)
+            if place == 0 and self._noted(entry, y, t0 - 1):
                 stats.inc("lt_ack_note_seen")  # a bridge in direct range answered already
                 skip("ack_note")
+                return False
+            if place == 1 and await self._ack_takeover(entry, y, rp, t0):
+                stats.inc("lt_ack_takeover")  # the winner sent no note in time: the runner-up answers
+                fieldlog.ev("ack_takeover", id=entry.event_id, y=y, xa=pa[:4])
+            elif place != 0:
+                stats.inc("lt_ack_lost_claim")
+                skip("lost_claim")
                 return False
         if ledger.payload_sent(b"ack" + pa):
             stats.inc("lt_ack_dup_on_air")
@@ -1485,12 +1546,6 @@ class LibreTagService:
             return False
         if not ledger.mailbox_pending(entry.event_id):
             skip("cancelled")
-            return False
-        if ledger.ack_tx_count(self.b.clock() - 3600) >= cfg.acks_per_hour:
-            stats.inc("lt_ack_hourly_cap")
-            skip("hourly_cap")
-            if at is not None:
-                self._miss(entry, "blocked", self.b.clock())  # a timed ACK that falls due and is not sent
             return False
         until = (at + cfg.timed_retry_until_s) if at is not None else None
         max_tries = self._max_tries()
@@ -1518,15 +1573,22 @@ class LibreTagService:
         for v in entry.via_list:
             ledger.report_path_touch(v, now)  # R33: renew record and lock on both near and routed ACKs
         if plan.form == "routed":
-            if rp.is_direct and not rp.path:
-                ledger.report_path_learn(y, plan.tag_path, plan.path_hash_size, now)  # the path under the new x
+            if rp.is_direct and (not rp.path or rp.scope is None) and \
+                    len(plan.tag_path or []) <= quietmesh.PATH_MAX_HOPS:
+                ledger.report_path_learn(y, plan.tag_path, plan.path_hash_size, now,
+                                         scope=plan.report_scope)  # the path (and its flood's scope) under the new x
             self.path_sends[y] = {"t": now, "via": entry.via, "hops": len(plan.tag_path)}
             while len(self.path_sends) > 2048:
                 self.path_sends.popitem(last=False)
         log.info("LT2 ACK for %s sent %s%s", y, plan.form, f" along {len(plan.route)} hops" if plan.route else "")
         tags = [["y", y], ["ack", NOTE_ACK_NEAR if plan.form == "near" else NOTE_ACK_ROUTED], ["e", entry.event_id]]
-        if plan.form == "routed" and plan.path_x:
-            tags.append(["via", plan.path_x])  # the path record the tag's next routed copy names (PROTOCOL.md 4.3)
+        if plan.form == "routed":
+            n = len(plan.tag_path)
+            tags.append(["hops", str(n)])  # path entries in the routed ACK (1..3)
+            if plan.path_x and n <= quietmesh.PATH_MAX_HOPS:
+                # the path record the tag's next routed copy names (PROTOCOL.md 4.3); with 3 hops the ACK is
+                # evidence only: the tag stores no path, so no later command may name it as via
+                tags.append(["via", plan.path_x])
         if at is not None:
             tags.append(["at", str(at)])
         self._note(tags, now)
@@ -1625,7 +1687,7 @@ class LibreTagService:
                 return
             wait = max(entry.at - self.b.clock(), 0.0)
             if cfg.claim:
-                if not await self._claim(entry, plan.hops, max(wait, cfg.claim_wait_s)):
+                if await self._claim(entry, plan.hops, max(wait, cfg.claim_wait_s)) != 0:
                     stats.inc("lt_cmd_lost_claim")
                     return
             elif wait:

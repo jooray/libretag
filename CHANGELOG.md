@@ -2,6 +2,28 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.3 (2026-12-10): tracker firmware 0.11.2, a ladder that remembers what worked
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.2 |
+| Android app | 0.17.3 (bundles firmware 0.11.2; reads `hops` on "ack sent" notes) |
+| Android bridge ("Nostr bridge") | 0.7.1 (routed ACKs over 3 repeaters, fast publish, reply scope) |
+| Python bridge (`nostrmesh`) and tools (`libretag`) | 0.8.2 (the same bridge changes; the ladder and `scale_ms` reference) |
+| Web app | 0.6.3 (ignores ACK claims for "command sent", sibling ACKs for copy 10, "ack sent" note settling) |
+| ZephCore bridge node | patch 0081 (claim round, claims, ACK budget, reply scope) |
+
+- **Scope ladder** (PROTOCOL 2.7): a level that got an ACK or a command is proven and survives one unanswered flood without copy 10. After 24 h it probes one level narrower; a failed probe sends copy 10 at the proven level and the next probe waits twice as long (up to 7 days). Evidence at an already proven level keeps the probe clock (probes at 24 h, 48 h, 96 h, 7 days). Two climbs in a row from the narrowest level that go round unanswered make the ladder quiet: no copy 10 except in LOST. Unscoped is only ever copy 10, at most once in 24 h minus 10 min; after a clean boot that allowance is free, after a reset loop it counts as spent. An answer that cannot be attributed to copy 0 counts as delivered but proves no level. Time no longer resets the ladder. This replaces the 0.11.1 reset 24 h after widening, which a 24 h heartbeat hit before every flood.
+- **Copy 10 wait scales with the preset:** 12 s from the end of copy 0 on SF7/62.5/CR5, 23.5 s on SF8/62.5/CR8, at most 24 s. The decision point after a hello scales the same way.
+- **Routed ACKs over 3 repeaters** (15 to 23 B). Such an ACK is evidence for the ladder only: the tag stores no path, keeps flooding and leaves the no-fix backoff unchanged. Copy 11 and commands along a path stay at 2 repeaters; a command for a tag farther away goes as a flood. Bridges publish a report heard over 1 to 3 hops after 0.3 to 0.8 s (4 or more hops: 2 to 5 s).
+- **"Ack sent" note** for a routed ACK carries `["hops", n]`, and `["via", x]` only when `n` is at most 2. The Android app treats a note with more than 2 hops as evidence only: no routed bridge or `via`, the link stays FAR, and no "heard but does not get the answers" notice.
+- **Reply scope for a DIRECT copy 11:** a bridge's flood or fallback flood for it uses the scope of the flood its path was learned from, stored with the path (Python, Android and Heltec bridges).
+- **Heltec bridge node:** the 2 s claim round only for the first live routed ACK of a flood copy (not for timed ACKs or DIRECT arrivals), with `["y"]`, `["hops"]` and `["a", "1"]` claims (no proof) and the same yield rule as the other bridges; the runner-up takes over after 3 s; the budget slot is reserved before the round and charged when the ACK is on air (120 an hour); an ACK that did not go on air releases its entry. All three bridges (Python, Android, Heltec) also let a DIRECT copy 11 answered along an earlier flood's path take that path and scope.
+- **Same-radio borders:** the one copy keeps the own country's region instead of going unscoped (Basel and Genève send `ch`, Komárno `sk`), and the neighbour's region is a ladder level after the home ones (Chiasso: `ch`, then unscoped).
+- **Country map:** the coast spills about 5 km into the sea (it spilled about 17 km), and a sea cell an island's outline crosses belongs to that island's country. Borkum, Juist and Helgoland now plan on the German radio. Near a border on the same radio a tag keeps its country while that country is within 1.5 km, so GPS noise at a grid edge no longer flips the region.
+- **GNSS indoors:** a search whose GSV lists show no satellite with an SNR ends after 25 s instead of 90 s, in IDLE only. Never twice in a row, never on a forced report or after a failed check, on the first fix after boot, in the first search of a new mode, after a fix, or when the last full search was a day ago.
+- **Web app:** `isAckClaim` makes it ignore `["a", "1"]` claims when it watches for "command sent"; `siblingAckPlan` publishes a sibling ACK entry for copy 10; an "ack sent" note settles the ACK by `e`. It still parses no routed ACKs and sets no path from a note.
+
 ## 0.17.2: tracker firmware 0.11.1, flood regions in six more countries
 
 | Part | Version |

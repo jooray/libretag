@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Wed, 9 Dec 2026 23:57:03 +0100
+Subject: [PATCH] LibreTag 0.11.2: routed ACKs over 3 repeaters (evidence only,
+ no stored path)
+
+---
+ zephcore/app/BridgeMesh.cpp   | 2 +-
+ zephcore/app/BridgeMesh.h     | 8 ++++----
+ zephcore/src/main_tracker.cpp | 2 +-
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index f500ca4..2ab2c62 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -374,7 +374,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 			lk->reply_scoped = false;
+ 			lk->reply_scope[0] = '\0';
+ 		}
+-		if (!is_direct && hops >= 1 && hops <= LT_PATH_MAX) {
++		if (!is_direct && hops >= 1 && hops <= LT_ACK_PATH_MAX) { /* 3: routed ACKs only (0.11.2) */
+ 			lk->hash_size = pkt->getPathHashSize();
+ 			lk->hops = hops;
+ 			size_t pbytes = (size_t)hops * lk->hash_size;
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index db6e632..4993ad1 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -127,8 +127,8 @@ class BridgeMesh : public Dispatcher {
+ 		bool has_path;
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+-		uint8_t tag_path[LT_PATH_MAX * 3]; /* tag -> bridge order (for lt_ack_routed payload) */
+-		uint8_t rev_path[LT_PATH_MAX * 3]; /* bridge -> tag order (for DIRECT packet header) */
++		uint8_t tag_path[LT_ACK_PATH_MAX * 3]; /* tag -> bridge order (for lt_ack_routed payload) */
++		uint8_t rev_path[LT_ACK_PATH_MAX * 3]; /* bridge -> tag order (for DIRECT packet header) */
+ 		bool reply_scoped;
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 		uint32_t heard_ts;
+@@ -190,8 +190,8 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t pa[LT_ACK_LEN];
+ 		uint8_t hash_size;
+ 		uint8_t hops;
+-		uint8_t tag_path[LT_PATH_MAX * 3];
+-		uint8_t rev_path[LT_PATH_MAX * 3];
++		uint8_t tag_path[LT_ACK_PATH_MAX * 3];
++		uint8_t rev_path[LT_ACK_PATH_MAX * 3];
+ 		uint32_t at_ts;
+ 	};
+ 	static constexpr size_t PACK_CAP = 8;
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index b41881e..23dab2a 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -3902,7 +3902,7 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k
+ 	ev_link_changed(was);
+ 	LOG_INF("%s ACK for n=%u k=%u hold %u%s%s", a.routed ? "routed" : "near", n_report, k, a.hold,
+ 		a.more ? " more" : "", a.keep_anchor ? " keep" : "");
+-	if (a.routed) {
++	if (a.routed && a.count <= LT_PATH_MAX) { /* 3 repeaters: evidence only, no path stored (0.11.2) */
+ 		path_t_s = uptime_s();
+ 		path_t_ok = true;
+ 	}

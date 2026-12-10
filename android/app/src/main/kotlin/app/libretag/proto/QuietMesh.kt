@@ -100,7 +100,7 @@ object QuietMesh {
 
     /**
      * The tag's check of an ACK datagram (channel content). Near form: exactly 13 B, ROUTED 0.
-     * Routed form: ROUTED 1, then pl and 1 or 2 entries of 1..3 B, nothing after. The app never
+     * Routed form: ROUTED 1, then pl and 1 to 3 entries of 1..3 B (3: evidence only, 0.11.2), nothing after. The app never
      * receives an ACK; this is here for the vectors and the bench.
      */
     fun ackOpen(cmdE: ByteArray, n: Long, k: Int, dg: ByteArray): Ack? {
@@ -111,7 +111,7 @@ object QuietMesh {
         if (rest.isEmpty()) return null
         val hs = ((rest[0].toInt() and 0xFF) shr 6) + 1
         val count = rest[0].toInt() and 0x3F
-        if (hs !in 1..3 || count !in 1..PATH_MAX_HOPS) return null
+        if (hs !in 1..3 || count !in 1..3) return null
         if (rest.size != 1 + hs * count) return null
         val path = (0 until count).map { LibreTag.bytesToHex(rest.copyOfRange(1 + it * hs, 1 + (it + 1) * hs)) }
         return a.copy(hashSize = hs, path = path)

@@ -890,10 +890,20 @@ class LibreTagApp : Application() {
         // the ACK the first copy could not get
         val ack = now.lastAck?.takeIf { it.n == n }
         val needNode = via == "mesh" && nodeDirect && ack?.path != "node"
-        val needNostr = via == "nostr" && ack == null
+        // finding 1: a sibling copy (another x of the same n) gets its own live entry while no note settled one of n's
+        // entries; a bridge that heard only this copy cannot use an entry that names another copy's x
+        val sibling = via == "nostr" && ack != null && j in app.libretag.proto.QuietMesh.J_ON_AIR &&
+            app.libretag.data.QuietPlan.siblingAckAllowed(ack, n, x, app.libretag.proto.QuietMesh.formFor(j).wire)
+        val needNostr = via == "nostr" && (ack == null || sibling)
         if (needNode || needNostr) {
-            val keepAnchor = app.libretag.data.QuietPlan.shouldKeepAnchor(now, j, now.last ?: pos, System.currentTimeMillis())
-            ackReport(now, n, j, now.last ?: pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x, keepAnchor = keepAnchor)
+            // a sibling carries what the first entry of n said (KEEP_ANCHOR or not): whichever copy's ACK lands, the tag does the same
+            val keepAnchor = if (sibling) ack?.keepAnchor == true else app.libretag.data.QuietPlan.shouldKeepAnchor(now, j, now.last ?: pos, System.currentTimeMillis())
+            // a sibling goes live or not at all: the timed entries of n (if any) already name every copy
+            val choice = if (!sibling || needNode) null else app.libretag.data.QuietPlan.ackChoice(true, false, now.canCommand, j, false, false,
+                nodeRxMeta, mesh.canZeroHop, reportAgeMs("nostr", receivedAtMs))
+                .let { c -> if (c.way == app.libretag.data.QuietPlan.AckWay.NOSTR) c else c.copy(way = app.libretag.data.QuietPlan.AckWay.SKIP, why = "sibling_" + c.why) }
+            if (sibling) DiagLog.ev("ack", "tag" to t.id, "n" to n, "j" to j, "x" to x, "sibling" to true, "way" to choice?.way?.name)
+            ackReport(now, n, j, now.last ?: pos, receivedAtMs, viaNode = via == "mesh", nodeDirect = nodeDirect, x = x, choice = choice, keepAnchor = keepAnchor)
             // a live ACK went out now: unless KEEP_ANCHOR was set, the tag anchors on n, so n is a candidate grid (PROTOCOL.md 2.6);
             // when KEEP_ANCHOR was set, refresh the kept anchor's vias with x so a newly nearby bridge can serve timed slots (Audit 2.1 C).
             val last = store.get(t.id)?.lastAck?.takeIf { it.n == n && !it.timed }
@@ -1776,10 +1786,13 @@ class LibreTagApp : Application() {
                 val foreign = app.libretag.data.QuietPlan.foreignAckNote(ev.tags, isOwn)
                 if (report != null && foreign) onForeignAckNote(report.first, report.second, y, ev)
                 // the note for our own entry (a timed note's y is our xa; one without e cannot be told apart)
-                if (key != null) onAckNote(key.tracker, ev, y, ackForm, key.n, own = tag("e")?.let(isOwn) ?: true)
+                if (key != null) onAckNote(key.tracker, ev, y, ackForm, key.n, own = tag("e")?.let(isOwn) ?: true, e = tag("e"))
             }
             return
         }
+        // a claim for a routed ACK (["a", "1"], PROTOCOL.md 4.1, 4.3) shares the y of the report copy with the command
+        // entries for that report: it is never a command claim
+        if (app.libretag.data.QuietPlan.isAckClaim(ev.tags)) return
         if (key == null || key.seq == ACK_SEQ) return
         val (id, seq) = key.tracker to key.seq
         // 4.1: only a claim signed by an announced bridge key counts (random keys are anyone's)
@@ -1824,18 +1837,27 @@ class LibreTagApp : Application() {
      * "ack sent" (PROTOCOL.md 4.3): a bridge transmitted an ACK for one of our entries' y; an ["ack","2"] author is the p
      * of the next routed entries. [own]: the note names our entry (only then it is the note for our ACK).
      */
-    private fun onAckNote(id: String, ev: NostrEvent, y: String, form: String, keyN: Long = -1L, own: Boolean = true) {
+    private fun onAckNote(id: String, ev: NostrEvent, y: String, form: String, keyN: Long = -1L, own: Boolean = true, e: String? = null) {
         // a routed note names the path record it used (["via", x], PROTOCOL.md 4.3): the next routed entries name it.
         // Its y is no path record for a timed ACK (y is the xa there), so only via counts
         val via = ev.tags.firstOrNull { it.size >= 2 && it[0] == "via" }?.get(1)?.takeIf { app.libretag.nostr.isLowerHex(it, 4) }
         val timedNote = ev.tags.any { it.size >= 2 && it[0] == "at" }
-        store.updateTracker(id) { t ->
-            val a = t.lastAck
-            val updated = if (own && app.libretag.data.QuietPlan.ackNoteApplies(a, keyN, timedNote)) a!!.copy(noteAt = ev.createdAt * 1000) else a
-            t.copy(lastAck = updated, acksNoNote = if (own) 0 else t.acksNoNote,
-                routedVia = if (form == "2" && via != null) via else t.routedVia, routedBridge = if (form == "2") ev.pubkey else t.routedBridge)
+        // ["hops", n] (0.11.2 bridges): a routed ACK over 3 repeaters is evidence only, the tag stored no path,
+        // so neither its via nor its author is the route of the next commands; a malformed hops says nothing
+        val hops = app.libretag.data.QuietPlan.ackNoteHops(form, ev.tags)
+        var matched = false
+        var route: Pair<String, String>? = null
+        if (own) store.updateTracker(id) { t ->
+            // matched to our record by the entry id (and so to its report window); bridge and via only as a pair
+            val r = app.libretag.data.QuietPlan.applyAckNote(t.lastAck, e, keyN, timedNote, ev.createdAt * 1000, form, hops, via, ev.pubkey)
+            matched = r.matched
+            route = r.route
+            if (!r.matched) t
+            else t.copy(lastAck = r.ack, acksNoNote = 0,
+                routedVia = r.route?.second ?: t.routedVia, routedBridge = r.route?.first ?: t.routedBridge)
         }
-        DiagLog.ev("ack_note", "tag" to id, "y" to y, "ack" to form, "via" to via, "pubkey" to ev.pubkey, "at" to ev.tags.firstOrNull { it.size >= 2 && it[0] == "at" }?.get(1),
+        DiagLog.ev("ack_note", "tag" to id, "y" to y, "ack" to form, "e" to e, "via" to via, "hops" to hops, "pubkey" to ev.pubkey,
+            "at" to ev.tags.firstOrNull { it.size >= 2 && it[0] == "at" }?.get(1), "matched" to matched, "route" to (route != null),
             "note_ms" to store.get(id)?.lastAck?.let { ev.createdAt * 1000 - it.at })
     }
 
@@ -2241,9 +2263,13 @@ class LibreTagApp : Application() {
             "hold" to hold, "more" to more, "keep_anchor" to keepAnchor, "report_age_ms" to System.currentTimeMillis() - reportAt, "id" to ev.id)
         // recorded at once: a relay copy of the same report arriving before the bridge's 100 to 600 ms jitter is over
         // must not add an ACK entry for another bridge (two ACKs on air)
+        val nodeTry = app.libretag.data.AckTry(x, "near", ev.id)
         store.updateTracker(t.id) { cur ->
-            if (cur.lastN != n || cur.lastAck?.n == n) cur
-            else cur.copy(lastAck = app.libretag.data.AckRec(n, System.currentTimeMillis(), hold, "near", "node", timed = false, reportAt = reportAt, xa = xa, keepAnchor = keepAnchor, eventId = ev.id))
+            val a = cur.lastAck
+            if (cur.lastN != n) cur
+            else if (a?.n == n) cur.copy(lastAck = a.copy(tries = (a.tries + nodeTry).distinct(), entryIds = (a.entryIds + ev.id).distinct()))
+            else cur.copy(lastAck = app.libretag.data.AckRec(n, System.currentTimeMillis(), hold, "near", "node", timed = false, reportAt = reportAt, xa = xa,
+                keepAnchor = keepAnchor, eventId = ev.id, tries = listOf(nodeTry), entryIds = listOf(ev.id)))
         }
         toOwnNode(ev.toJson())
         // no send from the node within a few seconds (radio refused, another bridge's ACK heard first): timed entries
@@ -2264,8 +2290,12 @@ class LibreTagApp : Application() {
             if (!ok) return
             localAcks.remove(id)
             val tag = mailboxKeys.byId(id)?.tracker ?: return
+            // this phone's node sent it: as good as an "ack sent" note, no sibling entries for this report after it
             store.updateTracker(tag) { cur ->
-                if (cur.lastN != tmpl.n) cur else cur.copy(lastAck = tmpl.copy(at = at))
+                val a = cur.lastAck?.takeIf { it.n == tmpl.n }
+                if (cur.lastN != tmpl.n) cur
+                else cur.copy(lastAck = tmpl.copy(at = at, tries = a?.tries.orEmpty(), entryIds = (a?.entryIds.orEmpty() + id).distinct(),
+                    noteAt = a?.noteAt ?: at, noteHops = a?.noteHops, settledBy = a?.settledBy ?: id))
             }
             DiagLog.ev("ack_node", "tag" to tag, "n" to tmpl.n, "xa" to tmpl.xa, "timed" to tmpl.timed, "how" to how, "at" to at)
             return
@@ -2292,7 +2322,8 @@ class LibreTagApp : Application() {
         val ce = chainFor(t)?.cmd(LibreTag.epoch(n)) ?: return false
         val nowS = System.currentTimeMillis() / 1000
         val routedForm = form == app.libretag.proto.QuietMesh.Form.ROUTED
-        val p = if (routedForm) listOfNotNull(t.routedBridge) else bridges.receiptAuthors(x, RECEIPT_WAIT_MS).take(1)
+        // copy 10 goes out only after copy 0 got no answer: no bridge heard it zero-hop, so no receipt to wait for (0.11.2)
+        val p = if (routedForm) listOfNotNull(t.routedBridge) else if (j == 10) emptyList() else bridges.receiptAuthors(x, RECEIPT_WAIT_MS).take(1)
         val tags = listOf(listOf("v", "3"), listOf("a", "1"), listOf("y", x), listOf("route", app.libretag.proto.QuietMesh.ackRoute(form))) +
             listOfNotNull(t.routedVia?.takeIf { routedForm }?.let { listOf("via", it) }) + p.map { listOf("p", it) } +
             listOf(listOf("expiration", (nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S).toString()))
@@ -2303,7 +2334,8 @@ class LibreTagApp : Application() {
         // "ack sent" note can arrive while slower relays are still finishing their OK, and must not be
         // overwritten with noteAt = null.
         val sentAt = System.currentTimeMillis()
-        val pendingAck = app.libretag.data.AckRec(n, sentAt, hold, form.wire, "nostr", reportAt = reportAt, xa = xa, keepAnchor = keepAnchor, eventId = ev.id)
+        val pendingAck = app.libretag.data.AckRec(n, sentAt, hold, form.wire, "nostr", reportAt = reportAt, xa = xa, keepAnchor = keepAnchor, eventId = ev.id,
+            tries = listOf(app.libretag.data.AckTry(x, form.wire, ev.id)), entryIds = listOf(ev.id))
         var prevAck: app.libretag.data.AckRec? = null
         store.updateTracker(t.id) { cur ->
             prevAck = cur.lastAck
@@ -2329,7 +2361,8 @@ class LibreTagApp : Application() {
             if (waitMs > 0) delay(waitMs)
             val cur = store.get(t.id) ?: return@launch
             val a = cur.lastAck
-            if (cur.lastN == n && a != null && a.n == n && a.path == "nostr" && a.noteAt == null)
+            // a sibling entry has its own wait: only the newest attempt of n falls back, and only once (timedAcks)
+            if (cur.lastN == n && a != null && a.n == n && a.path == "nostr" && a.noteAt == null && a.settledBy == null && (a.timed || a.eventId == ev.id))
                 timedAcks(cur, n, form, hold, moreFor(cur), reportAt, "no_note")
         }
         return true
@@ -2366,6 +2399,8 @@ class LibreTagApp : Application() {
     private suspend fun timedAcks(t0: Tracker, n: Long, form: app.libretag.proto.QuietMesh.Form, hold: Int, more: Boolean, reportAt: Long, why: String) {
         val t = store.get(t0.id) ?: return
         if (t.lastN != n) return
+        // one timed set per report (a sibling's relay refusal or its own no-note wait must not add a second)
+        if (timedAckSets[t.id]?.n == n) { DiagLog.ev("ack", "tag" to t.id, "n" to n, "timed" to true, "skip" to "timed_already", "why" to why); return }
         val chain = chainFor(t) ?: return
         val ce = chain.cmd(LibreTag.epoch(n)) ?: return
         val now = System.currentTimeMillis()
@@ -2400,8 +2435,8 @@ class LibreTagApp : Application() {
         if (ids.isNotEmpty()) timedAckSets[t.id] = TimedAckSet(n, form, hold, more, reportAt, ids, lastAtS)
         if (!more && store.get(t.id)?.pending != null) timedAcksWithMore(t.id) // a command came in while they went out
         store.updateTracker(t.id) { cur ->
-            if (cur.lastAck?.n == n && (!cur.lastAck.timed || cur.lastAck.noteAt != null)) cur
-            else cur.copy(lastAck = app.libretag.data.AckRec(n, now, hold, form.wire, "nostr", timed = true, reportAt = reportAt))
+            cur.copy(lastAck = app.libretag.data.QuietPlan.recordTimedAck(cur.lastAck,
+                app.libretag.data.AckRec(n, now, hold, form.wire, "nostr", timed = true, reportAt = reportAt), ids))
         }
     }
 

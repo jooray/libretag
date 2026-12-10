@@ -266,6 +266,19 @@ def check_window_s(check_s: int, sf: int, bw_hz: int, cr: int) -> int:
     return max(check_s, min(w, CHECK_S_MAX))
 
 
+def scale_ms(ms: int, sf: int, bw_hz: int, cr: int) -> int:
+    """lt_scale_ms: a wait for an answer scaled to the preset like check_window_s, ms x (0.4 + 0.6 r),
+    at least ms, at most 2 ms (0.11.2: the copy 10 check, 12 s on SF7/62.5/CR5)."""
+    if not ms or not 5 <= sf <= 12 or bw_hz <= 0 or not 5 <= cr <= 8:
+        return ms
+    rsf, rbw, rcr = CHECK_REF
+    a = _quarter_symbols(CHECK_REF_LEN, sf, bw_hz, cr) << sf
+    r = _quarter_symbols(CHECK_REF_LEN, rsf, rbw, rcr) << rsf
+    n, d = a * rbw, r * bw_hz
+    w = (ms * (2 * d + 3 * n) + 5 * d - 1) // (5 * d)
+    return max(ms, min(w, 2 * ms))
+
+
 def vector_scenarios() -> list[dict]:
     """Wake-decision vectors for lt2.json: each scenario is a list of steps (input, expected output)
     run against one state from the start."""

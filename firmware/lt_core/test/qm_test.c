@@ -101,10 +101,10 @@ static void test_copies(const uint8_t chan[16])
 		      lt_route_is_direct(route) == (v->j == LT_J_NEAR || v->j == LT_J_ROUTED) && (pl & 0x3F) == v->path_n,
 		      "route of n=%u j=%u", v->n, v->j);
 	}
-	/* a path of 3 entries or 0 is not a copy 11 */
-	uint8_t pkt[96] = {LT_MC_HDR_REPORT_FLOOD, 0, 1, 2, 3}, h[6] = {1, 2, 3, 4, 5, 6};
-	CHECK(!lt_packet_set_path(pkt, 5, sizeof(pkt), 2, h, 3) && !lt_packet_set_path(pkt, 5, sizeof(pkt), 2, h, 0),
-	      "copy 11 takes 1 or 2 entries");
+	/* a path of 4 entries or 0 is refused (3: a routed ACK only, 0.11.2; the tag stores at most 2 for copy 11) */
+	uint8_t pkt[96] = {LT_MC_HDR_REPORT_FLOOD, 0, 1, 2, 3}, h[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+	CHECK(!lt_packet_set_path(pkt, 5, sizeof(pkt), 2, h, 4) && !lt_packet_set_path(pkt, 5, sizeof(pkt), 2, h, 0),
+	      "a path takes 1 to 3 entries");
 }
 
 static void test_acks(const uint8_t chan[16])
@@ -144,7 +144,7 @@ static void test_acks(const uint8_t chan[16])
 	}
 	for (size_t i = 0; i < sizeof(QV_RACKS) / sizeof(QV_RACKS[0]); i++) {
 		const struct qrack *v = &QV_RACKS[i];
-		uint8_t pa[13], dg[LT_ACK_ROUTED_MAX], cp[64], raw[96], rev[6];
+		uint8_t pa[13], dg[LT_ACK_ROUTED_MAX], cp[64], raw[96], rev[9];
 		lt_ack_t a;
 
 		lt_ack_seal(QV_CMD4, v->n, v->k, lt_ack_info(4, false, true), pa);
@@ -323,7 +323,7 @@ static void test_areas(void)
 		size_t nl;
 
 		CHECK((a == NULL) == (v->area == NULL) && (!a || !strcmp(a->scope, v->area)), "area: %s", v->name);
-		nl = lt_levels(a ? a->scope : NULL, v->macro, v->country, v->border, lev);
+		nl = lt_levels(a ? a->scope : NULL, v->macro, v->country, v->neighbour, lev);
 		CHECK(nl == v->nlev, "levels: %s (%zu)", v->name, nl);
 		for (size_t l = 0; l < nl && l < v->nlev; l++) {
 			CHECK((lev[l] == NULL) == (v->lev[l] == NULL) && (!lev[l] || !strcmp(lev[l], v->lev[l])), "level %zu: %s", l,
@@ -339,12 +339,22 @@ static void test_areas(void)
 		if (v->kind == 0) {
 			wide = lt_ladder_after_flood(&lad, QV_LADDER_LEVELS, v->evidence, v->important, v->now, v->unscoped_ok);
 			CHECK(wide == v->wide, "ladder %zu: copy 10 level %d", i, wide);
+		} else if (v->kind == 1) {
+			lt_ladder_tick(&lad, v->now);
 		} else {
-			lt_ladder_reset(&lad, v->now, v->kind == 2, false);
+			lt_ladder_reset(&lad, v->now, true, false);
 		}
-		CHECK(lad.lvl == v->lvl && lad.widened == (bool)v->widened && (!v->widened || lad.widened_at_s == v->widened_at),
+		CHECK(lad.lvl == v->lvl && lad.widened == (lad.lvl > 0) && (!v->widened_at || lad.widened_at_s == v->widened_at),
 		      "ladder %zu: lvl %u", i, lad.lvl);
+		CHECK(lad.quiet == (bool)v->quiet && lad.proven == (bool)v->proven && lad.miss == v->miss &&
+		      lad.probe == (bool)v->probe && lad.probe_bk == v->probe_bk && lad.rounds == v->rounds,
+		      "ladder %zu: quiet %d proven %d miss %u probe %d bk %u", i, lad.quiet, lad.proven, lad.miss, lad.probe,
+		      lad.probe_bk);
 	}
+	/* 0.11.2: the copy 10 wait scales with the preset (the same numbers in host/tests/test_wake.py) */
+	CHECK(lt_scale_ms(12000, 7, 62500, 5) == 12000 && lt_scale_ms(12000, 8, 62500, 8) == 23525 &&
+	      lt_scale_ms(12000, 10, 250000, 5) == 16606 && lt_scale_ms(12000, 12, 125000, 8) == 24000,
+	      "lt_scale_ms %u", lt_scale_ms(12000, 8, 62500, 8));
 	/* SET_AREA round trip (6 B scope, report encoding of the centre) */
 	lt_area_t in = {487000000, 212500000, 12, "sk-ke", "sk"}, out;
 	uint8_t args[14];

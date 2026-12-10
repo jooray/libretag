@@ -714,14 +714,16 @@ int lt_channel_unwrap_any(const uint8_t key[16], const uint8_t *payload, size_t 
 #define LT_ACK_RESERVED 0x80
 #define LT_ACK_STEALTH_NEAR_LEN 19
 #define LT_ACK_STEALTH_ROUTED_LEN 35
-#define LT_ACK_ROUTED_MAX (LT_ACK_LEN + 1 + 2 * 3)
-#define LT_PATH_MAX 2      /* the tag takes 1 or 2 entries (direct_max_hops) */
+#define LT_PATH_MAX 2      /* the tag stores and routes along 1 or 2 entries (direct_max_hops) */
+#define LT_ACK_PATH_MAX 3  /* 0.11.2: a routed ACK may come back over 3 repeaters (evidence only, no stored path) */
+#define LT_ACK_ROUTED_MAX (LT_ACK_LEN + 1 + LT_ACK_PATH_MAX * 3)
 #define LT_HOLD_UNIT_S 10800U
 #define LT_HOLD_DEFAULT 4
 #define LT_HOLD_MIN_EXTRA_S 300U
 #define LT_ACK_DECIDE_MS 12000U /* decision point after a hello (immediate cases) */
 #define LT_ACK_PER_HOP_MS 1500U /* + 1.5 s per hop after a routed copy (field walk: 0.6-1.2 s a hop) */
-#define LT_WIDE_AFTER_MS 12000U /* copy 10 when copy 0 got no ACK or command within 12 s (0.11.1; 8 s before) */
+#define LT_WIDE_AFTER_MS 12000U /* copy 10 when copy 0 got no ACK or command within 12 s of its end on
+                                 * SF7/62.5/CR5, scaled by lt_scale_ms on slower presets (0.11.2) */
 
 typedef struct {
 	uint8_t hold;        /* units of 3 h; 0 = every report has to arrive */
@@ -729,8 +731,8 @@ typedef struct {
 	bool routed;
 	bool keep_anchor;    /* 0.10.7: do not move schedule anchor on this live ACK */
 	uint8_t hash_size;   /* routed form: 1..3 */
-	uint8_t count;       /* routed form: 1 or 2 */
-	uint8_t path[LT_PATH_MAX * 3]; /* tag to bridge */
+	uint8_t count;       /* routed form: 1 to 3 (3: evidence for the ladder, the path is not stored) */
+	uint8_t path[LT_ACK_PATH_MAX * 3]; /* tag to bridge */
 } lt_ack_t;
 
 static inline uint8_t lt_ack_info_ex(uint8_t hold, bool more, bool routed, bool keep_anchor)
@@ -831,31 +833,69 @@ typedef struct {
  * lt_subregion_next in lt_region.h). */
 const lt_area_t *lt_area_at(bool has_fix, int32_t lat_e7, int32_t lon_e7, const lt_area_t *rows, size_t n,
                             const char *home_net);
-/* Flood scopes narrow to wide into out (NULL = unscoped, always last). Returns the count (1..4). */
+/* Flood scopes narrow to wide into out (NULL = unscoped, always last): area (or region), macro-region,
+ * country, then the region of a same-radio neighbour near the border (0.11.2, lt_border_neighbour; tried
+ * after the home levels fail, where the neighbour's repeaters deny unscoped floods), then unscoped. With
+ * all five the macro-region is dropped (LT_LEVELS_MAX): at a border the neighbour is the useful one.
+ * Returns the count (1..4). */
 size_t lt_levels(const char *area_scope, const char *macro_scope, const char *country_scope,
-                 bool same_radio_border, const char *out[LT_LEVELS_MAX]);
+                 const char *neighbour_scope, const char *out[LT_LEVELS_MAX]);
 /* SET_AREA arguments (14 B) <-> a row. Returns the slot (0..3, bit 7 = delete) or -1 when invalid. */
 int lt_set_area_decode(const uint8_t args[14], lt_area_t *row);
 void lt_set_area_encode(uint8_t slot, const lt_area_t *row, uint8_t args[14]);
 
 typedef struct {
 	uint8_t lvl;            /* index into the level list of the next flood */
-	bool widened;
-	uint32_t widened_at_s;
+	bool widened;           /* lvl > 0 */
+	uint32_t widened_at_s;  /* when the level was first proven or last probed (the probe clock; more
+	                         * evidence at the same level does not restart it) */
+	bool quiet;             /* 0.11.2: a climb from the narrowest level went round unanswered: no copy 10
+	                         * (except LOST and the unscoped probe) until evidence, an area change, a near
+	                         * ACK or a reboot */
+	bool proven;            /* an ACK or a command came for a flood at lvl */
+	uint8_t miss;           /* unanswered floods in a row at the proven level */
+	bool from0;             /* this climb started at the narrowest level and saw no evidence since */
+	uint8_t rounds;         /* such climbs that went round unanswered in a row: quiet at 2 (lost ACKs at
+	                         * three repeaters can empty one round, rarely two) */
+	bool probe;             /* the next copy 0 is a probe one level below the proven level `back` */
+	uint8_t back;           /* the proven level a probe returns to */
+	uint8_t probe_bk;       /* failed probes in a row: the next waits LT_PROBE_S << probe_bk, at most 7 d */
 } lt_ladder_t;
+#define LT_PROBE_S 86400U   /* a proven wider level probes one level narrower after 24 h */
+#define LT_PROBE_BK_MAX 3   /* 24 h, 48 h, 96 h, 192 h (capped at 7 d) */
+#define LT_QUIET_ROUNDS 2   /* unanswered rounds from the narrowest level before the ladder goes quiet */
 /* After flood copy 0 at lad->lvl: returns the level of copy 10 to send now (-1 none). `evidence`: an ACK
  * or a command (0.11.1: a heard repeat is not evidence). `important`: a flood that matters (copy 10 in
  * the same wake-up), otherwise only the next flood goes wider. Past the widest scoped level it goes
- * unscoped when `unscoped_ok` (once in 24 h), else back round to the narrowest level. */
+ * unscoped when `unscoped_ok` (once in 24 h), else back round to the narrowest level.
+ * 0.11.2 (after review): a proven level survives one unanswered flood (no copy 10: the ACK was likely
+ * lost); a failed probe sends copy 10 at the proven level, whatever `important`; two climbs from the
+ * narrowest level in a row that go round unanswered set `quiet`. Copy 0 never goes unscoped (with more
+ * than one level): unscoped is tried only as copy 10, once a day, when the climb passes the widest scoped
+ * level, and the ladder goes back round. */
 int lt_ladder_after_flood(lt_ladder_t *lad, uint8_t n_levels, bool evidence, bool important, uint32_t now_s,
                           bool unscoped_ok);
-/* back to the narrowest level after a near ACK, on entering or leaving an area, 24 h after it widened;
- * a routed ACK or an ACK to a flood keeps the level that worked */
+/* The flood at `lvl` got an ACK or a command (also a late one, after the ladder moved on): it is proven. */
+void lt_ladder_evidence(lt_ladder_t *lad, uint8_t lvl, uint32_t now_s);
+/* An answer arrived but it is not known which copy earned it (copy 10 or copy 11 was on air too): the report
+ * got through, so no quiet, no unanswered rounds, no miss; no level is proven or left (0.11.2). */
+void lt_ladder_delivered(lt_ladder_t *lad);
+/* Back to the narrowest level after a near ACK, on entering or leaving an area (a fresh climb). */
 void lt_ladder_reset(lt_ladder_t *lad, uint32_t now_s, bool near_ack, bool area_changed);
-/* An unscoped flood at most once in 24 h, in every mode (0.11.1; the name is older). */
+/* Before a flood: a proven level above the narrowest probes one level narrower when its time came
+ * (LT_PROBE_S << probe_bk since it was proven or last probed). Time never resets an unproven climb. */
+void lt_ladder_tick(lt_ladder_t *lad, uint32_t now_s);
+/* Delay scaled to the radio preset like lt_check_window_s: ms x (0.4 + 0.6 r), at least ms, at most 2 ms.
+ * Copy 10 waits lt_scale_ms(LT_WIDE_AFTER_MS, ...) after copy 0 went out (0.11.2: 12 s on SF7/62.5/CR5,
+ * about 23 s on SF8/62.5/CR8). */
+uint32_t lt_scale_ms(uint32_t ms, uint8_t sf, uint32_t bw_hz, uint8_t cr);
+/* An unscoped flood at most once a day, in every mode (0.11.1; the name is older). 0.11.2: 10 min of slack,
+ * so a daily heartbeat whose unscoped copy 10 went out 12 to 24 s after yesterday's copy 0 is not pushed
+ * back round by a few seconds. A list with one level (unscoped only) is not gated. */
+#define LT_UNSCOPED_GAP_S (86400U - 600U)
 static inline bool lt_idle_unscoped_ok(bool had, uint32_t last_s, uint32_t now_s)
 {
-	return !had || now_s - last_s >= 86400U;
+	return !had || now_s - last_s >= LT_UNSCOPED_GAP_S;
 }
 
 /* --- counter checkpoints (SPEC 3.2 budgets): multiples of 16 --- */

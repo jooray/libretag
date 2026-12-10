@@ -44,7 +44,8 @@ ACK_INFO_RESERVED = 0x80
 HOLD_UNIT_S = 3 * 3600
 HOLD_DEFAULT = 4                             # 12 h
 HOLD_MIN_EXTRA_S = 300                       # hold never shorter than one period + 5 min (unless 0)
-PATH_MAX_HOPS = 2                            # direct_max_hops default; the tag takes 1 or 2 entries
+PATH_MAX_HOPS = 2                            # direct_max_hops default; the tag stores and routes 1 or 2 entries
+ACK_PATH_MAX_HOPS = 3                        # 0.11.2: a routed ACK may come back over 3 repeaters (evidence only)
 STEALTH_NEAR_LEN = ACK_LEN + 6               # 19 B, the length of a channel ACK payload
 STEALTH_CMD_LEN = 35                         # a routed ACK in stealth is padded to a command's payload
 ACK_DECIDE_S = 12                            # decision point after a hello (immediate cases)
@@ -199,16 +200,16 @@ def path_len_byte(hash_size: int, count: int) -> int:
 def ack_routed(pa: bytes, hash_size: int, path: list[bytes]) -> bytes:
     """Routed form, built by the bridge: Pa (with ROUTED) || pl || path, path in the order tag to bridge.
     The path is not under the mac (the app does not know it, and it never goes through Nostr)."""
-    if len(pa) != ACK_LEN or not 1 <= len(path) <= PATH_MAX_HOPS or any(len(h) != hash_size for h in path):
-        raise ValueError("routed ACK needs Pa and 1 or 2 path entries of the hash size")
+    if len(pa) != ACK_LEN or not 1 <= len(path) <= ACK_PATH_MAX_HOPS or any(len(h) != hash_size for h in path):
+        raise ValueError("routed ACK needs Pa and 1 to 3 path entries of the hash size")
     return pa + bytes([path_len_byte(hash_size, len(path))]) + b"".join(path)
 
 
 def ack_open(cmd_e: bytes, n: int, k: int, datagram: bytes, stealth: bool = False) -> Ack | None:
     """The tag's check of an ACK datagram (channel content, or the stealth GRP_DATA payload).
     Near form: exactly 13 B with ROUTED 0 (stealth: 19 B, the last 6 random). Routed form: ROUTED 1,
-    then pl and 1 or 2 entries of 1..3 B, nothing after (stealth: random padding to 35 B). Refused: a
-    wrong tag or mac, reserved bits, ROUTED without a path, a path after a near form, 0 or 3+ entries,
+    then pl and 1 to 3 entries of 1..3 B, nothing after (stealth: random padding to 35 B). Refused: a
+    wrong tag or mac, reserved bits, ROUTED without a path, a path after a near form, 0 or 4+ entries,
     a length that does not match pl. Whether the packet came on a DIRECT route with an empty path is
     checked by the caller (a routed ACK is taken only that way)."""
     if len(datagram) < ACK_LEN:
@@ -224,7 +225,7 @@ def ack_open(cmd_e: bytes, n: int, k: int, datagram: bytes, stealth: bool = Fals
     if not rest:
         return None
     hs, count = (rest[0] >> 6) + 1, rest[0] & 0x3F
-    if hs not in HASH_SIZES or not 1 <= count <= PATH_MAX_HOPS:
+    if hs not in HASH_SIZES or not 1 <= count <= ACK_PATH_MAX_HOPS:
         return None
     need = 1 + hs * count
     if len(rest) < need or (not stealth and len(rest) != need) or (stealth and len(datagram) != STEALTH_CMD_LEN):
@@ -504,33 +505,76 @@ def area_at(lat: float | None, lon: float | None, areas: list[Area], home_networ
     return None
 
 
-def levels(area_scope: str | None, country_scope: str | None, same_radio_border: bool,
+LEVELS_MAX = 4  # firmware LT_LEVELS_MAX
+
+
+def levels(area_scope: str | None, country_scope: str | None, neighbour_scope: str | None = None,
            macro_scope: str | None = None) -> list[str | None]:
-    """Flood scopes narrow to wide: the area's (or kraj's), optional macro-region (e.g. sk-zapad),
-    the country's (skipped near a border to a neighbour on the same radio with another or no region),
-    then unscoped (None), which is always last."""
+    """Flood scopes narrow to wide: the area's (or kraj's), optional macro-region (e.g. sk-zapad), the
+    country's, the region of a same-radio neighbour near the border (0.11.2, firmware lt_border_neighbour:
+    tried after the home levels, where the neighbour's repeaters deny unscoped floods), then unscoped
+    (None), which is always last. With all five the macro-region is dropped (LEVELS_MAX = 4)."""
     out: list[str | None] = []
+    nb = neighbour_scope or None
+    if nb and nb in (area_scope, country_scope):
+        nb = None  # already a home level
     if area_scope:
         out.append(area_scope)
-    if macro_scope and macro_scope not in out:
+    if macro_scope and macro_scope not in out and not (nb and country_scope and len(out) + 4 > LEVELS_MAX):
         out.append(macro_scope)
-    if country_scope and not same_radio_border and country_scope not in out:
+    if country_scope and country_scope not in out:
         out.append(country_scope)
+    if nb and nb not in out and len(out) + 2 <= LEVELS_MAX:
+        out.append(nb)
     out.append(None)
     return out
+
+
+PROBE_S = 24 * 3600    # a proven wider level probes one level narrower after 24 h (0.11.2)
+PROBE_BK_MAX = 3       # then 48 h, 96 h, 192 h (capped at 7 days) after failed probes
+QUIET_ROUNDS = 2       # unanswered rounds from the narrowest level before the ladder goes quiet
 
 
 @dataclass
 class Ladder:
     """`lvl`: index into levels() of the next flood. Evidence that a level works is an ACK or a command
-    (0.11.1: a repeater heard repeating the flood is no longer evidence: a repeat says nothing about a
-    bridge). Without evidence the next flood goes one level wider; past the widest scoped level it goes
-    unscoped when that is allowed (once in 24 h), otherwise back to the narrowest level, so a tag keeps
-    cycling through the scopes until one is answered. A near ACK, entering or leaving an area, and 24 h
-    after the last widening put it back to 0; a routed ACK or an ACK to a flood keeps the level that
-    worked."""
+    (0.11.1: a repeater heard repeating the flood is no longer evidence). Without evidence the next flood
+    goes one level wider; past the widest scoped level it goes unscoped when that is allowed (once in
+    24 h), otherwise back to the narrowest level, so a tag keeps cycling through the scopes until one is
+    answered. 0.11.2 (after review): a level with evidence is proven and survives one unanswered flood;
+    time never resets an unproven climb; a proven wider level probes one level narrower now and then
+    (ladder_tick), and a failed probe sends copy 10 at the proven level. A near ACK and entering or
+    leaving an area start a fresh climb. Mirrors lt_ladder_t (lt_core.h)."""
     lvl: int = 0
-    widened_at: int | None = None   # s
+    widened_at: int | None = None   # s: when the level was first proven or last probed (None: never)
+    quiet: bool = False             # a climb from the narrowest level went round unanswered: no copy 10
+    proven: bool = False            # an ACK or a command came for a flood at lvl
+    miss: int = 0                   # unanswered floods in a row at the proven level
+    from0: bool = False             # this climb started at the narrowest level, no evidence since
+    probe: bool = False             # the next copy 0 is a probe one level below `back`
+    back: int = 0                   # the proven level a probe returns to
+    probe_bk: int = 0               # failed probes in a row
+    rounds: int = 0                 # climbs from the narrowest level that went round unanswered in a row
+
+    @property
+    def widened(self) -> bool:
+        return self.lvl > 0
+
+
+def _fresh(quiet: bool = False, probe_bk: int = 0, rounds: int = 0) -> Ladder:
+    return Ladder(0, None, quiet, False, 0, True, False, 0, probe_bk, rounds)
+
+
+def _round(lad: Ladder) -> int:
+    return min(lad.rounds + 1, 255) if lad.from0 else lad.rounds
+
+
+def ladder_evidence(lad: Ladder, lvl: int, now: int) -> Ladder:
+    """The flood at `lvl` got an ACK or a command (also a late one): it is proven. The probe clock starts
+    when a level is newly proven; more evidence at the same proven level keeps it."""
+    bk = 0 if (lad.probe and lvl < lad.back) else lad.probe_bk
+    same = lad.proven and not lad.probe and lad.lvl == lvl
+    return Ladder(lvl, lad.widened_at if same else now, False, True, 0, False, False, 0, bk, 0)
 
 
 def ladder_after_flood(lad: Ladder, n_levels: int, evidence: bool, important: bool, now: int,
@@ -538,30 +582,65 @@ def ladder_after_flood(lad: Ladder, n_levels: int, evidence: bool, important: bo
     """After flood copy 0 at lad.lvl. Returns (level of copy 10 to send now or None, the new ladder).
     `important`: a flood that matters (moved, hold ran out, heartbeat, boot, command answer, low
     battery, every TRACK and LOST report) gets copy 10 one level wider in the same wake-up; the repeated
-    floods of a tag without a fix do not, and their next flood goes one level wider. Back round to the
-    narrowest level sends no copy 10: that level is tried at the next flood. `unscoped_ok`: an unscoped
-    flood is allowed now (once in 24 h, idle_unscoped_ok)."""
-    if evidence or n_levels < 2:
+    floods of a tag without a fix do not, and their next flood goes one level wider. `unscoped_ok`: an
+    unscoped flood is allowed now (once in 24 h, idle_unscoped_ok). Mirrors lt_ladder_after_flood."""
+    if evidence:
+        return None, ladder_evidence(lad, lad.lvl, now)
+    if n_levels < 2:
         return None, lad
     top = n_levels - 1                  # unscoped, always last
+    if lad.probe:
+        # the probe got no answer: copy 10 at the proven level, whatever the flood; next probe later
+        back = min(lad.back, top)
+        bk = min(lad.probe_bk + 1, PROBE_BK_MAX)
+        new = Ladder(back, now, lad.quiet, True, 0, False, False, 0, bk, 0)
+        return (None if back == top and not unscoped_ok else back), new
+    if lad.proven and lad.miss == 0:
+        # one unanswered flood at a level that worked: most likely a lost ACK; stay, no copy 10
+        return None, replace(lad, miss=1)
     nxt = lad.lvl + 1
-    if nxt > top or (nxt == top and not unscoped_ok):
-        return None, (lad if lad.lvl == 0 else Ladder(0, None))
-    return (nxt if important else None), Ladder(nxt, now)
+    from0 = lad.from0 or lad.lvl == 0   # leaving the narrowest level starts a climb from it
+    if nxt >= top:
+        # past the widest scoped level: back round. Unscoped only as copy 10 (once a day, whatever the
+        # flood), never as copy 0; two unanswered climbs from the narrowest level in a row: quiet
+        rounds = min(lad.rounds + 1, 255) if from0 else lad.rounds
+        quiet = lad.quiet or rounds >= QUIET_ROUNDS
+        return (top if nxt == top and unscoped_ok else None), _fresh(quiet, lad.probe_bk, rounds)
+    return (nxt if important else None), Ladder(nxt, now, lad.quiet, False, 0, from0, False, 0, lad.probe_bk,
+                                                lad.rounds)
 
 
 def ladder_reset(lad: Ladder, now: int, near_ack: bool = False, area_changed: bool = False) -> Ladder:
-    """Back to the narrowest level after a near ACK (the tag is next to a bridge), on entering or leaving
-    an area, and 24 h after the last widening. A routed ACK and an ACK to a flood do not call this."""
-    if near_ack or area_changed or (lad.widened_at is not None and now - lad.widened_at >= 24 * 3600):
-        return Ladder(0, None)
+    """A fresh climb from the narrowest level after a near ACK (the tag is next to a bridge) or on
+    entering or leaving an area. Time no longer resets the ladder (ladder_tick probes instead)."""
+    if near_ack or area_changed:
+        return _fresh()
     return lad
+
+
+def ladder_tick(lad: Ladder, now: int) -> Ladder:
+    """Before a flood: a proven level above the narrowest probes one level narrower when its time came
+    (PROBE_S << probe_bk since it was proven or last probed, at most 7 days)."""
+    if not lad.proven or lad.probe or lad.lvl == 0:
+        return lad
+    wait = min(PROBE_S << min(lad.probe_bk, PROBE_BK_MAX), 7 * 24 * 3600)
+    if lad.widened_at is not None and now - lad.widened_at < wait:
+        return lad
+    return replace(lad, probe=True, back=lad.lvl, lvl=lad.lvl - 1, miss=0)
+
+
+UNSCOPED_GAP_S = 24 * 3600 - 600  # 0.11.2: 10 min of slack for a daily heartbeat's copy 10 (lt_core.h)
+
+
+def ladder_delivered(lad: Ladder) -> Ladder:
+    """An answer whose copy is unknown (copy 10 or copy 11 was on air too): delivered, nothing proven."""
+    return replace(lad, quiet=False, rounds=0, miss=0, from0=False)  # an answered climb
 
 
 def idle_unscoped_ok(last_unscoped: int | None, now: int) -> bool:
     """An unscoped flood goes out at most once in 24 h, in every mode (0.11.1; before only in IDLE);
     otherwise the ladder goes back round to the narrowest level."""
-    return last_unscoped is None or now - last_unscoped >= 24 * 3600
+    return last_unscoped is None or now - last_unscoped >= UNSCOPED_GAP_S
 
 
 # ---------------------------------------------------------------- the bridge's route plan (PROTOCOL.md 4.3)
@@ -600,7 +679,8 @@ def plan(kind: str, heard: dict | None, entry_route: str, *, via_path: list[str]
             if forms in ("near", "both") and can_zero_hop:
                 return {"send": "zero-hop", "path": [], "form": "near", "fallback": False}
             return none
-        if entry_route == "direct" and forms in ("both", "routed") and usable:
+        usable_ack = usable if is_direct else (paths_ok and 1 <= len(stored) <= ACK_PATH_MAX_HOPS)
+        if entry_route == "direct" and forms in ("both", "routed") and usable_ack:
             return {"send": "path", "path": list(reversed(stored)), "form": "routed", "fallback": False,
                     "tag_path": stored}
         return none  # never a flood for an ACK
@@ -700,7 +780,7 @@ def vector_acks_routed(keys: Keys) -> dict:
     ce = keys.cmd(epoch(300))
     valid = []
     for n, k, hs, path in ((300, 0, 2, ["a5e1"]), (300, 0, 2, ["a5e1", "b7d2"]), (300, 3, 1, ["c3", "d4"]),
-                           (301, 0, 3, ["e8b9aa"])):
+                           (301, 0, 3, ["e8b9aa"]), (300, 0, 2, ["a5e1", "b7d2", "c3f4"])):
         pa = ack_seal(ce, n, k, 4, routed=True)
         hashes = [bytes.fromhex(h) for h in path]
         dg = ack_routed(pa, hs, hashes)
@@ -716,7 +796,8 @@ def vector_acks_routed(keys: Keys) -> dict:
         {"why": "ROUTED set, no path", "n": 300, "k": 0, "datagram": pa_r.hex()},
         {"why": "path after a near form", "n": 300, "k": 0, "datagram": (pa_n + bytes([0x41]) + two[:2]).hex()},
         {"why": "0 entries", "n": 300, "k": 0, "datagram": (pa_r + bytes([0x40])).hex()},
-        {"why": "3 entries", "n": 300, "k": 0, "datagram": (pa_r + bytes([0x43]) + two + b"\xc3\xf4").hex()},
+        {"why": "4 entries", "n": 300, "k": 0,
+         "datagram": (pa_r + bytes([0x44]) + two + b"\xc3\xf4\xd5\xe6").hex()},
         {"why": "length does not match pl", "n": 300, "k": 0, "datagram": (pa_r + bytes([0x42]) + two[:3]).hex()},
         {"why": "reserved hash size 4", "n": 300, "k": 0, "datagram": (pa_r + bytes([0xC1]) + two).hex()},
         {"why": "mac flipped", "n": 300, "k": 0,
@@ -854,43 +935,62 @@ def vector_app_anchor() -> list[dict]:
 
 
 def vector_areas() -> dict:
+    # (name, lat, lon, home network, macro-region, same-radio neighbour's region near the border)
     pts = [
-        ("centre of sk-test", 48.7000, 21.2500, "sk", None, False),
-        ("centre of sk-test with macro-region", 48.7000, 21.2500, "sk", "sk-vychod", False),
-        ("inside sk-test2 (state row first)", 48.7360, 21.2890, "sk", None, False),
-        ("8 km north, inside sk-test", 48.7720, 21.2500, "sk", None, False),
-        ("20 km east, outside", 48.7000, 21.5230, "sk", None, False),
-        ("centre, home network hu", 48.7000, 21.2500, "hu", None, False),
-        ("centre, home network at: no row", 48.7000, 21.2500, "at", None, False),
-        ("inside, same-radio border: country level skipped", 48.6400, 21.2500, "sk", None, True),
-        ("no fix ever", None, None, "sk", None, False),
+        ("centre of sk-test", 48.7000, 21.2500, "sk", None, None),
+        ("centre of sk-test with macro-region", 48.7000, 21.2500, "sk", "sk-vychod", None),
+        ("inside sk-test2 (state row first)", 48.7360, 21.2890, "sk", None, None),
+        ("8 km north, inside sk-test", 48.7720, 21.2500, "sk", None, None),
+        ("20 km east, outside", 48.7000, 21.5230, "sk", None, None),
+        ("centre, home network hu", 48.7000, 21.2500, "hu", None, None),
+        ("centre, home network at: no row", 48.7000, 21.2500, "at", None, None),
+        ("same-radio border: neighbour after the country", 48.6400, 21.2500, "sk", None, "hu"),
+        ("same-radio border with macro-region: the macro-region gives way", 48.7000, 21.2500, "sk", "sk-vychod", "hu"),
+        ("same-radio border, no area: macro, country, neighbour", 48.7000, 21.5230, "sk", "sk-vychod", "hu"),
+        ("neighbour equal to the home country: no extra level", 48.6400, 21.2500, "sk", None, "sk"),
+        ("no fix ever", None, None, "sk", None, None),
     ]
     country = {"sk": "sk", "hu": "hu", "at": "at"}  # 0.11.1: every home network here has a country region
     cases = []
-    for name, lat, lon, net, macro, border in pts:
+    for name, lat, lon, net, macro, nb in pts:
         a = area_at(lat, lon, AREAS_FOR_VECTORS, net)
         cases.append({"name": name, "lat": lat, "lon": lon, "home_network": net, "macro": macro,
-                      "same_radio_border": border, "area": None if a is None else a.scope,
-                      "levels": levels(a.scope if a else None, country[net], border, macro)})
+                      "neighbour": nb, "area": None if a is None else a.scope,
+                      "levels": levels(a.scope if a else None, country[net], nb, macro)})
     ladder = []
     lad = Ladder()
-    # 4 levels: area, macro-region, country, unscoped. flood: evidence, important, unscoped_ok, now_s
-    for ev in (("flood", True, True, True, 0), ("flood", False, True, True, 100), ("flood", False, False, True, 3600),
-               ("flood", False, True, True, 7200), ("flood", False, True, True, 7300), ("flood", False, True, True, 7400),
-               ("flood", False, True, True, 7500), ("flood", False, True, False, 7600), ("flood", False, True, False, 7700),
-               ("reset", 7700 + 86400), ("flood", False, True, True, 100000), ("ack", 100100)):
+    # 4 levels: area, macro-region, country, unscoped. flood: evidence, important, unscoped_ok, now_s;
+    # tick: now_s (before a flood: the probe clock); ack (near): now_s (a fresh climb)
+    T = 1300 + PROBE_S
+    for ev in (("ack", 0), ("flood", False, True, True, 100), ("flood", False, False, True, 200),
+               ("flood", False, True, False, 300),                       # one round unanswered
+               ("flood", False, False, True, 400), ("flood", False, False, True, 500),
+               ("flood", False, False, False, 600),                      # the second: quiet
+               ("flood", False, False, True, 700), ("flood", False, False, True, 800),
+               ("flood", False, False, True, 900),                       # quiet: unscoped only as copy 10
+               ("flood", True, True, True, 1000),                        # evidence: proven at 0
+               ("flood", False, True, True, 1100),                       # one miss: stays
+               ("flood", False, True, True, 1200),                       # second miss: wider
+               ("flood", True, True, True, 1300),                        # proven at 1
+               ("flood", True, True, True, 5000),                        # more evidence: the clock stays
+               ("tick", T - 1), ("tick", T),                             # 24 h: probe level 0
+               ("flood", False, False, True, T + 100),                   # failed probe: copy 10 at 1
+               ("tick", T + 100 + PROBE_S), ("tick", T + 100 + 2 * PROBE_S),  # next probe after 48 h
+               ("flood", True, False, True, T + 100 + 2 * PROBE_S + 100),     # the probe worked: proven at 0
+               ("ack", T + 100 + 2 * PROBE_S + 200)):
+        wide = None
         if ev[0] == "flood":
             wide, lad = ladder_after_flood(lad, 4, ev[1], ev[2], ev[4], unscoped_ok=ev[3])
-            ladder.append({"event": list(ev), "wide_lvl": wide, "lvl": lad.lvl, "widened_at": lad.widened_at})
-        elif ev[0] == "reset":
-            lad = ladder_reset(lad, ev[1])
-            ladder.append({"event": list(ev), "lvl": lad.lvl, "widened_at": lad.widened_at})
+        elif ev[0] == "tick":
+            lad = ladder_tick(lad, ev[1])
         else:
             lad = ladder_reset(lad, ev[1], near_ack=True)
-            ladder.append({"event": list(ev), "lvl": lad.lvl, "widened_at": lad.widened_at})
+        ladder.append({"event": list(ev), "wide_lvl": wide, "lvl": lad.lvl, "widened_at": lad.widened_at,
+                       "quiet": lad.quiet, "proven": lad.proven, "miss": lad.miss, "probe": lad.probe,
+                       "probe_bk": lad.probe_bk, "rounds": lad.rounds})
     return {"rows": [[a.lat, a.lon, a.radius_km, a.scope, a.network] for a in AREAS_FOR_VECTORS],
             "country_scope": country, "cases": cases, "ladder_levels": 4,
-            "ladder_events": "flood: evidence, important, unscoped_ok, now_s; reset: now_s; ack (near): now_s",
+            "ladder_events": "flood: evidence, important, unscoped_ok, now_s; tick: now_s; ack (near): now_s",
             "ladder": ladder}
 
 

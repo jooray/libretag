@@ -49,14 +49,14 @@ for a in v["acks"]["invalid"] + v["acks_routed"]["invalid"]:
     d = bytes.fromhex(a["datagram"])
     o.append(f"\t{{{a['n']}, {a['k']}, {len(d)}, {arr(d.hex(), 24)}, \"{a['why']}\"}},")
 o.append("};")
-o.append("struct qrack { uint32_t n; uint16_t k; uint8_t hs; uint8_t count; uint8_t path[6]; uint8_t pa[13]; uint8_t dlen;"
-         " uint8_t dg[20]; uint8_t clen; uint8_t chan[35]; uint8_t pklen; uint8_t packet[48]; uint8_t lhlen;"
+o.append("struct qrack { uint32_t n; uint16_t k; uint8_t hs; uint8_t count; uint8_t path[9]; uint8_t pa[13]; uint8_t dlen;"
+         " uint8_t dg[23]; uint8_t clen; uint8_t chan[35]; uint8_t pklen; uint8_t packet[48]; uint8_t lhlen;"
          " uint8_t last_hop[48]; uint8_t stealth[35]; };")
 o.append("static const struct qrack QV_RACKS[] = {")
 for a in v["acks_routed"]["valid"]:
     d, ch, pk, lh = (bytes.fromhex(a[k]) for k in ("datagram", "channel_payload", "packet", "last_hop_packet"))
-    o.append(f"\t{{{a['n']}, {a['k']}, {a['hash_size']}, {len(a['path'])}, {arr(''.join(a['path']), 6)}, {arr(a['pa'])}, "
-             f"{len(d)}, {arr(d.hex(), 20)}, {len(ch)}, {arr(ch.hex(), 35)}, {len(pk)}, {arr(pk.hex(), 48)}, {len(lh)}, "
+    o.append(f"\t{{{a['n']}, {a['k']}, {a['hash_size']}, {len(a['path'])}, {arr(''.join(a['path']), 9)}, {arr(a['pa'])}, "
+             f"{len(d)}, {arr(d.hex(), 23)}, {len(ch)}, {arr(ch.hex(), 35)}, {len(pk)}, {arr(pk.hex(), 48)}, {len(lh)}, "
              f"{arr(lh.hex(), 48)}, {arr(a['stealth'])}}},")
 o.append("};")
 # retry
@@ -103,26 +103,26 @@ ar = v["areas"]
 o.append("struct qrow { double lat, lon, r_km; const char *scope; const char *net; };")
 o.append("static const struct qrow QV_ROWS[] = {" + ", ".join(
     f"{{{r[0]}, {r[1]}, {r[2]}, \"{r[3]}\", \"{r[4]}\"}}" for r in ar["rows"]) + "};")
-o.append("struct qarea { const char *name; uint8_t has_fix; double lat, lon; const char *net; uint8_t border;"
+o.append("struct qarea { const char *name; uint8_t has_fix; double lat, lon; const char *net; const char *neighbour;"
          " const char *macro; const char *country; const char *area; uint8_t nlev; const char *lev[4]; };")
 o.append("static const struct qarea QV_AREAS[] = {")
 for c in ar["cases"]:
     lv = c["levels"]
     o.append(f"\t{{\"{c['name']}\", {int(c['lat'] is not None)}, {c['lat'] or 0}, {c['lon'] or 0}, \"{c['home_network']}\", "
-             f"{int(c['same_radio_border'])}, {cs(c.get('macro'))}, {cs(ar['country_scope'][c['home_network']])}, "
+             f"{cs(c.get('neighbour'))}, {cs(c.get('macro'))}, {cs(ar['country_scope'][c['home_network']])}, "
              f"{cs(c['area'])}, {len(lv)}, {{{', '.join(cs(x) for x in lv + [None] * (4 - len(lv)))}}}}},")
 o.append("};")
-# ladder: kind 0 flood, 1 reset, 2 ack
-o.append("struct qlad { uint8_t kind; uint8_t evidence, important, unscoped_ok; uint32_t now; int8_t wide; uint8_t lvl; uint8_t widened; uint32_t widened_at; };")
+# ladder: kind 0 flood, 1 tick, 2 ack (near)
+o.append("struct qlad { uint8_t kind; uint8_t evidence, important, unscoped_ok; uint32_t now; int8_t wide; uint8_t lvl; "
+         "uint32_t widened_at; uint8_t quiet, proven, miss, probe, probe_bk, rounds; };")
 o.append("static const struct qlad QV_LADDER[] = {")
 for st in ar["ladder"]:
     ev = st["event"]
-    if ev[0] == "flood":
-        o.append(f"\t{{0, {int(ev[1])}, {int(ev[2])}, {int(ev[3])}, {ev[4]}, {-1 if st['wide_lvl'] is None else st['wide_lvl']}, {st['lvl']}, "
-                 f"{int(st['widened_at'] is not None)}, {st['widened_at'] or 0}}},")
-    else:
-        o.append(f"\t{{{1 if ev[0] == 'reset' else 2}, 0, 0, 0, {ev[1]}, -1, {st['lvl']}, {int(st['widened_at'] is not None)}, "
-                 f"{st['widened_at'] or 0}}},")
+    kind = {"flood": 0, "tick": 1, "ack": 2}[ev[0]]
+    e = (int(ev[1]), int(ev[2]), int(ev[3]), ev[4]) if kind == 0 else (0, 0, 0, ev[1])
+    o.append(f"\t{{{kind}, {e[0]}, {e[1]}, {e[2]}, {e[3]}, {-1 if st['wide_lvl'] is None else st['wide_lvl']}, {st['lvl']}, "
+             f"{st['widened_at'] or 0}, {int(st['quiet'])}, {int(st['proven'])}, {st['miss']}, {int(st['probe'])}, "
+             f"{st['probe_bk']}, {st['rounds']}}},")
 o.append("};")
 o.append(f"static const uint8_t QV_LADDER_LEVELS = {ar['ladder_levels']};")
 o.append("struct qtc { const char *scope; uint8_t key[16]; uint8_t type; uint8_t len; uint8_t payload[64]; uint16_t code; };")

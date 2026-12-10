@@ -237,3 +237,32 @@ def test_energy_report_every_three_saves_against_hourly_reports():
         every3 = daily_mah(dev, Scenario(report_interval_min=180, sf=7, bw_hz=62500, cr=5, check_interval_min=60))
         assert hourly["checks"] == 0 and every3["listen_only_per_day"] == 16
         assert every3["total"] < hourly["total"] and every3["days"] > hourly["days"]
+
+
+def test_energy_indoor_search_without_satellites_ends_early():
+    # 0.11.2: deep indoors a search may end after NOSAT_ABORT_S, but never twice in a row and never when the
+    # last full search began a day ago or more: short and full alternate
+    import pytest
+    from libretag.energy import FIX_TIMEOUT_S, L1_PRO, NOSAT_ABORT_S, X1, Scenario, daily_mah, indoor_search_s
+    assert NOSAT_ABORT_S < FIX_TIMEOUT_S
+    assert indoor_search_s(180) == pytest.approx((NOSAT_ABORT_S + FIX_TIMEOUT_S) / 2)
+    assert indoor_search_s(60) == indoor_search_s(180)
+    assert indoor_search_s(24 * 60) == FIX_TIMEOUT_S  # daily: every search is full
+    for dev in (L1_PRO, X1):
+        full = daily_mah(dev, Scenario(listen_s=60, fix_s=FIX_TIMEOUT_S, report_interval_min=180, check_interval_min=60))
+        mean = indoor_search_s(180)
+        early = daily_mah(dev, Scenario(listen_s=60, fix_s=mean, report_interval_min=180, check_interval_min=60))
+        assert early["gnss"] * FIX_TIMEOUT_S == pytest.approx(full["gnss"] * mean)
+        # one search every 3 h: 8 a day, 4 of them cut from 90 s to 25 s
+        saved = full["gnss"] - early["gnss"]
+        assert saved == pytest.approx((dev.gnss_ma + dev.mcu_active_ma) * 4 * (FIX_TIMEOUT_S - NOSAT_ABORT_S) / 3600)
+        assert early["days"] > full["days"]
+
+
+def test_scale_ms_matches_the_firmware():
+    # the same numbers are checked in firmware/lt_core/test/qm_test.c (lt_scale_ms)
+    from libretag.wake import scale_ms
+    assert scale_ms(12000, 7, 62500, 5) == 12000
+    assert scale_ms(12000, 8, 62500, 8) == 23525
+    assert scale_ms(12000, 10, 250000, 5) == 16606
+    assert scale_ms(12000, 12, 125000, 8) == 24000

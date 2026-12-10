@@ -33,6 +33,25 @@ L1_PRO = Device(
 DEVICES = {"x1": X1, "l1pro": L1_PRO}
 
 
+# GNSS search bounds of the tracker firmware (Kconfig): the fix timeout, and 0.11.2's early end of a
+# search that hears no satellite at all (fresh GSV lists of this search, none with an SNR)
+FIX_TIMEOUT_S = 90  # CONFIG_LIBRETAG_FIX_TIMEOUT_SEC
+NOSAT_ABORT_S = 25  # CONFIG_LIBRETAG_NOSAT_ABORT_SEC
+NOSAT_FULL_EVERY_MIN = 24 * 60  # main_tracker.cpp NOSAT_FULL_EVERY_MS
+
+
+def indoor_search_s(report_interval_min: float, abort_s: float = NOSAT_ABORT_S,
+                    full_s: float = FIX_TIMEOUT_S) -> float:
+    """0.11.2: mean GNSS search per report wake-up deep indoors (the module hears no satellite). A search
+    may end early only if the one before ran full (never two short ones in a row) and the last full one
+    began less than 24 h ago, so short and full searches alternate; a day or more apart every search is
+    full. IDLE only: TRACK and LOST searches always run full. Not modelled: first fix after boot, forced
+    reports and the first search of a new mode (all full), and the
+    extra floods or later fix that a cut search can cost."""
+    if report_interval_min >= NOSAT_FULL_EVERY_MIN:
+        return full_s
+    return (abort_s + full_s) / 2
+
 # The live MeshCore preset of the tags and bridges (EU/SK narrow): SF7 / 62.5 kHz / CR 4/5.
 LIVE_SF, LIVE_BW_HZ, LIVE_CR = 7, 62_500, 5
 
@@ -86,6 +105,8 @@ DEFAULT_SCENARIOS = [
     ("1 h, RX 30 s, fix 15 s", Scenario(listen_s=30, fix_s=15)),
     ("1 h, RX 30 s, fix 15 s, GNSS fully off", Scenario(listen_s=30, fix_s=15)),
     ("4 h, RX 60 s, fix 30 s", Scenario(report_interval_min=240, listen_s=60, fix_s=30)),
+    ("1 h indoors, RX 60 s, no fix (timeout)", Scenario(listen_s=60, fix_s=FIX_TIMEOUT_S)),
+    ("1 h indoors, RX 60 s, no satellite", Scenario(listen_s=60, fix_s=indoor_search_s(60))),
 ]
 
 

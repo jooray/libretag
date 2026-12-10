@@ -240,24 +240,35 @@ def test_areas():
     for c in V["areas"]["cases"]:
         a = q.area_at(c["lat"], c["lon"], rows, c["home_network"])
         assert (a.scope if a else None) == c["area"], c["name"]
-        assert q.levels(c["area"], V["areas"]["country_scope"][c["home_network"]], c["same_radio_border"],
+        assert q.levels(c["area"], V["areas"]["country_scope"][c["home_network"]], c["neighbour"],
                         c.get("macro")) == c["levels"]
         assert c["levels"][-1] is None
-    assert q.levels("sk-ba", "sk", False, "sk-zapad") == ["sk-ba", "sk-zapad", "sk", None]
-    assert q.levels("sk-zapad", "sk", False, "sk-zapad") == ["sk-zapad", "sk", None]
-    assert q.levels("cz-jmk", "cz", False, None) == ["cz-jmk", "cz", None]
+    assert q.levels("sk-ba", "sk", None, "sk-zapad") == ["sk-ba", "sk-zapad", "sk", None]
+    assert q.levels("sk-zapad", "sk", None, "sk-zapad") == ["sk-zapad", "sk", None]
+    assert q.levels("cz-jmk", "cz", None, None) == ["cz-jmk", "cz", None]
+    # 0.11.2: a same-radio neighbour's region after the home levels (the test towns of region_test.c)
+    assert q.levels(None, None, "ch") == ["ch", None]                          # Chiasso, from Italy
+    assert q.levels("de-bw", "de", "ch") == ["de-bw", "de", "ch", None]        # Kreuzlingen, from Germany
+    assert q.levels(None, "ch", "de") == ["ch", "de", None]                    # Basel
+    assert q.levels("sk-nr", "sk", "hu", "sk-zapad") == ["sk-nr", "sk", "hu", None]  # Komarno: macro gives way
+    assert q.levels(None, "hu", "sk") == ["hu", "sk", None]                    # Sturovo on the HU cell
+    assert q.levels("ch", "ch", "ch") == ["ch", None]
 
 
 def test_ladder():
     lad = q.Ladder()
     for s in V["areas"]["ladder"]:
         ev = s["event"]
+        wide = None
         if ev[0] == "flood":
             wide, lad = q.ladder_after_flood(lad, V["areas"]["ladder_levels"], ev[1], ev[2], ev[4], unscoped_ok=ev[3])
-            assert wide == s["wide_lvl"]
+        elif ev[0] == "tick":
+            lad = q.ladder_tick(lad, ev[1])
         else:
-            lad = q.ladder_reset(lad, ev[1], near_ack=ev[0] == "ack")
-        assert lad.lvl == s["lvl"] and lad.widened_at == s["widened_at"]
+            lad = q.ladder_reset(lad, ev[1], near_ack=True)
+        assert wide == s["wide_lvl"]
+        assert (lad.lvl, lad.widened_at, lad.quiet, lad.proven, lad.miss, lad.probe, lad.probe_bk, lad.rounds) == (
+            s["lvl"], s["widened_at"], s["quiet"], s["proven"], s["miss"], s["probe"], s["probe_bk"], s["rounds"])
     assert q.idle_unscoped_ok(None, 0) and not q.idle_unscoped_ok(0, 3600) and q.idle_unscoped_ok(0, 86400)
 
 
@@ -293,3 +304,12 @@ def test_claim_expires_when_the_announced_report_is_overdue():
     assert not st.claims_schedule(0, 3 * 3600, 3600, 3 * H + 1800_001)
     st.on_report(101, 9, 3 * H, 1, live_ack=True)
     assert not st.claims_schedule(3 * H, 3 * 3600, 3600, 3 * H + 1)  # a candidate is pending
+
+
+def test_delivered_answer_ends_the_climb_round():
+    """Formal S37 finding: an answer to copy 10 (delivered) clears from0, so the wrap of that answered
+    climb does not count as an unanswered round."""
+    from libretag import quietmesh as q
+    lad = q.Ladder(1, 0, from0=True, rounds=1)
+    lad = q.ladder_delivered(lad)
+    assert not lad.from0 and lad.rounds == 0 and not lad.quiet

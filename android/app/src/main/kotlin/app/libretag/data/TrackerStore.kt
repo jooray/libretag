@@ -247,7 +247,27 @@ data class AckRec(
     val keepAnchor: Boolean = false,
     /** 0.16.5: Nostr event id of our ACK entry (for detecting another client's ACK in bridge ack notes). */
     val eventId: String = "",
+    /**
+     * Fewest path entries in the bridges' "ack sent" notes for this ACK (PROTOCOL.md 4.3): 0 near, 1..3 routed
+     * (["hops", n]; an older bridge's routed note without it counts as 1). null: no note yet. Over
+     * [app.libretag.proto.QuietMesh.PATH_MAX_HOPS] the ACK was evidence only: the tag stored no path and stays FAR.
+     */
+    val noteHops: Int? = null,
+    /**
+     * Sibling ACKs (finding 1): every live ACK entry the app made for report [n], one per (copy x, form). A live entry
+     * names one copy's x, so a bridge that heard only a sibling copy (copy 10 after copy 0) cannot use it; the app adds
+     * an entry for the sibling's x until a note settles one of them ([settledBy]).
+     */
+    val tries: List<AckTry> = emptyList(),
+    /** Ids of all own entries (live, timed, own node) for report [n]: an "ack sent" note matches by its `e`. */
+    val entryIds: List<String> = emptyList(),
+    /** The entry id the first matching "ack sent" note (or this phone's node) settled; null: none yet. */
+    val settledBy: String? = null,
 )
+
+/** One live ACK entry for a copy [x] of a report in [form] (near, both, routed), event [id]. */
+@Serializable
+data class AckTry(val x: String, val form: String, val id: String)
 
 /** The last command that finished (for the slip "Beep · confirmed 14:32"). */
 @Serializable

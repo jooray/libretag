@@ -9,7 +9,7 @@ import { makeTag, tagsFromBackup } from './keys.js';
 import { FIRST_SYNC, J_ON_AIR, NOSTR_REPORT_KIND, ReportWindow, WINDOW_AHEAD, commandFp, epoch, isReportLen, reportTag } from './lt2.js';
 import { fetchAllReports, findBeyondWindow } from './sync.js';
 import { CHECK_S_DEFAULT } from './status.js';
-import { ackEntries, ackPlan, foreignAckNote, moreRepublish, refreshAnchorVias } from './acks.js';
+import { ackEntries, ackIds, ackNoteSettles, ackPlan, foreignAckNote, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, siblingAckPlan } from './acks.js';
 import { SEEN_KEEP, anchorOnConfirmed, anchorOnForeignAck, anchorOnReport, emptyAnchor } from './quietmesh.js';
 import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut,
   pruneAnchors, sentOf, signEntry } from './mailbox.js';
@@ -858,12 +858,24 @@ export class App {
     return true;
   }
 
-  /** Second copy of an already-opened report (e.g. a flood copy after a hello copy): updates anchor and vias (P8). */
+  /**
+   * Second copy of an already-opened report (e.g. a flood copy after a hello copy): updates anchor and vias (P8). It is
+   * no new position and no notification, but a sibling copy (another x of the newest n) gets its own live ACK entry
+   * while no "ack sent" note settled one of n's entries (siblingAckPlan): a bridge that heard only it cannot use an
+   * entry that names another copy's x.
+   */
   async _onSecondCopy(t, n, j, receivedAt, r, x) {
+    const addVia = () => { for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) if (g && g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5); };
     t.anchor = anchorOnReport(t.anchor ?? emptyAnchor(), n, j, receivedAt, r.anchorDelta, false, r.schedMismatch, r.mustFlood);
-    for (const g of [t.anchor.a, ...(t.anchor.cands ?? [])]) if (g && g.n === n && x && !(g.vias ?? []).includes(x)) g.vias = [...(g.vias ?? []), x].slice(-5);
+    addVia();
+    const ack = n === t.lastN && this.firstSyncDone.has(t.id) ? siblingAckPlan(t, n, j, x, receivedAt, r, Date.now()) : null;
+    // the first live ACK for n (the first copy got none, or only timed ones): the tag anchors on n unless KEEP_ANCHOR
+    const firstLive = ack && !(t.lastAck?.n === n && t.lastAck.live !== false);
+    if (firstLive && !ack.keepAnchor) { t.anchor = anchorOnReport(t.anchor, n, j, receivedAt, r.anchorDelta, true, r.schedMismatch, r.mustFlood); addVia(); }
+    else if (firstLive && ack.keepAnchor) t.anchor = refreshAnchorVias(t.anchor, n, x);
     this.persist();
     this.emit();
+    if (ack) this.publishAck(t, ack).catch(() => {});
     if (t.pending && this.firstSyncDone.has(t.id)) this.publishPending(t).catch(() => {});
   }
 
@@ -995,8 +1007,8 @@ export class App {
     while (this._ownAckIds.size > 200) this._ownAckIds.delete(this._ownAckIds.values().next().value);
     const ok = evs.length ? await this.publish(evs) : 0;
     if (ok) {
-      t.lastAck = { n: plan.n, at: Date.now(), hold: plan.hold, form: plan.form, live: plan.live,
-        keepAnchor: !!plan.keepAnchor, eventId: evs[0]?.id ?? '', x: plan.x ?? null };
+      // the attempts for one report add up (sibling copies), a note already in stays
+      t.lastAck = recordAck(t.lastAck, plan, evs.map((ev) => ev.id), Date.now());
       this.persist();
     }
     if (ok && !plan.live) {
@@ -1167,7 +1179,14 @@ export class App {
   markSentFromClaim(ev) {
     if (ev.tags.some((x) => x[0] === 'ack')) {
       if (!ev.pubkey || !this._knownBridges.has(ev.pubkey)) return null;
-      if (!foreignAckNote(ev, (id) => this._ownAckIds.has(id) || this.tags.some((t) => t.lastAck?.eventId === id))) return null;
+      // the note for one of our own entries (by its e): that report is settled, no more sibling entries for it
+      for (const t of this.tags) {
+        const settled = ackNoteSettles(t.lastAck, ev);
+        if (!settled) continue;
+        if (settled !== t.lastAck) { t.lastAck = settled; this.persist(); }
+        return null;
+      }
+      if (!foreignAckNote(ev, (id) => this._ownAckIds.has(id) || this.tags.some((t) => ackIds(t.lastAck).includes(id)))) return null;
       const hit = this._reportYs.get(ev.tags.find((x) => x[0] === 'y')?.[1]);
       const t = hit ? this.tag(hit.id) : null;
       if (!t) return null;
@@ -1182,8 +1201,8 @@ export class App {
       this.persist(); this.emit();
       return t.id;
     }
-    // miss and done notes share kind 24244 and the y: not a command claim
-    if (ev.tags.some((x) => ['miss', 'done'].includes(x[0]))) return null;
+    // miss and done notes share kind 24244 and the y: not a command claim; nor is a routed ACK's claim (["a", "1"])
+    if (ev.tags.some((x) => ['miss', 'done'].includes(x[0])) || isAckClaim(ev)) return null;
     const claimed = ev.tags.filter((x) => x[0] === 'y').map((x) => x[1]);
     const t = this.tags.find((x) => x.pending && !x.pending.sentAt && (x.pending.ys ?? []).some((y) => claimed.includes(y)));
     if (!t) return null;

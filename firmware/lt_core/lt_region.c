@@ -146,9 +146,33 @@ bool lt_preset_same_radio(const lt_preset_t *a, const lt_preset_t *b)
 	       a->cr == b->cr;
 }
 
-static bool same_scope(const char *a, const char *b)
+static bool neighbour_ok(uint8_t c, uint8_t home)
 {
-	return a == b || (a && b && !strcmp(a, b));
+	return c && c != home && c < lt_country_count && home < lt_country_count && lt_countries[c].scope &&
+	       lt_countries[c].preset >= 0 && lt_countries[home].preset >= 0 &&
+	       lt_preset_same_radio(&lt_presets[lt_countries[c].preset], &lt_presets[lt_countries[home].preset]);
+}
+
+uint8_t lt_border_neighbour(int32_t lat_e7, int32_t lon_e7, uint8_t home, uint8_t cur, uint32_t enter_m,
+                            uint32_t leave_m)
+{
+	uint8_t near[16];
+	size_t k;
+
+	if (!home || home >= lt_country_count || lt_countries[home].preset < 0) return 0;
+	if (neighbour_ok(cur, home)) {
+		for (int pass = 0; pass < 2; pass++) {
+			k = lt_countries_near(lat_e7, lon_e7, pass ? enter_m : leave_m, near, sizeof(near));
+			for (size_t i = 0; i < k; i++) {
+				if (near[i] == cur) return cur;
+			}
+		}
+	}
+	k = lt_countries_near(lat_e7, lon_e7, enter_m, near, sizeof(near));
+	for (size_t i = 0; i < k; i++) {
+		if (neighbour_ok(near[i], home)) return near[i];
+	}
+	return 0;
 }
 
 size_t lt_region_plan(int32_t lat_e7, int32_t lon_e7, uint32_t border_m, lt_net_t out[LT_REGION_MAX_NETS])
@@ -164,8 +188,9 @@ size_t lt_region_plan(int32_t lat_e7, int32_t lon_e7, uint32_t border_m, lt_net_
 			if (lt_preset_same_radio(&lt_presets[out[j].preset], p)) break;
 		}
 		if (j < n) {
-			/* same radio, other region: they hear each other's copy, so one unscoped copy */
-			if (!same_scope(out[j].scope, c->scope)) out[j].scope = NULL;
+			/* same radio, other region: one copy in the own country's region (0.11.2; it was unscoped,
+			 * which Swiss and Dutch repeaters drop with `region denyf *`). The ladder reaches the
+			 * neighbour's repeaters with a level of its own (lt_border_neighbour) and the unscoped one. */
 			if (p->path_hash_size > out[j].path_hash_size) out[j].path_hash_size = p->path_hash_size;
 			continue;
 		}

@@ -199,7 +199,7 @@ def test_uplink_dedup_waits_for_events_arriving_during_delay():
     async def go():
         br = make(publish_delay_max_s=0.2)
         await br.start()
-        await br.on_datagram(heard(p, 3))  # over 3 hops: the slow publish delay
+        await br.on_datagram(heard(p, 4))  # over 4 hops: the slow publish delay (3 get a routed ACK, 0.11.2)
         ev = sign_event(k(3), T0, lt2.NOSTR_REPORT_KIND, [["y", p[:4].hex()]], base64.b64encode(p).decode())
         await asyncio.sleep(0.01)
         for u in ("wss://a", "wss://b"):

@@ -5,6 +5,7 @@
 
 #include "../lt_core.h"
 #include "../lt_region.h"
+#include "country_sea_cells.h"
 
 static int fails;
 #define CHECK(c)                                                       \
@@ -25,6 +26,40 @@ static const char *iso_at(double lat, double lon)
 static size_t plan(double lat, double lon, lt_net_t *n)
 {
 	return lt_region_plan(E7(lat), E7(lon), 15000, n);
+}
+
+/* the tracker's production radii (main_tracker.cpp BORDER_M, COUNTRY_KEEP_M) */
+#define BORDER_M 3000U
+#define COUNTRY_KEEP_M 1500U
+
+static size_t plan3(double lat, double lon, lt_net_t *n)
+{
+	return lt_region_plan(E7(lat), E7(lon), BORDER_M, n);
+}
+
+static bool near_has(double lat, double lon, uint32_t r, const char *iso)
+{
+	uint8_t near[16];
+	size_t k = lt_countries_near(E7(lat), E7(lon), r, near, sizeof(near));
+
+	for (size_t i = 0; i < k; i++) {
+		if (!strcmp(lt_countries[near[i]].iso, iso)) return true;
+	}
+	return false;
+}
+
+static bool cell_in(const uint32_t *cells, size_t n, double lat, double lon)
+{
+	const lt_grid_t *g = &lt_country_grid;
+	uint32_t id = (uint32_t)((E7(lat) - g->lat0_e7) / g->res_e7) * g->cols + (uint32_t)((E7(lon) - g->lon0_e7) / g->res_e7);
+	size_t lo = 0, hi = n;
+
+	while (lo < hi) {
+		size_t m = (lo + hi) / 2;
+		if (cells[m] < id) lo = m + 1;
+		else hi = m;
+	}
+	return lo < n && cells[lo] == id;
 }
 
 int main(void)
@@ -66,10 +101,16 @@ int main(void)
 	CHECK(n[0].path_hash_size == 2);
 	CHECK(lt_presets[n[0].preset].sf == 7);
 
-	/* Komarno: SK/HU border, same radio settings -> one unscoped copy */
+	/* Komarno: SK/HU border, same radio settings -> one copy in sk (0.11.2; unscoped before) */
 	CHECK(plan(47.7630, 18.1280, n) == 1);
-	CHECK(n[0].scope == NULL);
+	CHECK(n[0].scope && !strcmp(n[0].scope, "sk"));
 	CHECK(n[0].path_hash_size == 2);
+	/* Basel and Geneve: CH next to DE and FR on the same radio. Swiss repeaters deny unscoped floods, so
+	 * the copy has to carry ch (0.11.2) */
+	CHECK(plan(47.5596, 7.5886, n) == 1 && !strcmp(lt_countries[n[0].country].iso, "CH") && n[0].scope &&
+	      !strcmp(n[0].scope, "ch"));
+	CHECK(plan(46.2044, 6.1432, n) == 1 && !strcmp(lt_countries[n[0].country].iso, "CH") && n[0].scope &&
+	      !strcmp(n[0].scope, "ch"));
 
 	/* Bratislava: SK + AT (SF8) -> two networks, SK first (HU merged unscoped if near) */
 	size_t k = plan(48.1486, 17.1077, n);
@@ -249,6 +290,151 @@ int main(void)
 		}
 		CHECK(cz > 70000 && none == 0);
 	}
+	/* every Austrian point the country raster names AT has a Bundesland (landlocked, 5 km halo) */
+	{
+		unsigned at = 0, none = 0;
+		for (double la = 46.37; la < 49.03; la += 0.01) {
+			for (double lo = 9.53; lo < 17.17; lo += 0.01) {
+				if (strcmp(iso_at(la, lo), "AT")) continue;
+				at++;
+				if (!lt_subregion_at("at", E7(la), E7(lo))) none++;
+			}
+		}
+		CHECK(at > 70000 && none == 0);
+	}
+	/* Germany and the Netherlands have a coast: the country raster takes the sea cells an outline crosses
+	 * and one cell (COAST_CELLS = 1) of spill. gen_country_grid.py lists those cells (country_sea_cells.h),
+	 * so land and water are checked apart: every point of a land cell (its centre on the country's land,
+	 * so the point is within 3.3 km of land) has a state or province; water beyond the 5 km halo of
+	 * gen_subregion_grid.py (North Sea, Baltic bays, the Wadden Sea, Jadebusen) has none, and there the
+	 * tag floods in de / nl, which is right on water. Natural Earth's land also holds water: Lake
+	 * Constance (shared, no border in the lake) and one cell of the Jade mouth, counted as water here. */
+	{
+		static const double ne_water[][4] = {{47.45, 47.80, 8.90, 9.80}, {53.70, 53.76, 8.10, 8.16}};
+		static const struct {
+			const char *iso, *net;
+			double la0, la1, lo0, lo1;
+			const uint32_t *sea;
+			size_t n_sea;
+			unsigned min_land, max_sea_none;
+		} cc[] = {
+			{"DE", "de", 47.20, 55.10, 5.80, 15.10, SEA_CELLS_DE, sizeof(SEA_CELLS_DE) / 4, 400000, 4000},
+			{"NL", "nl", 50.70, 53.70, 3.30, 7.30, SEA_CELLS_NL, sizeof(SEA_CELLS_NL) / 4, 40000, 600},
+		};
+		for (size_t q = 0; q < 2; q++) {
+			unsigned land = 0, land_none = 0, sea = 0, sea_none = 0;
+			for (double la = cc[q].la0; la < cc[q].la1; la += 0.01) {
+				for (double lo = cc[q].lo0; lo < cc[q].lo1; lo += 0.01) {
+					if (strcmp(iso_at(la, lo), cc[q].iso)) continue;
+					bool none = !lt_subregion_at(cc[q].net, E7(la), E7(lo));
+					bool water = false;
+					for (size_t w = 0; w < 2; w++) {
+						water |= la >= ne_water[w][0] && la < ne_water[w][1] && lo >= ne_water[w][2] &&
+							 lo < ne_water[w][3];
+					}
+					if (water || cell_in(cc[q].sea, cc[q].n_sea, la, lo)) {
+						sea++;
+						sea_none += none;
+					} else {
+						land++;
+						land_none += none;
+						if (none) printf("FAIL %s land %.2f,%.2f without a region\n", cc[q].iso, la, lo);
+					}
+				}
+			}
+			printf("%s: %u land points (%u without a region), %u water points (%u without)\n", cc[q].iso, land,
+			       land_none, sea, sea_none);
+			if (!(land > cc[q].min_land && land_none == 0 && sea_none < cc[q].max_sea_none)) {
+				printf("FAIL %s: %u land points (%u without a region), %u sea points (%u without)\n", cc[q].iso,
+				       land, land_none, sea, sea_none);
+				fails++;
+			}
+		}
+	}
+	/* islands and coastal towns: their own country and a region (0.11.2: Borkum was NL, Helgoland unknown) */
+	{
+		static const struct {
+			double lat, lon;
+			const char *iso, *scope;
+		} isl[] = {
+			{53.5880, 6.6700, "DE", "de-ni"}, /* Borkum, 5 km from the Dutch coast */
+			{53.6800, 7.0000, "DE", "de-ni"}, /* Juist */
+			{53.7070, 7.1500, "DE", "de-ni"}, /* Norderney */
+			{54.1820, 7.8900, "DE", "de-sh"}, /* Helgoland */
+			{53.9220, 8.4960, "DE", "de-hh"}, /* Neuwerk: not in Natural Earth, EXTRA_ISLANDS */
+			{54.9100, 8.3100, "DE", "de-sh"}, /* Sylt, List */
+			{54.4400, 11.1900, "DE", "de-sh"}, /* Fehmarn */
+			{54.5100, 13.6400, "DE", "de-mv"}, /* Ruegen, Sassnitz */
+			{47.6600, 9.1750, "DE", "de-bw"}, /* Konstanz */
+			{47.5460, 9.6840, "DE", "de-by"}, /* Lindau */
+			{53.0500, 4.8000, "NL", "nl-nh"}, /* Texel */
+			{53.2960, 5.0700, "NL", "nl-fr"}, /* Vlieland */
+			{53.3700, 5.2200, "NL", "nl-fr"}, /* Terschelling */
+			{53.4500, 5.7200, "NL", "nl-fr"}, /* Ameland */
+			{53.4800, 6.1600, "NL", "nl-fr"}, /* Schiermonnikoog */
+			{51.4420, 3.5730, "NL", "nl-ze"}, /* Vlissingen */
+		};
+		for (size_t i = 0; i < sizeof(isl) / sizeof(isl[0]); i++) {
+			const char *iso = iso_at(isl[i].lat, isl[i].lon);
+			char net[3] = {(char)(isl[i].iso[0] | 0x20), (char)(isl[i].iso[1] | 0x20), 0};
+			const char *s = lt_subregion_scope(net, lt_subregion_at(net, E7(isl[i].lat), E7(isl[i].lon)));
+			if (strcmp(iso, isl[i].iso) || !s || strcmp(s, isl[i].scope)) {
+				printf("FAIL island %.4f,%.4f: %s %s, expected %s %s\n", isl[i].lat, isl[i].lon, iso, s ? s : "none",
+				       isl[i].iso, isl[i].scope);
+				fails++;
+			}
+			/* at the tracker's radius: its own network first, and its country is kept within 1.5 km */
+			size_t k = plan3(isl[i].lat, isl[i].lon, n);
+			if (!k || strcmp(lt_countries[n[0].country].iso, isl[i].iso) ||
+			    !near_has(isl[i].lat, isl[i].lon, COUNTRY_KEEP_M, isl[i].iso)) {
+				printf("FAIL island %.4f,%.4f: plan at %u m starts with %s\n", isl[i].lat, isl[i].lon, BORDER_M,
+				       k ? lt_countries[n[0].country].iso : "nothing");
+				fails++;
+			}
+		}
+		/* Borkum (0.11.2): the town, the lighthouse and the harbour are DE only at the tracker's 3 km, so a
+		 * tag that arrives on the Dutch network (SF7, ferry from Eemshaven) switches to DE/SF8 with the first
+		 * fix on the island; plan_networks keeps the current radio only while that network is a candidate.
+		 * On the water of the Ems, closer to the Dutch coast, both are candidates and it keeps NL. */
+		static const double borkum[][2] = {{53.5880, 6.6700}, {53.5872, 6.6631}, {53.5560, 6.7480}};
+		for (size_t i = 0; i < 3; i++) {
+			CHECK(plan3(borkum[i][0], borkum[i][1], n) == 1 && !strcmp(lt_countries[n[0].country].iso, "DE") &&
+			      n[0].scope && !strcmp(n[0].scope, "de") && lt_presets[n[0].preset].sf == 8);
+		}
+		/* with the old 15 km planning radius the Dutch network is a second candidate (copy 1 on SF7) */
+		CHECK(plan(53.5880, 6.6700, n) == 2 && !strcmp(lt_countries[n[0].country].iso, "DE") && n[0].scope &&
+		      !strcmp(n[0].scope, "de") && !strcmp(lt_countries[n[1].country].iso, "NL"));
+	}
+	/* Border towns that the 0.05 degree raster puts on the neighbour's cell. A second scoped copy on the
+	 * same radio is impossible (repeaters mark the packet seen before the region check), so these send in
+	 * the neighbour's scope (main_tracker.cpp plan_networks keeps the last country while it is within
+	 * 1.5 km, which covers the first two). A 0.025 degree raster would fix the first two
+	 * only, at 2.3 times the flash. Pinned so that a change of the raster is seen. */
+	{
+		CHECK(!strcmp(iso_at(47.7980, 18.7180), "HU")); /* Sturovo (SK) */
+		CHECK(!strcmp(iso_at(47.6510, 9.1750), "DE"));  /* Kreuzlingen (CH) */
+		CHECK(!strcmp(iso_at(45.8320, 9.0320), "IT"));  /* Chiasso (CH) */
+		CHECK(!strcmp(iso_at(47.8380, 12.9760), "AT")); /* Freilassing (DE) */
+		/* The tracker keeps its country while that country is within 1.5 km on the raster (GNSS jitter
+		 * across a cell edge). Sturovo and Kreuzlingen have their own country within 250 m, so a tag
+		 * that came from it keeps it there; Chiasso (2.25 km) and Freilassing (2 km) do not. */
+		static const struct {
+			double lat, lon;
+			const char *own;
+			bool kept;
+		} bt[] = {{47.7980, 18.7180, "SK", true}, {47.6510, 9.1750, "CH", true},
+		          {45.8320, 9.0320, "CH", false}, {47.8380, 12.9760, "DE", false}};
+		for (size_t i = 0; i < 4; i++) {
+			uint8_t near[16];
+			size_t nn = lt_countries_near(E7(bt[i].lat), E7(bt[i].lon), 1500, near, sizeof(near));
+			bool has = false;
+			for (size_t j = 0; j < nn; j++) has |= !strcmp(lt_countries[near[j]].iso, bt[i].own);
+			if (has != bt[i].kept) {
+				printf("FAIL border town %.4f,%.4f: %s within 1.5 km %d\n", bt[i].lat, bt[i].lon, bt[i].own, has);
+				fails++;
+			}
+		}
+	}
 	/* hysteresis at the Trnava/Nitra border: walk east along 48.35 N to the first sk-nr cell */
 	{
 		uint8_t tt = lt_subregion_at("sk", E7(48.3774), E7(17.5872));
@@ -303,12 +489,93 @@ int main(void)
 			CHECK((m == NULL) == (macros[i].macro == NULL) && (!m || !strcmp(m, macros[i].macro)));
 		}
 		const char *lv[LT_LEVELS_MAX];
-		size_t nl = lt_levels("sk-ba", "sk-zapad", "sk", false, lv);
+		size_t nl = lt_levels("sk-ba", "sk-zapad", "sk", NULL, lv);
 		CHECK(nl == 4 && !strcmp(lv[0], "sk-ba") && !strcmp(lv[1], "sk-zapad") && !strcmp(lv[2], "sk") && lv[3] == NULL);
-		nl = lt_levels("sk-zapad", "sk-zapad", "sk", false, lv);
+		nl = lt_levels("sk-zapad", "sk-zapad", "sk", NULL, lv);
 		CHECK(nl == 3 && !strcmp(lv[0], "sk-zapad") && !strcmp(lv[1], "sk") && lv[2] == NULL);
-		nl = lt_levels("cz-jmk", NULL, "cz", false, lv);
+		nl = lt_levels("cz-jmk", NULL, "cz", NULL, lv);
 		CHECK(nl == 3 && !strcmp(lv[0], "cz-jmk") && !strcmp(lv[1], "cz") && lv[2] == NULL);
+	}
+
+	/* 0.11.2: the ladder at same-radio borders, as the tracker builds it (main_tracker.cpp plan_networks and
+	 * levels_fill, production radii): the home country after the 1.5 km keep, its region, macro-region and
+	 * country, then the neighbour's region from lt_border_neighbour, then unscoped. "from" is the country the
+	 * tag arrives from. */
+	{
+		static const struct {
+			const char *name;
+			double lat, lon;
+			const char *from, *before, *after;
+		} bt[] = {
+			{"Chiasso station", 45.8320, 9.0310, "IT", "*", "ch *"},
+			{"Chiasso station", 45.8320, 9.0310, "CH", "*", "ch *"},
+			{"Kreuzlingen station", 47.6510, 9.1750, "DE", "de-bw de *", "de-bw de ch *"},
+			{"Kreuzlingen station", 47.6510, 9.1750, "CH", "ch *", "ch de *"},
+			{"Basel SBB", 47.5476, 7.5897, "CH", "ch *", "ch *"},
+			{"Basel Mittlere Bruecke", 47.5596, 7.5886, "CH", "ch *", "ch *"}, /* FR near, unscoped */
+			{"Basel Dreilaendereck", 47.5900, 7.5890, "CH", "ch *", "ch de *"},
+			{"Basel Dreilaendereck", 47.5900, 7.5890, "DE", "de-bw de *", "de-bw de ch *"},
+			{"Geneve Cornavin", 46.2102, 6.1424, "CH", "ch *", "ch *"},
+			{"Geneve Cornavin", 46.2102, 6.1424, "FR", "ch *", "ch *"},
+			{"Komarno station", 47.7630, 18.1280, "SK", "sk-nr sk-zapad sk *", "sk-nr sk hu *"},
+			{"Komarno station", 47.7630, 18.1280, "HU", "hu *", "hu sk *"},
+			{"Sturovo station", 47.7980, 18.7180, "SK", "sk-nr sk-zapad sk *", "sk-nr sk hu *"},
+			{"Sturovo station", 47.7980, 18.7180, "HU", "hu *", "hu sk *"},
+		};
+		for (size_t i = 0; i < sizeof(bt) / sizeof(bt[0]); i++) {
+			int32_t la = E7(bt[i].lat), lo = E7(bt[i].lon);
+			uint8_t from = 0;
+			for (uint8_t c = 1; c < lt_country_count; c++) {
+				if (!strcmp(lt_countries[c].iso, bt[i].from)) from = c;
+			}
+			size_t k = plan3(bt[i].lat, bt[i].lon, n), pri = 0;
+			for (size_t j = 0; j < k; j++) {
+				if (lt_preset_same_radio(&lt_presets[n[j].preset], &lt_presets[lt_countries[from].preset])) {
+					pri = j;
+					break;
+				}
+			}
+			uint8_t home = k ? n[pri].country : from;
+			if (home != from && lt_preset_same_radio(&lt_presets[lt_countries[from].preset],
+								 &lt_presets[lt_countries[home].preset]) &&
+			    near_has(bt[i].lat, bt[i].lon, COUNTRY_KEEP_M, bt[i].from)) {
+				home = from;
+			}
+			char net[3] = {(char)(lt_countries[home].iso[0] | 0x20), (char)(lt_countries[home].iso[1] | 0x20), 0};
+			uint8_t sub = lt_subregion_at(net, la, lo);
+			uint8_t nb = lt_border_neighbour(la, lo, home, 0, BORDER_M, 2 * BORDER_M);
+			const char *lv[LT_LEVELS_MAX];
+			char got[2][64];
+			for (int v = 0; v < 2; v++) {
+				size_t nl = lt_levels(lt_subregion_scope(net, sub), lt_subregion_macro(net, sub),
+						      lt_countries[home].scope, v && nb ? lt_countries[nb].scope : NULL, lv);
+				got[v][0] = 0;
+				for (size_t l = 0; l < nl; l++) {
+					strcat(got[v], l ? " " : "");
+					strcat(got[v], lv[l] ? lv[l] : "*");
+				}
+			}
+			printf("%s from %s: [%s] -> [%s]\n", bt[i].name, bt[i].from, got[0], got[1]);
+			if (strcmp(got[0], bt[i].before) || strcmp(got[1], bt[i].after)) {
+				printf("FAIL %s from %s: expected [%s] -> [%s]\n", bt[i].name, bt[i].from, bt[i].before, bt[i].after);
+				fails++;
+			}
+		}
+		/* hysteresis: a neighbour seen at 3 km stays while it is within 6 km, so GNSS jitter at the 3 km edge
+		 * does not change the level list (which resets the ladder); walk north from Chiasso into Switzerland
+		 * on the Italian home */
+		uint8_t it = lt_country_at(E7(45.8320), E7(9.0310));
+		uint8_t ch = lt_border_neighbour(E7(45.8320), E7(9.0310), it, 0, BORDER_M, 2 * BORDER_M);
+		CHECK(ch && !strcmp(lt_countries[ch].iso, "CH"));
+		int32_t la = E7(45.8320), lo = E7(9.0310);
+		while (lt_border_neighbour(la, lo, it, 0, BORDER_M, 2 * BORDER_M) == ch) la -= 1000; /* south, into IT */
+		int32_t edge = la;
+		CHECK(lt_border_neighbour(edge, lo, it, ch, BORDER_M, 2 * BORDER_M) == ch);      /* kept beyond 3 km */
+		CHECK(lt_border_neighbour(edge - 90000, lo, it, ch, BORDER_M, 2 * BORDER_M) == ch); /* 1 km on: kept */
+		CHECK(lt_border_neighbour(edge - 90000, lo, it, 0, BORDER_M, 2 * BORDER_M) == 0);   /* not entered there */
+		CHECK(lt_border_neighbour(edge - 3000000, lo, it, ch, BORDER_M, 2 * BORDER_M) == 0); /* 33 km: gone */
+		CHECK(lt_border_neighbour(E7(46.9480), E7(7.4474), ch, 0, BORDER_M, 2 * BORDER_M) == 0); /* Bern */
+		CHECK(lt_border_neighbour(E7(45.8320), E7(9.0310), 0, 0, BORDER_M, 2 * BORDER_M) == 0);   /* no home */
 	}
 
 	printf("grid: %u x %u, %u countries, %u presets\n", lt_country_grid.rows, lt_country_grid.cols,
