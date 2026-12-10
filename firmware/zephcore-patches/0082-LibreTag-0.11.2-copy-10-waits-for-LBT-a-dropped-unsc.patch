@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 10 Dec 2026 07:17:41 +0100
+Subject: [PATCH] LibreTag 0.11.2: copy 10 waits for LBT, a dropped unscoped
+ copy 10 gives the daily allowance back
+
+---
+ zephcore/src/main_tracker.cpp | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index e743431..9fdb47a 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -468,6 +468,8 @@ static struct {
+ 	bool wide_restart;        /* copy 0 is on air: restart the copy 10 wait when it ends (0.11.2) */
+ 	bool wide_sent;           /* copy 10 was queued in this wake-up */
+ 	bool wide_on_air;         /* copy 10 started on air: a later answer may be for it (0.11.2) */
++	bool uns_was_ok;          /* the 24 h unscoped allowance before copy 10 booked it: given back */
++	uint32_t uns_was_s;       /* when LBT drops that copy 10 (0.11.2) */
+ 	bool routed_sent;         /* copy 11 started on air in this window */
+ 	uint8_t c11_hs, c11_n;    /* the path copy 11 went along (a routed ACK along it answers copy 11) */
+ 	uint8_t c11_path[LT_PATH_MAX * 3];
+@@ -2295,6 +2297,13 @@ static void try_tx(void)
+ 		if (txq_i == 0) {
+ 			hist_cur.flags |= HF_DROPPED;
+ 		}
++		if (rp.on && txq_kind[txq_i] == FLK_REPORT && txq_j[txq_i] == LT_J_WIDE && rp.n_levels > 1 &&
++		    rp.wide_lvl == rp.n_levels - 1) {
++			/* 0.11.2 (review 4, F5): an unscoped copy 10 that never got on air does not use up the
++			 * once-a-day allowance */
++			lk.unscoped_ok = rp.uns_was_ok;
++			lk.last_unscoped_s = rp.uns_was_s;
++		}
+ 		tx_tries = 0;
+ 		if (++txq_i >= txq_n) {
+ 			tx_queue_done();
+@@ -3400,6 +3409,8 @@ static void report_wide(void)
+ 		return; /* the answer already moved the ladder (ladder_answer) */
+ 	}
+ 	uint8_t was = lk.lad.lvl;
++	rp.uns_was_ok = lk.unscoped_ok;
++	rp.uns_was_s = lk.last_unscoped_s;
+ 	int w = lt_link_on_flood_result(&lk, &rp.in, rp.n_levels, false, rp.rep_heard, &rp.o);
+ 
+ 	if (lk.lad.lvl != was) {
+@@ -3424,6 +3435,12 @@ static void report_listen_end(void)
+ 		k_timer_start(&listen_timer, K_MSEC(1000), K_NO_WAIT);
+ 		return;
+ 	}
++	if (rp.on && txq_i < txq_n && k_timer_remaining_get(&retry_timer)) {
++		/* 0.11.2 (review 4, F5): a later batch (copy 10) still waits for a free channel (LBT): the
++		 * window stays open until it goes out or try_tx gives up after 30 tries */
++		k_timer_start(&listen_timer, K_MSEC(1000), K_NO_WAIT);
++		return;
++	}
+ 	go_to_sleep();
+ }
+ 

@@ -2,6 +2,16 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.4 (2026-12-10): tracker firmware 0.11.3, copy 10 waits for a free channel
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.3 |
+| Android app | 0.17.4 (bundles firmware 0.11.3, nothing else changed) |
+| Android bridge, Python bridge, web app, ZephCore bridge node | unchanged (0.7.1, 0.8.2, 0.6.3, patch 0081): the wire format and the protocol are the same |
+
+- **Copy 10 and listen-before-talk:** when the channel is busy as copy 10 is due, the listen window stays open until copy 10 goes out or the tag gives up after 30 tries. Before, the window closed after about 5 s and the copy was lost. An unscoped copy 10 that never went on air no longer uses up the once-a-day unscoped allowance (ZephCore patch 0082).
+
 ## 0.17.3 (2026-12-10): tracker firmware 0.11.2, a ladder that remembers what worked
 
 | Part | Version |

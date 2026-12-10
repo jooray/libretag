@@ -1,6 +1,6 @@
 # LibreTag: tracker over MeshCore (working specification)
 
-Status: working draft, updated 2026-12-10; wire format LT3 since firmware 0.11.0 (PROTOCOL.md) (first version 2026-11-13; the quiet mesh, 3.2, is the design of firmware 0.10.0, app 0.14.0, Android bridge 0.6.0, Python bridge 0.7.0 and PWA 0.5.0). Based on the owner's initial notes, the first round of research and the prototype. What is built: "Prototype status" in section 10. This text describes tracker firmware 0.11.2 and protocol LT3 (`PROTOCOL.md`). Current versions: Android app 0.17.3, web app (PWA) 0.6.3, standalone Android bridge 0.7.1, Python bridge 0.8.2.
+Status: working draft, updated 2026-12-10; wire format LT3 since firmware 0.11.0 (PROTOCOL.md) (first version 2026-11-13; the quiet mesh, 3.2, is the design of firmware 0.10.0, app 0.14.0, Android bridge 0.6.0, Python bridge 0.7.0 and PWA 0.5.0). Based on the owner's initial notes, the first round of research and the prototype. What is built: "Prototype status" in section 10. This text describes tracker firmware 0.11.3 and protocol LT3 (`PROTOCOL.md`). Current versions: Android app 0.17.4, web app (PWA) 0.6.3, standalone Android bridge 0.7.1, Python bridge 0.8.2.
 
 ## 1. What we are building
 
