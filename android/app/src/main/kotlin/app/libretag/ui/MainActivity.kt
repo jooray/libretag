@@ -677,6 +677,38 @@ class MainActivity : AppCompatActivity(), DetailHost {
             .show()
     }
 
+    /** Track for longer: a number and hours or days, at most [TrackPlan.MAX_MIN]. */
+    private fun customDurationDialog(current: Int, done: (Int) -> Unit) {
+        // a run longer than the chips (set here before) comes back as it was; otherwise a week
+        val start = if (current > 1440) current else 7 * 1440
+        val inDays = start % 1440 == 0 || start > 47 * 60
+        val unit = android.widget.NumberPicker(this).apply {
+            minValue = 0; maxValue = 1
+            displayedValues = arrayOf(getString(R.string.track_unit_hours), getString(R.string.track_unit_days))
+            value = if (inDays) 1 else 0
+            wrapSelectorWheel = false
+        }
+        val amount = android.widget.NumberPicker(this).apply { minValue = 1; wrapSelectorWheel = false }
+        fun limits() { amount.maxValue = if (unit.value == 1) TrackPlan.MAX_MIN / 1440 else 47 }
+        limits()
+        amount.value = (if (inDays) start / 1440 else start / 60).coerceIn(1, amount.maxValue)
+        unit.setOnValueChangedListener { _, _, _ -> limits() }
+        val row = hbox {
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+            addView(amount, LinearLayout.LayoutParams(WRAP, WRAP).margins(r = dp(16)))
+            addView(unit, LinearLayout.LayoutParams(WRAP, WRAP))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.track_custom_title)
+            .setView(row)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                done((amount.value * if (unit.value == 1) 1440 else 60).coerceAtMost(TrackPlan.MAX_MIN))
+            }
+            .show()
+    }
+
     /**
      * Track: how often and how long (every 5 min for 1 h preselected, one more tap sends it). Says
      * how many reports a choice means, and warns when it would reach the tag's daily limit
@@ -712,7 +744,21 @@ class MainActivity : AppCompatActivity(), DetailHost {
             addView(text(R.style.TextAppearance_LibreTag_LabelLarge, getString(R.string.track_how_often)))
             addView(chips(TrackPlan.INTERVALS_S, iv, { Format.every(this@MainActivity, it) }) { iv = it }, lp().margins(t = dp(4)))
             addView(text(R.style.TextAppearance_LibreTag_LabelLarge, getString(R.string.track_how_long)), lp().margins(t = dp(12)))
-            addView(chips(TrackPlan.DURATIONS_MIN, dur, { Format.duration(this@MainActivity, it * 60_000L) }) { dur = it }, lp().margins(t = dp(4)))
+            val durs = chips(TrackPlan.DURATIONS_MIN, dur, { Format.duration(this@MainActivity, it * 60_000L) }) { dur = it }
+            // 0.17.5: longer than a day (up to 45 d, what duration_min carries): not checkable until a value is set,
+            // so cancelling the picker keeps the chip that was selected
+            durs.addView(com.google.android.material.chip.Chip(this@MainActivity).apply {
+                text = getString(R.string.track_custom)
+                setOnClickListener {
+                    customDurationDialog(dur) { m ->
+                        dur = m
+                        text = Format.duration(this@MainActivity, m * 60_000L)
+                        isCheckable = true; isChecked = true
+                        update()
+                    }
+                }
+            })
+            addView(durs, lp().margins(t = dp(4)))
             addView(summary, lp().margins(t = dp(12)))
             addView(warn, lp().margins(t = dp(4)))
         }

@@ -62,7 +62,7 @@ object StatusLines {
             Plate.LEFT -> s.leftPlace
             else -> null
         }
-        return Lines(plate, if (plate == Plate.TRACKING) s.until else null, sub(t, s, plate), next(t, s, plate, now), reach(s), place)
+        return Lines(plate, if (plate == Plate.TRACKING) s.until else null, sub(t, s, plate), next(t, s, plate, now), reach(t, s, now), place)
     }
 
     fun plate(t: Tracker, s: TagStatus, now: Long): Plate = when (s.kind) {
@@ -116,12 +116,16 @@ object StatusLines {
         return Next(NextKind.REPORT, Ahead(at, deadline = false))
     }
 
-    private fun reach(s: TagStatus): Reach = when {
+    /**
+     * 0.17.5: within the grace before a report counts as missed, the expected time is already past; a command
+     * can no longer go out then, so the next chance is a whole report period later (the plate still says late).
+     */
+    private fun reach(t: Tracker, s: TagStatus, now: Long): Reach = when {
         s.kind == StatusKind.WAITING -> Reach(ReachKind.FIRST)
         s.kind == StatusKind.SILENT -> Reach(ReachKind.WHEN_HEARD)
         s.nextCheckAt != null -> Reach(ReachKind.AT, Ahead(s.nextCheckAt, deadline = false))
-        s.nextAt != null && (s.kind == StatusKind.QUIET || s.approx) -> Reach(ReachKind.WITH_REPORT, Ahead(s.nextAt, deadline = true))
-        s.nextAt != null -> Reach(ReachKind.AT, Ahead(s.nextAt, deadline = false))
+        s.nextAt != null && (s.kind == StatusKind.QUIET || s.approx) -> Reach(ReachKind.WITH_REPORT, Ahead(Status.nextChance(t, s.nextAt, now), deadline = true))
+        s.nextAt != null -> Reach(ReachKind.AT, Ahead(Status.nextChance(t, s.nextAt, now), deadline = false))
         else -> Reach(ReachKind.WHEN_HEARD)
     }
 }

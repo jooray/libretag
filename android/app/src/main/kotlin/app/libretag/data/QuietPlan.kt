@@ -479,8 +479,10 @@ object QuietPlan {
         if (!nodeDown || p.via != "mesh" || !p.nodeDirect) return null
         val next = Status.nextAt(t, now) ?: return null
         if (now <= next) return null
-        val a = t.lastAck ?: return next
-        val hs = QuietMesh.holdS(a.hold, t.reportPeriodMin * 60L) ?: return next
-        return a.at + hs * 1000
+        // 0.17.5: once that time passed without a report the node is not the reason any more (it was "by Fri 1:29" on a Saturday)
+        val fallback = (next + Status.SILENT_MARGIN_MS).takeIf { it > now }
+        val a = t.lastAck ?: return fallback
+        val hs = QuietMesh.holdS(a.hold, t.reportPeriodMin * 60L) ?: return fallback
+        return (a.at + hs * 1000).takeIf { it > now }
     }
 }

@@ -15,6 +15,7 @@ import app.libretag.data.BatteryModel
 import app.libretag.data.BatterySample
 import app.libretag.data.CritBattery
 import app.libretag.data.Status
+import app.libretag.data.StatusLines
 import app.libretag.data.Tracker
 import app.libretag.nostr.DmPublish
 import app.libretag.proto.Command
@@ -106,7 +107,7 @@ class TagSettingsActivity : ScreenActivity() {
         val wakeMin = pendingCmd?.let { Command.idleIntervalMin(it) } ?: t.intervalMin
         val every = (pendingCmd?.let { Command.idleReportEvery(it) } ?: t.reportEvery).coerceAtLeast(1)
         val periodMin = wakeMin * every
-        val goesOut = pending?.let { Status.of(t).commandAt }?.let { getString(R.string.ts_goes_out, Format.clock(this, it)) }
+        val goesOut = pending?.let { val now = System.currentTimeMillis(); StatusLines.of(t, Status.of(t, now), now).reach.ahead?.at }?.let { getString(R.string.ts_goes_out, Format.clock(this, it)) }
 
         label(getString(R.string.ts_away_reports), goesOut)
         pad(chips(Status.IDLE_CHOICES_MIN, periodMin, { Format.every(this, it * 60) }) { m ->

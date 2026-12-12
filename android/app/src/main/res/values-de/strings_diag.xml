@@ -209,4 +209,9 @@
     </plurals>
     <string name="track_cap_warn">Das ist mehr, als der Tracker an einem Tag senden darf. Nach etwa %1$s fällt er auf eine Meldung pro Stunde zurück, um das Mesh zu schonen.</string>
     <string name="track_choose_ok_for">%1$s verfolgen</string>
+    <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
+    <string name="track_custom">Eigene…</string>
+    <string name="track_custom_title">Wie lange verfolgen</string>
+    <string name="track_unit_hours">Stunden</string>
+    <string name="track_unit_days">Tage</string>
 </resources>

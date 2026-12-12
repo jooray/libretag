@@ -209,4 +209,9 @@
     </plurals>
     <string name="track_cap_warn">That is more than the tag may send in a day. After about %1$s it drops to one report an hour to spare the mesh.</string>
     <string name="track_choose_ok_for">Track %1$s</string>
+    <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
+    <string name="track_custom">Custom…</string>
+    <string name="track_custom_title">Track for how long</string>
+    <string name="track_unit_hours">hours</string>
+    <string name="track_unit_days">days</string>
 </resources>

@@ -145,6 +145,15 @@ object Status {
         return next
     }
 
+    /** The first expected report time not in the past: [at] moved on by whole report periods (0.17.5). */
+    fun nextChance(t: Tracker, at: Long, now: Long): Long {
+        if (at > now) return at
+        val p = t.last ?: return at
+        val per = if (p.quiet) HEARTBEAT_MS else intervalS(t, p, now) * 1000L
+        if (per <= 0) return at
+        return at + ((now - at) / per + 1) * per
+    }
+
     /**
      * [lowBattery] = false: the state under a low battery (the detail's plate keeps "Home · quiet"
      * and its Battery row carries the warning; ui-review §3 rule 6). The list keeps the default.

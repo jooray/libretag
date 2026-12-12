@@ -31,6 +31,8 @@ export const ttlS = (kind) => (kind === 'BEEP' ? 3600 : kind === 'LOST' || kind 
 /** Track: how often (s) and how long (min), as the Android app offers them */
 export const TRACK_INTERVALS_S = [120, 300, 600, 900, 1800];
 export const TRACK_DURATIONS_MIN = [30, 60, 120, 240, 480, 720, 1440];
+/** the longest custom Track run (0.6.4): 45 days, within duration_min (u16) */
+export const TRACK_MAX_MIN = 45 * 1440;
 /** the tag raises an interval below 120 s to 120 s and floods at most 200 times in 24 h (PROTOCOL.md 2.5) */
 export const TRACK_SAFE_24H = 160;
 export const trackReports = (intervalS, durationMin) => Math.floor(durationMin * 60 / Math.max(intervalS, 120));

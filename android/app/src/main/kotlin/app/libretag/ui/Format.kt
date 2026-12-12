@@ -74,6 +74,11 @@ object Format {
         val tomorrow = (b.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
         if (a.get(Calendar.YEAR) == tomorrow.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == tomorrow.get(Calendar.DAY_OF_YEAR))
             return ctx.getString(R.string.clock_tomorrow, t)
+        // 0.17.5: a week or more away (a long Track run) the weekday alone repeats: the date instead
+        if (kotlin.math.abs(ms - now) >= 6 * 86_400_000L) {
+            val pattern = DateFormat.getBestDateTimePattern(locale(ctx), "dMMM")
+            return java.text.SimpleDateFormat(pattern, locale(ctx)).format(Date(ms)) + " " + t
+        }
         val day = java.text.SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms))
         return "$day $t"
     }

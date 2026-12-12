@@ -42,6 +42,8 @@ export const clock = (ms, now = Date.now()) => {
   const tm = time(ms);
   if (sameDay(ms, now)) return tm;
   if (sameDay(ms, now + DAY)) return t('clock.tomorrow', { t: tm });
+  // 0.6.4: a week or more away (a long Track run) the weekday alone repeats: the date instead
+  if (Math.abs(ms - now) >= 6 * DAY) return `${date(ms, now)} ${tm}`;
   return `${new Intl.DateTimeFormat(locale(), { weekday: 'short' }).format(ms)} ${tm}`;
 };
 

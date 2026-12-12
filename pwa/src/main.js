@@ -14,7 +14,7 @@ import {
   CRITICAL_BATTERY_PCT, LOW_BATTERY_PCT, GUARD_M, cmdName, checkPlan, effectText, guardOf, intervalMinOf, inferIntervalMin, IDLE_CHOICES_MIN, lastPos, levelOf, mapTarget, modeNow, positionText, reportEveryOf, reportPeriodMin,
   queuedText, quietTimes, sharedLabel, zoneName, slip as slipOf, statusOf, statusSub, statusText, stationText, timelineDays,
 } from './lib/status.js';
-import { COMMAND_KINDS, TRACK_DURATIONS_MIN, TRACK_INTERVALS_S, splitForPeriod, trackCapAfterMin, trackReports } from './lib/mailbox.js';
+import { COMMAND_KINDS, TRACK_DURATIONS_MIN, TRACK_INTERVALS_S, TRACK_MAX_MIN, splitForPeriod, trackCapAfterMin, trackReports } from './lib/mailbox.js';
 import { actionsOf, band, cardText, causeText, checkText, checklist, diagnose, findingText, findings, missedCard, shown as causeShown } from './lib/diagnosis.js';
 import { estimate as batteryEstimate, samplesOf } from './lib/battery.js';
 import { REF_COMMAND_CONFIRMED, REF_MENU, SupportAsk } from './lib/support.js';
@@ -649,11 +649,25 @@ function trackSheet(tag) {
   const opt = (v, sel, label) => '<option value="' + v + '"' + (v === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
   const s = sheet('<h2>' + esc(t('track.title')) + '</h2>'
     + '<div class="setting"><label for="tiv">' + esc(t('track.how_often')) + '</label><select id="tiv">' + TRACK_INTERVALS_S.map((v) => opt(v, 300, every(v))).join('') + '</select></div>'
-    + '<div class="setting"><label for="tdur">' + esc(t('track.how_long')) + '</label><select id="tdur">' + TRACK_DURATIONS_MIN.map((v) => opt(v, 60, duration(v * 60_000))).join('') + '</select></div>'
+    + '<div class="setting"><label for="tdur">' + esc(t('track.how_long')) + '</label><select id="tdur">' + TRACK_DURATIONS_MIN.map((v) => opt(v, 60, duration(v * 60_000))).join('')
+    + '<option value="custom">' + esc(t('track.custom')) + '</option></select></div>'
+    // 0.6.4: longer runs, up to TRACK_MAX_MIN (duration_min is u16)
+    + '<div class="setting" id="tcrow" hidden><label for="tcn">' + esc(t('track.custom_title')) + '</label><span>'
+    + '<input id="tcn" type="number" min="1" max="47" step="1" value="7" inputmode="numeric" style="width:5em"> '
+    + '<select id="tcu"><option value="60">' + esc(t('track.unit_hours')) + '</option><option value="1440" selected>' + esc(t('track.unit_days')) + '</option></select></span></div>'
     + '<p id="tsum"></p><p id="tcap" class="warn" hidden></p>'
     + '<div class="row-btns"><button class="btn filled" id="yes"></button><button class="btn text" id="no">' + t('cancel') + '</button></div>');
-  const iv = () => Number($('#tiv', s.el).value), dur = () => Number($('#tdur', s.el).value);
+  const iv = () => Number($('#tiv', s.el).value);
+  const custom = () => $('#tdur', s.el).value === 'custom';
+  const dur = () => {
+    if (!custom()) return Number($('#tdur', s.el).value);
+    const unit = Number($('#tcu', s.el).value), max = unit === 1440 ? TRACK_MAX_MIN / 1440 : 47;
+    const n = Math.min(max, Math.max(1, Math.round(Number($('#tcn', s.el).value) || 1)));
+    return Math.min(TRACK_MAX_MIN, n * unit);
+  };
   const update = () => {
+    $('#tcrow', s.el).hidden = !custom();
+    $('#tcn', s.el).max = Number($('#tcu', s.el).value) === 1440 ? TRACK_MAX_MIN / 1440 : 47;
     $('#tsum', s.el).textContent = t('track.reports', { n: trackReports(iv(), dur()), t: clock(Date.now() + dur() * 60_000) });
     const cap = trackCapAfterMin(iv(), dur());
     $('#tcap', s.el).hidden = cap == null;
@@ -662,6 +676,8 @@ function trackSheet(tag) {
   };
   $('#tiv', s.el).addEventListener('change', update);
   $('#tdur', s.el).addEventListener('change', update);
+  $('#tcn', s.el).addEventListener('input', update);
+  $('#tcu', s.el).addEventListener('change', update);
   $('#no', s.el).addEventListener('click', s.close);
   $('#yes', s.el).addEventListener('click', () => { s.close(); doSend(tag, 'TRACK', iv(), dur()); });
   update();

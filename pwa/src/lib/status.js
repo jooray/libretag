@@ -381,6 +381,16 @@ export function mapTarget(tag, p) {
   return prev ? { lat: prev.lat, lon: prev.lon, exact: false, at: fixAt(prev) } : null;
 }
 
+/** 0.6.4: the first expected report time not in the past; within the grace before "missed" a past time is no chance. */
+export function nextChance(tag, at, now) {
+  if (at == null || at > now) return at;
+  const p = lastPos(tag);
+  if (!p) return at;
+  const per = p.quiet ? HEARTBEAT_MS : intervalS(tag, p, now) * 1000;
+  if (!(per > 0)) return at;
+  return at + (Math.floor((now - at) / per) + 1) * per;
+}
+
 export function cmdName(kind) {
   return t({ LOST: 'cmd.lost', TRACK: 'cmd.track', BEEP: 'cmd.beep', NORMAL: 'cmd.normal', INTERVAL: 'cmd.interval' }[kind]);
 }
@@ -389,12 +399,12 @@ export function effectText(tag, s, now = Date.now()) {
   if (s.kind === 'WAITING') return t('eff.first');
   if (s.kind === 'SILENT') return t('eff.silent', { name: tag.name, every: every(s.intervalS ?? 3600) });
   if (s.nextCheckAt) return t('eff.check', { t: clock(s.nextCheckAt, now) });
-  if (scheduleUnknown(tag, now)) return s.nextAt ? t('eff.schedule_unknown_by', { t: clock(s.nextAt, now) }) : t('eff.schedule_unknown');
+  if (scheduleUnknown(tag, now)) return s.nextAt ? t('eff.schedule_unknown_by', { t: clock(nextChance(tag, s.nextAt, now), now) }) : t('eff.schedule_unknown');
   if (intervalMinOf(tag) == null && s.nextAt && !lastPos(tag)?.quiet && (lastPos(tag)?.nextInS ?? 0) >= 12 * 3600) {
-    return t('eff.interval_unknown_by', { t: clock(s.nextAt, now) });
+    return t('eff.interval_unknown_by', { t: clock(nextChance(tag, s.nextAt, now), now) });
   }
-  if ((s.kind === 'QUIET' || s.approx) && s.nextAt) return t('eff.quiet', { t: clock(s.nextAt, now) });
-  if (s.nextAt) return t('eff.next', { t: clock(s.nextAt, now) });
+  if ((s.kind === 'QUIET' || s.approx) && s.nextAt) return t('eff.quiet', { t: clock(nextChance(tag, s.nextAt, now), now) });
+  if (s.nextAt) return t('eff.next', { t: clock(nextChance(tag, s.nextAt, now), now) });
   return t('eff.first');
 }
 
@@ -402,8 +412,8 @@ export function queuedText(tag, kind, s, now = Date.now()) {
   const c = cmdName(kind);
   if (s.kind === 'SILENT') return t('snack.cmd_silent', { c, name: tag.name });
   if (s.nextCheckAt) return t('snack.cmd_check', { c, t: clock(s.nextCheckAt, now) });
-  if ((s.kind === 'QUIET' || s.approx) && s.nextAt) return t('snack.cmd_quiet', { c, t: clock(s.nextAt, now) });
-  if (s.nextAt) return t('snack.cmd_next', { c, t: clock(s.nextAt, now) });
+  if ((s.kind === 'QUIET' || s.approx) && s.nextAt) return t('snack.cmd_quiet', { c, t: clock(nextChance(tag, s.nextAt, now), now) });
+  if (s.nextAt) return t('snack.cmd_next', { c, t: clock(nextChance(tag, s.nextAt, now), now) });
   return t('snack.cmd_first', { c });
 }
 
@@ -419,7 +429,7 @@ export function slip(tag, s, now = Date.now()) {
     if (s.nextCheckAt) return { state: 'wait', text: t('slip.waiting_check', { c, t: clock(s.nextCheckAt, now) }) };
     // 2.6: no grid the browser is sure of: no time; entries still go out on the grids it has
     if (scheduleUnknown(tag, now)) return { state: 'wait', text: t('slip.schedule_unknown', { name: tag.name }) };
-    if (s.nextAt) return { state: 'wait', text: t('slip.waiting', { c, t: clock(s.nextAt, now) }) };
+    if (s.nextAt) return { state: 'wait', text: t('slip.waiting', { c, t: clock(nextChance(tag, s.nextAt, now), now) }) };
     return { state: 'wait', text: t('slip.waiting_first', { c }) };
   }
   const l = tag.lastCommand;

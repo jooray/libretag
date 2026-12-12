@@ -209,4 +209,9 @@
     </plurals>
     <string name="track_cap_warn">Dat is meer dan de tracker per dag mag sturen. Na ongeveer %1$s zakt hij naar één melding per uur om het mesh te ontzien.</string>
     <string name="track_choose_ok_for">%1$s volgen</string>
+    <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
+    <string name="track_custom">Eigen…</string>
+    <string name="track_custom_title">Hoe lang volgen</string>
+    <string name="track_unit_hours">uur</string>
+    <string name="track_unit_days">dagen</string>
 </resources>

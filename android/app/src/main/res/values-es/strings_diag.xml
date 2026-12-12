@@ -209,4 +209,9 @@
     </plurals>
     <string name="track_cap_warn">Es más de lo que el localizador puede enviar en un día. Pasadas unas %1$s baja a un informe por hora para cuidar la malla.</string>
     <string name="track_choose_ok_for">Seguir %1$s</string>
+    <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
+    <string name="track_custom">Otro…</string>
+    <string name="track_custom_title">Durante cuánto tiempo seguir</string>
+    <string name="track_unit_hours">horas</string>
+    <string name="track_unit_days">días</string>
 </resources>

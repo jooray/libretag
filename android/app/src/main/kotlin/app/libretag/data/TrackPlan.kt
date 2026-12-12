@@ -10,6 +10,8 @@ package app.libretag.data
 object TrackPlan {
     val INTERVALS_S = Status.TRACK_CHOICES_S
     val DURATIONS_MIN = listOf(30, 60, 120, 240, 480, 720, 1440)
+    /** the longest custom run (0.17.5): 45 days, within duration_min (u16) */
+    const val MAX_MIN = 45 * 1440
     /** one tap: 1 h every 5 min */
     const val DEFAULT_MIN = 60
     const val MIN_INTERVAL_S = 120

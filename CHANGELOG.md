@@ -2,6 +2,19 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.5 (2026-12-12): Track for days, honest command times
+
+| Part | Version |
+|---|---|
+| Android app | 0.17.5 (bundles firmware 0.11.3) |
+| Web app | 0.6.4 |
+| Tracker firmware, Android bridge, Python bridge, ZephCore bridge node | unchanged (0.11.3, 0.7.1, 0.8.2, patch 0082): nothing on the wire changed |
+
+- **Track: custom duration.** A "Custom…" choice after 24 h: a number and hours or days, up to 45 days (`duration_min` is u16; the firmware takes any value). A clock time a week or more ahead shows the date.
+- **Command time never in the past.** Within the 30 min grace before a report counts as missed, the expected time has passed; the command line now rolls it forward by whole report periods (`Status.nextChance`, `nextChance` in `status.js`). The plate still says the report is late. Tag settings use the same time.
+- **Android: node-off deadline.** "Your MeshCore node is off · wider mesh by …" is dropped once that time passed without a report (`QuietPlan.nodeOffBy`).
+- **Field result:** a bridge 7 repeaters away flooded a Track command in scope `sk` 3.8 s after hearing the report; the tag confirmed it in the next report. Known waste, left for the next bridge version: the bridge also sent the command for report `n + 1` (the answer), and the tag answered that repeat with one more report.
+
 ## 0.17.4 (2026-12-10): tracker firmware 0.11.3, copy 10 waits for a free channel
 
 | Part | Version |

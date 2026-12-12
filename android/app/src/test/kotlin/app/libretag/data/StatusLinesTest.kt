@@ -146,7 +146,7 @@ class StatusLinesTest {
             when (s.kind) {
                 StatusKind.WAITING -> assertEquals(ReachKind.FIRST, l.reach.kind)
                 StatusKind.SILENT -> assertEquals(ReachKind.WHEN_HEARD, l.reach.kind)
-                else -> assertEquals("${l.plate}", s.commandAt, l.reach.ahead?.at)
+                else -> assertEquals("${l.plate}", s.commandAt?.let { Status.nextChance(t, it, now) }, l.reach.ahead?.at)
             }
         }
         // quiet and listening: at the next listen, an estimate
@@ -169,6 +169,19 @@ class StatusLinesTest {
         val (s, l) = lines(all()[2])
         assertEquals(NextKind.DUE, l.next.kind)
         assertTrue(s.nextAt!! < now)
+    }
+
+    /** 0.17.5: a report a few minutes late (within the grace) is no chance for a command: the next period is. */
+    @Test fun aLateReportMovesTheCommandToTheNextPeriod() {
+        val t = tag(pos(50, 5, mode = "TRACK", nextInS = 1500L)).copy(modeIntervalS = 1800, modeUntil = now + 600 * min)
+        val (s, l) = lines(t)
+        assertEquals(0, s.missed)
+        assertEquals(now - 25 * min, s.nextAt)
+        // 25 min after the report was due, 1 period on: due + 30 min, 5 min from now
+        assertEquals(now + 5 * min, l.reach.ahead!!.at)
+        assertFalse(l.reach.ahead!!.deadline)
+        // the plate still says the report is late
+        assertEquals(NextKind.DUE, l.next.kind)
     }
 
     @Test fun leftAPlaceIsNotAnAlarm() {

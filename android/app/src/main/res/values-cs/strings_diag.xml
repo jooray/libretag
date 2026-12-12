@@ -227,4 +227,9 @@
     </plurals>
     <string name="track_cap_warn">Tolik lokátor za den poslat nesmí. Zhruba po %1$s zpomalí na jedno hlášení za hodinu, aby nezahltil mesh.</string>
     <string name="track_choose_ok_for">Sledovat %1$s</string>
+    <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
+    <string name="track_custom">Vlastní…</string>
+    <string name="track_custom_title">Jak dlouho sledovat</string>
+    <string name="track_unit_hours">hodin</string>
+    <string name="track_unit_days">dní</string>
 </resources>
