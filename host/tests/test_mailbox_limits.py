@@ -974,3 +974,53 @@ def test_lost_claim_on_copy0_does_not_replay_on_copy10():
 
     br = run(go())
     assert br.radio.sent == []
+
+
+
+def _answer_run(deleted, answer_after_s=100):
+    """A command of group G went out zero-hop for report n; report n + 1 comes `answer_after_s` later. The
+    owner's app deletes the entry for n + 1 (it saw CMD_ACK) or not (no CMD_ACK, or the app is offline)."""
+    from test_lt2bridge import deletion
+    p_n, p_n1 = report(1060), report(1061)
+
+    async def go():
+        br = make(answer_wait_s=0.3)
+        await br.start()
+        now = int(br.clock_ref["t"])
+        evs = {}
+        for p, c in ((p_n, 960), (p_n1, 961)):
+            ev = sign_event(owner_sk(p[:4]), now, 4244, plain_tags([p[:4]], G, created_at=now),
+                            base64.b64encode(command(c)).decode())
+            evs[p] = ev
+            await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.clock_ref["t"] = now + 5
+        await br.on_datagram(heard(p_n, 0))
+        await br.drain()
+        br.clock_ref["t"] = now + 5 + answer_after_s
+        await br.on_datagram(heard(p_n1, 0))
+        if deleted:
+            await asyncio.sleep(0.1)  # within the wait, after the claim round
+            await br.on_relay_event(deletion(owner_sk(p_n1[:4]), [evs[p_n1].id], created_at=now).to_dict(), "wss://a")
+        await br.drain()
+        await br.stop()
+        return br
+
+    return run(go())
+
+
+def test_answer_deleted_by_the_app_gets_no_second_command():
+    br = _answer_run(deleted=True)
+    assert [d.payload for d in br.radio.sent] == [command(960)]
+    assert br.stats.c["lt_cmd_answered_skip"] == 1
+
+
+def test_without_deletion_the_next_report_gets_the_command():
+    for after in (60, 100, 900):  # a regular report, however soon: no time rule decides it
+        br = _answer_run(deleted=False, answer_after_s=after)
+        assert [d.payload for d in br.radio.sent] == [command(960), command(961)]
+        assert br.stats.c["lt_cmd_answer_wait"] == 1
+
+
+def test_first_send_of_a_group_does_not_wait():
+    br = _answer_run(deleted=False)
+    assert br.stats.c["lt_cmd_answer_wait"] == 1  # only the entry for n + 1 waited

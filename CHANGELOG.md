@@ -2,6 +2,21 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.17.6 (2026-12-15): no second command for the tag's answer
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.11.4 (ZephCore patch 0083) |
+| Android app | 0.17.6 (bundles firmware 0.11.4 and the in-app bridge with the new rule) |
+| Android bridge | 0.7.2 |
+| Python bridge | 0.8.3 |
+| ZephCore bridge node | patch 0083 |
+| Web app | unchanged (0.6.4): it publishes the entries and deletes them once the tag confirms, as before |
+
+- **Bridges: no second command for the tag's answer.** A bridge that sent a group's command for one report waits 8 s before sending the group's entry for another report. If the tag executed the command, that report carries CMD_ACK, the owner's app deletes the remaining entries and the bridge sends nothing. Without a deletion it sends as before, so a command that did not arrive is never dropped. Seen in the field twice: a bridge sent the command again for the tag's answer, and the tag acknowledged the repeat with one more report. A first draft used a time limit (a report within 110 s of the last one is the answer). The Lean model (`formal/lean`, section 8) shows a regular report can follow the one before by about 60 s, so that rule could drop a needed retry.
+- **Tracker: a repeated command in the window of a report that already acknowledged it sends no new report.** Lost and Track answer after the GPS search, so the 0.10.6 rule ("already answered in this wake-up") did not apply to them. CMD_ACK stays on the next reports.
+- **Heltec V3 bridge node:** the `diag` ring holds 10 lines instead of 11 to stay within DRAM.
+
 ## 0.17.5 (2026-12-12): Track for days, honest command times
 
 | Part | Version |

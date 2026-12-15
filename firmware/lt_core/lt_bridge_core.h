@@ -124,6 +124,11 @@ const char *lt_bridge_match_scope(uint16_t rx_code, uint8_t payload_type,
 #define LT_CLAIM_ID_LEN 8             /* a p key is kept as its first 8 bytes (RAM); 2^64 to forge one */
 #define LT_ACK_TAKEOVER_MS 3000u      /* the runner-up of a lost ACK round waits this long for the winner's note */
 #define LT_ACK_LIVE_WINDOW_MS 20000u  /* a live ACK (and a takeover) only while the copy is this young */
+/* An untimed entry of a group whose command already went out for another report waits this long after its
+ * report was heard: the report may be the tag's answer, and the owner's app deletes the group's entries once
+ * it sees CMD_ACK. No time rule can tell the answer from a regular report (formal/lean, section 8). Python
+ * answer_wait_s, Bridge.kt answerWaitMs. */
+#define LT_ANSWER_WAIT_MS 8000u
 
 typedef struct {
 	uint8_t id[LT_CLAIM_ID_LEN]; /* the first bytes of the claim's key (its index in p) */

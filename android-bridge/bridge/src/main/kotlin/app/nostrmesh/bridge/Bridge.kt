@@ -153,6 +153,8 @@ data class BridgeConfig(
     val dedupMinRelays: Int = 2,
     /** Bridge election window for an LT2 command. */
     val electionMs: Long = 1_500,
+    /** An entry of a group already sent waits this long for the owner's deletion (QuietMesh.ANSWER_WAIT_MS). */
+    val answerWaitMs: Long = QuietMesh.ANSWER_WAIT_MS,
     /** Direct DM downlinks up to this many hops (LT2 commands flood, [lt2CommandRoute]). */
     val maxDirectHops: Int = 3,
     /** A frame heard longer ago than this (replay from the `since` cursor) triggers no downlink. */
@@ -640,6 +642,10 @@ class Bridge(
     private val sendRefs = object : LinkedHashMap<String, MutableMap<String, Long>>(64, 0.75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableMap<String, Long>>?) = size > 2_048
     }
+    /** Group -> (x a command of the group went out for, here or by the claim winner -> when heard): answer waits. */
+    private val cmdRefs = object : LinkedHashMap<String, MutableMap<String, Long>>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableMap<String, Long>>?) = size > 2_048
+    }
     /**
      * Group -> (x -> when heard) of live first hearings of the group's untimed y: a timed entry that falls due
      * later checks them against its own via (R34), also when nothing was there to answer at the hearing.
@@ -894,6 +900,24 @@ class Bridge(
     }
 
     /**
+     * How long after report [x] was heard [cmd] waits for the owner's deletion: [BridgeConfig.answerWaitMs] when a
+     * command of its group already went out for another report (not a copy of x), else 0. The report may be the
+     * tag's answer; the app deletes the group's entries once it sees CMD_ACK in it.
+     */
+    private fun answerWait(cmd: Mailbox.Command, x: String): Long {
+        val g = cmd.group ?: return 0
+        val refs = synchronized(lock) { cmdRefs[g]?.keys?.toList() }.orEmpty()
+        val e = mailbox.groupEntryOf(g, x)
+        val sent = refs.any { r -> r != x && (e == null || mailbox.groupEntryOf(g, r) != e) }
+        return if (sent) config.answerWaitMs else 0
+    }
+
+    private fun cmdRef(cmd: Mailbox.Command, x: String, heardAtMs: Long) {
+        val g = cmd.group ?: return
+        synchronized(lock) { cmdRefs.getOrPut(g) { HashMap() }[x] = heardAtMs }
+    }
+
+    /**
      * A command for the same report and window goes [QuietMesh.ACK_BEFORE_CMD_MS] after its ACK (the app set
      * MORE): waits for an ACK still on its way under [key], then the gap. An ACK already done costs nothing.
      */
@@ -1122,6 +1146,7 @@ class Bridge(
             count("lt_open_floods_limited")
             return drop("libretag", "command for $y: open flood limit per hour")
         }
+        val answerWait = answerWait(cmd, y)
         mailbox.take(cmd, now) // once per x and key, whatever the election says
         mailboxChanged()
         val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec, plan.viaScope) else null
@@ -1129,14 +1154,28 @@ class Bridge(
             // the claim round before every untimed send (1.5 s, PROTOCOL.md 4.1), zero-hop included
             if (!claimAndWait(y, planHops(plan, rec), config.electionMs, cmd, rec.p?.unhex())) {
                 mailbox.release(cmd)
+                cmdRef(cmd, y, rec.heardAtMs) // the winner sends it
                 log(Activity.Direction.INFO, "libretag", "príkaz pre $y vyšle iný most")
                 fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "lost_claim")
                 return@launch
+            }
+            if (answerWait > 0) {
+                // after the claim round (the proof needs P still secret): the report may be the tag's answer, and
+                // the owner's app deletes the group's entries once it sees CMD_ACK in it
+                count("lt_cmd_answer_wait")
+                delay(maxOf(0, rec.heardAtMs + answerWait - clock()))
+                if (!mailbox.pending(cmd.id)) {
+                    count("lt_cmd_answered_skip")
+                    fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "answered")
+                    log(Activity.Direction.INFO, "libretag", "príkaz pre $y: tag už odpovedal, appka ho zmazala")
+                    return@launch
+                }
             }
             afterAck(y) // the ACK for this report goes first, the command 300 ms after it
             if (send(cmd, route, region, null) == Tx.OK) {
                 log(Activity.Direction.DOWN, "libretag", "príkaz pre $y (${routeText(route)})")
                 sendRef(cmd, y, rec.heardAtMs)
+                cmdRef(cmd, y, rec.heardAtMs)
                 afterCommandSend(cmd, plan, rec, null)
             }
         }

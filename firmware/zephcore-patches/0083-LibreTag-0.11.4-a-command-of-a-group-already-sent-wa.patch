@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Tue, 15 Dec 2026 12:32:33 +0100
+Subject: [PATCH] LibreTag 0.11.4: a command of a group already sent waits 8 s
+ for the owner's deletion; a repeat in the window of a report that carried
+ CMD_ACK sends no new report
+
+---
+ zephcore/app/BridgeMesh.cpp   | 36 ++++++++++++++++++++++++++++++-----
+ zephcore/app/BridgeMesh.h     |  5 ++++-
+ zephcore/src/main_tracker.cpp |  7 +++++++
+ 3 files changed, 42 insertions(+), 6 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index dd6b9e0..d53c9a4 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -19,7 +19,7 @@
+ LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ 
+ /* Diagnostic ring for the console command `diag` (this build has no log backend) */
+-#define BR_DIAG_LINES 11
++#define BR_DIAG_LINES 10  /* 11 until 0.11.4: DRAM is 99.9 % used */
+ #define BR_DIAG_LEN   64
+ static char s_diag[BR_DIAG_LINES][BR_DIAG_LEN];
+ static uint32_t s_diag_n;
+@@ -635,6 +635,22 @@ void BridgeMesh::onLiveReportAnswer(const uint8_t x[4], uint32_t now)
+ 	}
+ }
+ 
++/* A command of e's group already went out from here for another report (not a copy of lk): report lk may be
++ * the tag's answer, so e waits LT_ANSWER_WAIT_MS for the owner's deletion (Python lt2svc._answer_wait). */
++bool BridgeMesh::groupSentBefore(const MailboxEntry &e, const PathLock &lk) const
++{
++	if (e.is_ack || e.has_at || !e.has_group) return false;
++	const MailboxEntry *ex = findUntimedGroupY(e.group, lk.x);
++	for (size_t i = 0; i < SREF_CAP; i++) {
++		const SendRef &sr = _srefs[i];
++		if (!sr.used || !sr.untimed || memcmp(sr.group, e.group, 8) != 0) continue;
++		if (memcmp(sr.ref_x, lk.x, 4) == 0) continue;
++		if (ex != nullptr && findUntimedGroupY(e.group, sr.ref_x) == ex) continue; /* a copy of that report */
++		return true;
++	}
++	return false;
++}
++
+ bool BridgeMesh::authorHasLock(const uint8_t pk[32]) const
+ {
+ 	for (size_t i = 0; i < LOCK_CAP; i++) {
+@@ -801,6 +817,13 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		return (int32_t)d;
+ 	}
+ 
++	if (groupSentBefore(e, lk) && (uint32_t)up - lk.heard_ms < LT_ANSWER_WAIT_MS) {
++		/* the owner's deletion first (it drops the entry); tick() plans it again once the wait is over */
++		if (!e.retry) bridge_diag("LT cmd y=%02x%02x%02x%02x waits", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++		e.retry = true;
++		return -1;
++	}
++
+ 	const uint8_t *tx_buf = e.payload;
+ 	size_t tx_len = e.payload_len;
+ 
+@@ -850,6 +873,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 			memcpy(sr.group, e.group, 8);
+ 			memcpy(sr.ref_x, lk.x, 4);
+ 			sr.sent_ts = now;
++			sr.untimed = !e.has_at;
+ 			_sref_pos = (_sref_pos + 1) % SREF_CAP;
+ 		}
+ 
+@@ -1788,16 +1812,18 @@ void BridgeMesh::tick()
+ 	/* 0. ACKs in flight: claim rounds, runner-up takeovers, queued ACKs past their window (ackTick) */
+ 	ackTick(up_ms);
+ 
+-	/* 0b. A live ACK released while its window is open (no free slot, the radio gave it up) is planned again:
+-	 * the report's later copies are deduplicated, so nothing else would trigger it */
++	/* 0b. A live ACK released while its window is open (no free slot, the radio gave it up), or a command
++	 * waiting for the owner's deletion, is planned again: the report's later copies are deduplicated, so
++	 * nothing else would trigger it */
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		MailboxEntry &e = _mb[i];
+-		if (!e.used || !e.is_ack || e.has_at || e.sent || !e.retry) continue;
++		if (!e.used || e.has_at || e.sent || !e.retry) continue;
+ 		e.retry = false;
++		uint32_t win = e.is_ack ? LT_ACK_LIVE_WINDOW_MS : LT_ANSWER_WAIT_MS + 20000u;
+ 		for (uint8_t k = 0; k < e.y_count; k++) {
+ 			PathLock *lk = findLock(e.y_tags[k]);
+ 			if (!lk || !lk->pk_locked || memcmp(lk->pk, e.author_pk, 32) != 0) continue;
+-			if ((uint32_t)up_ms - lk->heard_ms > LT_ACK_LIVE_WINDOW_MS) continue;
++			if ((uint32_t)up_ms - lk->heard_ms > win) continue;
+ 			executeMailboxEntry(e, *lk);
+ 			break;
+ 		}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 2686ba4..ab8d0c1 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -86,7 +86,8 @@ class BridgeMesh : public Dispatcher {
+ 		bool has_target_p;  /* names bridges in ["p"]: this one among them (others are dropped on arrival) */
+ 		bool sent;          /* not due again: transmitted, given up, or an ACK in flight (inflight) */
+ 		bool inflight;      /* an ACK in its claim round, takeover wait or the radio queue (_acktx) */
+-		bool retry;         /* a live ACK released while its window is open: planned again on the next tick */
++		bool retry;         /* planned again on the next tick: a live ACK released while its window is open, or a
++		                     * command waiting LT_ANSWER_WAIT_MS for the owner's deletion */
+ 		bool has_group;
+ 		uint8_t wait_ticks; /* a timed entry not sent at its try: next try after this many ticks (~2 s) */
+ 		uint8_t route;      /* lt_mb_route_t */
+@@ -174,6 +175,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t group[8];
+ 		uint8_t ref_x[4];
+ 		uint32_t sent_ts;
++		bool untimed;       /* an untimed entry, sent for report ref_x (sits in the padding) */
+ 	};
+ 	SendRef _srefs[SREF_CAP];
+ 	size_t _sref_pos;
+@@ -256,6 +258,7 @@ class BridgeMesh : public Dispatcher {
+ 	void recordKnownBridge(const uint8_t pk[32]);
+ 	const MailboxEntry *findUntimedGroupY(const uint8_t group[8], const uint8_t x[4]) const;
+ 	void onLiveReportAnswer(const uint8_t x[4], uint32_t now);
++	bool groupSentBefore(const MailboxEntry &e, const PathLock &lk) const;
+ 	void publishDoneClaim(const uint8_t group[8], const uint8_t x[4], uint32_t now);
+ 
+ 	void handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype);
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 9fdb47a..d990844 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -4081,6 +4081,13 @@ static void take_command(const lt_command_t *c, bool direct, bool retry, uint16_
+ 		LOG_INF("command seq=%u: already answered in this wake-up, no new report", c->seq);
+ 		return;
+ 	}
++	if (dup && !ble && k == 0 && last_sent_valid && last_sent.cmd_ack) {
++		/* 0.11.4: a copy in the window of a report that already carried CMD_ACK for it (Track or Lost
++		 * answered after the GPS search, so `answered` is not set; the bridge's entry for report n + 1).
++		 * CMD_ACK rides on the next reports, no extra report now. */
++		LOG_INF("command seq=%u: the last report acknowledged it, no new report", c->seq);
++		return;
++	}
+ 	if (lt && !dup && !direct && !ble) {
+ 		ev_next |= LT_EV_CMD;
+ 		look_now();

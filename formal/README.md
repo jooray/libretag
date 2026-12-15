@@ -123,6 +123,22 @@ No `sorry`, no dependencies beyond Lean core, standard axioms only.
 4. **Heltec eviction (`MB_CAP = 24`)**: `heltecInsertV2_cap`, `heltecInsertV2_spam_never_evicts_owner`,
    `heltecInsertV2_timed_never_evicts_untimed_owner`.
 
+5. **The tag's answer to a command** (section 8, firmware 0.11.4, bridges 0.8.3).
+   - `regular_gap_ge_listen`, `regular_gap_ge_interval`: the tag's report timing (the interval runs
+     from wake-up to wake-up, the next wake-up at least the listen window after the report).
+   - `time_rule_skips_a_retry`, `time_rule_skips_a_retry_fixto`: counterexamples to "a report within
+     110 s of the last one is the answer". With Track every 2 min (or 5 min with a 600 s GPS timeout)
+     a regular report comes 62 or 65 s after the one before, so the rule would drop a needed retry.
+     `time_rule_safe_only_if`: it holds only when the interval less the longest search is at least
+     110 s, which the bridge cannot check.
+   - `no_lost_retry`: with the rule the bridges use (wait 8 s for the owner's deletion), a command the
+     tag did not execute is always sent for the next report. `no_second_command`: when the app deleted
+     in time, nothing is sent. `app_offline_sends`: without the app the bridge behaves as before.
+   - `repeat_after_ack_no_report`, `new_command_answered`, `old_rule_extra_report`: the tag's 0.11.4
+     rule. A repeat in the window of a report that carried CMD_ACK makes no extra report and keeps
+     CMD_ACK pending; a new command is always executed and answered; under 0.10.6 alone the repeat
+     made a report (n = 196 on 2026-12-12, n = 491 on 2026-12-15).
+
 Build:
 
 ```sh

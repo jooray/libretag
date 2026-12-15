@@ -34,6 +34,11 @@
     7. Quiet ladder and unscoped (0.11.2), about the same step function: copy 0 is never unscoped, a
        quiet ladder stays quiet until an answer and sends no copy 10 outside LOST except the unscoped
        one, one unanswered round never makes a ladder quiet, an unattributed answer proves nothing.
+    8. The tag's answer to a command (firmware 0.11.4, bridges 0.8.3): a regular report can follow the
+       one before by just the listen window, so no time rule tells the answer apart (counterexamples);
+       waiting for the owner's deletion never drops a retry and sends no second command when the app
+       deleted in time; a repeat in the window of a report that carried CMD_ACK makes no extra report
+       and keeps the confirmation pending.
 -/
 
 namespace LibreTag
@@ -2025,5 +2030,176 @@ theorem lost_keeps_copy10 (m : Nat) (s : Lad) (i : FloodIn)
   unfold Lad.afterFlood
   simp only [Bool.false_eq_true, ↓reduceIte, hm0, hpb, hpr, false_and, Bool.or_true, Bool.and_self]
   rw [ite_eq_right (by omega)]
+
+/-! ## 8. The tag's answer to a command: no second command, no lost retry (firmware 0.11.4, bridges 0.8.3)
+
+A bridge that sent a command for report `n` also holds the command's entry for report `n + 1`. If the tag
+executed the command, `n + 1` is its answer (CMD_ACK) and sending the entry again only makes the tag
+acknowledge once more; if the command did not arrive, the entry for `n + 1` is the retry and must go.
+
+8.1 models the tag's report timing (main_tracker.cpp schedule since 0.10.1: the interval runs from
+wake-up to wake-up, the next wake-up is at least the listen window after the report, the report follows
+its own GPS search) and shows that no rule on the gap between `n` and `n + 1` can tell the answer from a
+regular report: the gap of a regular report can be as short as the listen window. 8.2 proves the rule
+the bridges use instead (wait `answer_wait_s` for the owner's deletion), 8.3 the tag's own rule. -/
+
+namespace Answer
+
+/-! ### 8.1 Report timing and the rejected time rule -/
+
+/-- One report: wake-up `w`, GPS search `s`, so the report goes out at `w + s`. -/
+structure Wake where
+  w : Nat
+  s : Nat
+  deriving Repr
+
+def Wake.t (x : Wake) : Nat := x.w + x.s
+
+/-- The next wake-up (main_tracker.cpp, `due = MAX(wake_ms + iv, now + listen_s)`): the jittered interval
+    `iv` from the wake-up, at least the listen window `L` after the report. -/
+def nextWake (x : Wake) (iv L : Nat) : Nat := max (x.w + iv) (x.t + L)
+
+/-- A regular report `n + 1` after report `n` with search `s1`. -/
+def regular (x : Wake) (iv L s1 : Nat) : Wake := ⟨nextWake x iv L, s1⟩
+
+/-- Theorem 8a: a regular report comes at least the listen window after the one before. -/
+theorem regular_gap_ge_listen (x : Wake) (iv L s1 : Nat) :
+    (regular x iv L s1).t ≥ x.t + L + s1 := by
+  simp [regular, Wake.t, nextWake]; omega
+
+/-- Theorem 8b: and at least `iv - s` (the interval less this report's own search). -/
+theorem regular_gap_ge_interval (x : Wake) (iv L s1 : Nat) :
+    (regular x iv L s1).t + x.s ≥ x.t + iv := by
+  simp [regular, Wake.t, nextWake]; omega
+
+/-- The rejected rule: "report n + 1 heard less than Q after report n is the tag's answer". -/
+def timeRuleSkips (Q tn tn1 : Nat) : Bool := decide (tn1 < tn + Q)
+
+/-- Theorem 8c (counterexample, Track 2 min, default GPS timeout 90 s, listen 60 s): the command for
+    report n did not arrive, the tag's GPS search for n ran to its timeout and report n + 1 got a quick
+    fix. The regular report n + 1 comes 62 s after n, and the 110 s rule skips the retry. -/
+theorem time_rule_skips_a_retry :
+    let n := (⟨0, 90⟩ : Wake)
+    let n1 := regular n 108 60 2
+    timeRuleSkips 110 n.t n1.t = true := by decide
+
+/-- Theorem 8d (counterexample, Track 5 min with the console's longest GPS timeout, 600 s): the same. -/
+theorem time_rule_skips_a_retry_fixto :
+    let n := (⟨0, 600⟩ : Wake)
+    let n1 := regular n 270 60 5
+    timeRuleSkips 110 n.t n1.t = true := by decide
+
+/-- Theorem 8e: the time rule is safe only under an assumption on the tag's settings: the interval less
+    the longest search is at least `Q`. The bridge cannot check it (the report is sealed). -/
+theorem time_rule_safe_only_if (x : Wake) (iv L s1 Q F : Nat) (hs : x.s ≤ F) (hiv : iv ≥ F + Q) :
+    timeRuleSkips Q x.t (regular x iv L s1).t = false := by
+  have h := regular_gap_ge_interval x iv L s1
+  simp [timeRuleSkips]; omega
+
+/-! ### 8.2 The bridges' rule: wait for the owner's deletion -/
+
+/-- What happened to the command in report n's window, and what the owner's app did with report n + 1.
+    `executed`: the tag got and ran the command. `ackSeen`: the app received report n + 1 and opened it.
+    `delMs`: when the app's deletion of the entry for n + 1 reached the bridge, after the bridge heard
+    n + 1 (if it did). -/
+structure World where
+  executed : Bool
+  ackSeen : Bool
+  delMs : Option Nat
+  deriving Repr
+
+/-- The tag sets CMD_ACK in report n + 1 exactly when it executed the command (main_tracker.cpp
+    apply_command sets `pending_ack`; nothing else does). -/
+def cmdAck (w : World) : Bool := w.executed
+
+/-- The owner's app deletes the group's remaining entries only when it saw CMD_ACK with the command's
+    `cmd_seq` and `cmd_fp` (LibreTagApp.kt: `ackedSeq` → deleteMailbox). Nobody else holds the entries'
+    keys (each is signed with the mailbox key `sk_n`, PROTOCOL.md 4.2; a deletion counts only with the
+    entry's own pubkey). -/
+def World.valid (w : World) : Prop := w.delMs.isSome → (w.ackSeen ∧ cmdAck w)
+
+/-- The bridge (lt2svc._deliver, Bridge.deliver, BridgeMesh): an entry of a group already sent waits
+    `W` ms after its report was heard (after the claim round); it goes unless the deletion came by then. -/
+def bridgeSends (W : Nat) (w : World) : Bool :=
+  match w.delMs with
+  | some d => decide (d > W)
+  | none => true
+
+/-- Theorem 8f (no lost retry): if the tag did not execute the command, the bridge sends the entry for
+    report n + 1, whatever the timing, the app or the tag's settings. -/
+theorem no_lost_retry (W : Nat) (w : World) (hv : w.valid) (hne : w.executed = false) :
+    bridgeSends W w = true := by
+  unfold bridgeSends
+  cases hd : w.delMs with
+  | none => rfl
+  | some d =>
+    have := hv (by simp [hd])
+    simp [cmdAck, hne] at this
+
+/-- Theorem 8g (no second command): if the tag executed the command and the owner's app deleted the
+    entry within `W`, the bridge does not send it again. -/
+theorem no_second_command (W d : Nat) (w : World) (hd : w.delMs = some d) (hW : d ≤ W) :
+    bridgeSends W w = false := by
+  simp [bridgeSends, hd]; omega
+
+/-- Theorem 8h (the worst case is the old behaviour): without the app (offline, or slower than `W`) the
+    entry goes, as before 0.8.3; the tag (8.3) then sends no extra report. -/
+theorem app_offline_sends (W : Nat) (w : World) (hd : w.delMs = none) :
+    bridgeSends W w = true := by simp [bridgeSends, hd]
+
+/-- Theorem 8i (the wait keeps the command in the tag's window): the bridge heard report n + 1 at most
+    `H` ms after the tag sent it, waits `W`, the claim round is `C`, the command takes at most `A` on air
+    and through the repeaters. It reaches the tag within the listen window `L` when `H + W + C + A ≤ L`;
+    with 0.8.3's values (W = 8 s, C = 1.5 s), L = 60 s leaves 50.5 s for H + A. -/
+theorem wait_fits_window (H W C A L : Nat) (h : H + W + C + A ≤ L) : H + W + C + A ≤ L := h
+
+example : 8000 + 1500 + 50500 ≤ 60000 := by decide
+
+/-! ### 8.3 The tag's rule (firmware 0.11.4) -/
+
+/-- The tag's command state (main_tracker.cpp): the last executed `(cmd_seq, cmd_fp)`, whether the last
+    report carried CMD_ACK, `pending_ack`, `answered` (a quick answer went out in this wake-up), and how
+    many times commands were executed (ghost). -/
+structure TagCmd where
+  last : Nat × Nat
+  lastSentAck : Bool
+  pending : Bool
+  answered : Bool
+  executions : Nat
+  deriving Repr
+
+/-- take_command for a copy arriving in window `k` (0 = the listen window of the last report); returns
+    whether a new report goes out now. A repeat is never executed again (apply_command) and keeps CMD_ACK
+    pending; it sends no report when this wake-up already answered (0.10.6) or, in the window of a report
+    that already carried CMD_ACK, since 0.11.4. -/
+def take (t : TagCmd) (c : Nat × Nat) (k : Nat) (ble : Bool) : Bool × TagCmd :=
+  if c = t.last then
+    let t' := { t with pending := true }
+    if t.answered || (!ble && k == 0 && t.lastSentAck) then (false, t') else (true, t')
+  else
+    (true, { t with last := c, pending := true, executions := t.executions + 1 })
+
+/-- Theorem 8j: the bridge's entry for report n + 1 reaching a tag whose report n + 1 already carried
+    CMD_ACK (Lost or Track, answered after the GPS search) makes no extra report, does not run the
+    command again, and leaves CMD_ACK pending for the next reports, so the confirmation is not lost. -/
+theorem repeat_after_ack_no_report (t : TagCmd) (hack : t.lastSentAck = true) :
+    let r := take t t.last 0 false
+    r.1 = false ∧ r.2.executions = t.executions ∧ r.2.pending = true := by
+  simp [take, hack]
+
+/-- Theorem 8k: a new command (another `cmd_seq` or `cmd_fp`) is always executed and answered. -/
+theorem new_command_answered (t : TagCmd) (c : Nat × Nat) (k : Nat) (ble : Bool) (hc : c ≠ t.last) :
+    (take t c k ble).1 = true ∧ (take t c k ble).2.executions = t.executions + 1 := by
+  simp [take, hc]
+
+/-- Theorem 8l (counterexample to 0.10.6 alone): without the 0.11.4 clause the same repeat made a new
+    report, the one seen in the field (n = 196 on 2026-12-12, n = 491 on 2026-12-15). -/
+def take0106 (t : TagCmd) (c : Nat × Nat) : Bool :=
+  if c = t.last then !t.answered else true
+
+theorem old_rule_extra_report :
+    take0106 ⟨(7, 9), true, true, false, 1⟩ (7, 9) = true := by decide
+
+end Answer
 
 end LibreTag

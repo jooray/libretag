@@ -83,6 +83,7 @@ class LibreTagCfg:
     mailbox: bool = True              # deliver kind 4244 entries (commands, ACKs)
     claim: bool = True                # coordinate with other bridges (kind 24244) before sending
     claim_wait_s: float = 1.5
+    answer_wait_s: float = 8.0  # an entry of a group already sent waits this long for the owner's deletion
     claim_routed_ack_s: float = 2.0   # claim round before the first routed ACK of a flood
     mailbox_cap: int = 200_000        # tags in all (Q4: 10,000 was one GPU minute to fill)
     mailbox_ttl_s: float = 48 * 3600  # cap on a command's expiration

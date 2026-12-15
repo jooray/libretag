@@ -248,6 +248,43 @@ class LimitsTest {
         assertEquals(listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), done.tags)
     }
 
+    /** A command of the group went out zero-hop for report n; n + 1 comes [afterMs] later; the owner's app deletes
+     *  the entry for n + 1 within the wait ([deleted]: it saw CMD_ACK) or not. */
+    private suspend fun TestScope.answerRun(deleted: Boolean, afterMs: Long = 100_000): Rig {
+        val g = rig(BridgeConfig().noAnchorLead())
+        val pn = reportP(0); val pn1 = reportP(1)
+        val n = g.nowS()
+        g.b.onRelayEvent(plain(71, n, listOf(Lt2.tag(pn)), pcN(1), grp).toJson())
+        val e1 = plain(72, n, listOf(Lt2.tag(pn1)), pcN(2), grp)
+        g.b.onRelayEvent(e1.toJson())
+        advanceTimeBy(1_000)
+        val heard = testScheduler.currentTime
+        g.b.hear(pn, direct0) // heard directly: zero-hop
+        advanceTimeBy(afterMs - (testScheduler.currentTime - heard))
+        g.b.hear(pn1, direct0)
+        if (deleted) {
+            advanceTimeBy(4_000) // the app saw CMD_ACK: its deletion, after the claim round, before the wait ends
+            val del = NostrEvent.sign(Owner.sk(Owner.nOf(Lt2.tag(pn1))!!), n, Lt2.KIND_DELETION,
+                listOf(listOf("e", e1.id), listOf("k", "4244")), "")
+            g.b.onRelayEvent(del.toJson())
+        }
+        advanceUntilIdle()
+        return g
+    }
+
+    private fun Rig.cmds() = m.sent.filter { it.dataType == 0xFF4C }.map { it.payload.hex() }
+
+    @Test
+    fun answerDeletedByTheAppGetsNoSecondCommand() = runTest {
+        assertEquals(listOf(pcN(1).hex()), answerRun(deleted = true).cmds())
+    }
+
+    @Test
+    fun withoutDeletionTheNextReportGetsTheCommand() = runTest {
+        for (after in listOf(60_000L, 100_000L, 900_000L)) // a regular report, however soon: no time rule decides it
+            assertEquals(listOf(pcN(1), pcN(2)).map { it.hex() }, answerRun(deleted = false, afterMs = after).cmds())
+    }
+
     @Test
     fun doneClaimNeedsOwnEvidence() = runTest {
         val peerSk = testKey(92)

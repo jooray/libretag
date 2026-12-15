@@ -53,6 +53,11 @@ entry (["blind", "1"], naming this bridge in "p") floods at `at` in the country 
 Groups (["g", 16 hex]): a live report whose x is a y of an untimed entry of the group (any route, any hop
 count) is the tracker's answer, unless it is a sibling copy of the report a send was for (the same entry as
 `via`, within 120 s): the group's remaining timed entries are dropped and a done claim goes out (R34).
+An untimed entry of a group whose command already went out for another report (sent here, or by the
+bridge that won the claim round) waits `answer_wait_s` (8 s) after its report was heard before it goes: if
+the tag executed the command, that report carries CMD_ACK and the owner's app deletes the group's remaining
+entries (NIP-09) within a few seconds, so nothing is sent. Without a deletion it goes as before. No timing
+guess about the report decides it (formal/lean, section 8).
 
 Cancelling: NIP-09 deletions (kind 5) signed by the entry's own key drop an unsent entry.
 """
@@ -93,7 +98,7 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.8.2"  # announced in kind 38244 (0.8: LT3)
+BRIDGE_VERSION = "0.8.3"  # announced in kind 38244 (0.8: LT3)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
@@ -232,6 +237,8 @@ class LibreTagService:
         self.ack_done: OrderedDict[str, float] = OrderedDict()  # report key -> when its ACK was done
         self.fallbacks: dict[str, dict] = {}         # entry id -> armed fallback
         self.send_refs: dict[str, dict[str, float]] = defaultdict(dict)  # g -> {x a send was for: heard_at}
+        # g -> {x: heard_at} of reports a command of g went out for, by this bridge or the claim winner
+        self.cmd_refs: dict[str, dict[str, float]] = defaultdict(dict)
         # g -> {x: heard_at} of live first hearings of the group's untimed y: a timed entry that falls due later
         # checks them against its own via (R34), also when nothing was there to answer at the hearing
         self.group_heard: dict[str, dict[str, float]] = defaultdict(dict)
@@ -275,6 +282,10 @@ class LibreTagService:
             self.send_refs[g] = {x: t for x, t in self.send_refs[g].items() if now - t < 86400}
             if not self.send_refs[g]:
                 del self.send_refs[g]
+        for g in list(self.cmd_refs):
+            self.cmd_refs[g] = {x: t for x, t in self.cmd_refs[g].items() if now - t < 86400}
+            if not self.cmd_refs[g]:
+                del self.cmd_refs[g]
         for g in list(self.group_heard):
             self.group_heard[g] = {x: t for x, t in self.group_heard[g].items()
                                    if now - t < self.cfg.timed_max_after_report_s}
@@ -1191,7 +1202,23 @@ class LibreTagService:
             if not ledger.answer(f"{y}:{pk}", now):
                 stats.inc("lt_cmd_already_answered")
                 continue
-            self.b._spawn(self._deliver(entry, plan, p if len(p) == REPORT_P_LEN else None, y, heard_at))
+            self.b._spawn(self._deliver(entry, plan, p if len(p) == REPORT_P_LEN else None, y, heard_at,
+                                        self._answer_wait(entry, y, heard_at, now)))
+
+    def _answer_wait(self, entry: MailboxEntry, x: str, heard_at: float, now: float) -> float:
+        """How long after report x was heard the entry waits for the owner's deletion: answer_wait_s when a
+        command of its group already went out for another report (not a copy of x), else 0. The report may be
+        the tag's answer; the app deletes the group's entries once it sees CMD_ACK in it."""
+        g = entry.grp
+        refs = self.cmd_refs.get(g) if g else None
+        if not refs or self.cfg.answer_wait_s <= 0:
+            return 0.0
+        untimed = list(self.b.ledger.group_untimed(g).values())
+        for r in refs:
+            if r == x or any(x in ys and r in ys for ys in untimed):
+                continue  # the report the command went for, or a copy of it
+            return self.cfg.answer_wait_s
+        return 0.0
 
     def _late(self, y: str, pubkey: str, now: float) -> None:
         """A late entry (PROTOCOL.md 4.2): an untimed entry from a key report y locked, arriving after the
@@ -1210,11 +1237,11 @@ class LibreTagService:
         if chosen is None:
             stats.inc("lt_cmd_route_too_far")
             return
+        entry, plan = chosen
         if not ledger.answer(f"{y}:{pubkey}", now):
             return  # this key already got its command out for this report
         stats.inc("lt_cmd_late")
-        entry, plan = chosen
-        self.b._spawn(self._deliver(entry, plan, p, y, rp.heard_at))
+        self.b._spawn(self._deliver(entry, plan, p, y, rp.heard_at, self._answer_wait(entry, y, rp.heard_at, now)))
 
     def _rank(self, entry: MailboxEntry, pubkey: str, hops: int, score: bytes) -> tuple:
         ps = entry.p
@@ -1301,7 +1328,8 @@ class LibreTagService:
         if fut is not None and not fut.done():
             fut.set_result(None)
 
-    async def _deliver(self, entry: MailboxEntry, plan: Plan, p: bytes | None, ref: str, heard_at: float) -> None:
+    async def _deliver(self, entry: MailboxEntry, plan: Plan, p: bytes | None, ref: str, heard_at: float,
+                       answer_wait_s: float = 0.0) -> None:
         stats = self.b.stats
         if not self.b.ledger.mailbox_pending(entry.event_id):
             stats.inc("lt_cmd_cancelled_meanwhile")
@@ -1314,17 +1342,29 @@ class LibreTagService:
         if self.cfg.claim and await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref) != 0:
             stats.inc("lt_cmd_lost_claim")
             fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="lost_claim")
+            if entry.grp:
+                self.cmd_refs[entry.grp][ref] = heard_at  # the winner sends it
             # Close all sibling y tags of this report entry (e.g. copy 10 arriving 8 s later)
             # so a bridge that lost the claim on copy 0 does not re-transmit on copy 10.
             now_lost = self.b.clock()
             for ey in self.b.ledger.entry_ys(entry.event_id):
                 self.b.ledger.answer(f"{ey}:{entry.pubkey}", now_lost)
             return
+        if answer_wait_s > 0:
+            # after the claim round (the proof needs P still secret): the report may be the tag's answer, and
+            # the owner's app deletes the group's entries once it sees CMD_ACK in it
+            stats.inc("lt_cmd_answer_wait")
+            await asyncio.sleep(max(0.0, heard_at + answer_wait_s - self.b.clock()))
+            if not self.b.ledger.mailbox_pending(entry.event_id):
+                stats.inc("lt_cmd_answered_skip")
+                fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="answered")
+                return
         await self._after_ack(ref)
         ok, _ = await self._send(entry, plan)
         if ok:
             if entry.grp:
                 self.send_refs[entry.grp][ref] = heard_at
+                self.cmd_refs[entry.grp][ref] = heard_at
             self._arm_fallback(entry, plan, ref, self.b.clock())
 
     def _timed_blocked(self, entry: MailboxEntry, now: float) -> str | None:

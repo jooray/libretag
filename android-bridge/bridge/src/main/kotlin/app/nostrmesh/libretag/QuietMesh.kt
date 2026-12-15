@@ -54,6 +54,13 @@ object QuietMesh {
     const val STALE_MS = 20_000L
     /** A `y` of the same entry as `via` (a sibling copy of one report) is an answer only this long after `via`. */
     const val SIBLING_GUARD_MS = 120_000L
+    /**
+     * An untimed entry of a group whose command already went out for another report waits this long after its
+     * report was heard (after the claim round): the report may be the tag's answer, and the owner's app deletes
+     * the group's entries once it sees CMD_ACK. No time rule can tell the answer from a regular report
+     * (formal/lean, section 8).
+     */
+    const val ANSWER_WAIT_MS = 8_000L
     /** Timed send: retried after a radio error every 2 s until `at + 20 s` (the tag listens 30 s). */
     const val TIMED_RETRY_MS = 2_000L
     const val TIMED_RETRY_UNTIL_MS = 20_000L
