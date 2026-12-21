@@ -128,6 +128,16 @@ class DfuTest {
         assertTrue(DfuPackage.checkImage(image.copyOf(FlashLayout.APP_MAX + 4)).any { "key pages" in it })
     }
 
+    @Test fun thinkNodeM3StartsOnePageLower() {
+        // S140 6.1.1: the application at 0x26000, the key pages at 0xD0000 as on the other boards
+        val m3 = image.copyOf().also { it[4] = 0x01; it[5] = 0x61; it[6] = 0x02; it[7] = 0 } // reset 0x26101
+        assertEquals("thinknode_m3", DfuPackage.parse(pkg(img = m3, board = "thinknode_m3")).board)
+        refused(pkg(img = m3), "an M3 image for the Wio")
+        val big = m3.copyOf(0xD0000 - 0x26000 + 4)
+        refused(pkg(img = big, board = "thinknode_m3"), "M3 image reaching the key pages")
+        assertTrue(DfuPackage.checkImage(m3.copyOf(0xD0000 - 0x26000), FlashLayout.appStartOf("thinknode_m3")).none { "key pages" in it })
+    }
+
     @Test fun bootloaderIds() {
         assertTrue(DfuDevices.isBootloader(0x2886, 0x1667, null))
         assertTrue(DfuDevices.isBootloader(0x2886, 0x9999, "TRACKER L1"))
@@ -140,6 +150,11 @@ class DfuTest {
         assertEquals("meshtracker_x1", DfuDevices.boardOf(0x239A, 0x8029, "X1-BOOT"))
         assertEquals("wio_tracker_l1", DfuDevices.boardOf(0x2886, 0x1667, "TRACKER L1"))
         assertNull(DfuDevices.boardOf(0x239A, 0x0029, null))
+        // ThinkNode M3 (bench 2026-12-21): its bootloader is a bootloader, Meshtastic on it is not
+        assertTrue(DfuDevices.isBootloader(0x239A, 0x00DA, "ThinkNode_M3"))
+        assertEquals("thinknode_m3", DfuDevices.boardOf(0x239A, 0x00DA, "ThinkNode_M3"))
+        assertEquals("thinknode_m3", DfuDevices.boardOf(0x239A, 0x00DA, null))
+        assertTrue(!DfuDevices.isBootloader(0x239A, 0x4405, "elecrow_eink"))
     }
 
     // --- transfer against a simulated bootloader (hci_transport.c receive side)

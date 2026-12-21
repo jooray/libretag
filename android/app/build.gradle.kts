@@ -21,7 +21,7 @@ val keystoreProperties = Properties().apply {
 // refuses a package that does not match. Without the file the build carries no firmware.
 // One package per board (dist/libretag-tracker-<board>-dfu.zip); `-Plibretag.dfuDir=…` points elsewhere.
 // A board without its file is simply not offered an update by this build.
-val dfuBoards = listOf("wio_tracker_l1", "meshtracker_x1")
+val dfuBoards = listOf("wio_tracker_l1", "meshtracker_x1", "thinknode_m3")
 val dfuDir: File = (findProperty("libretag.dfuDir") as String?)?.let { file(it) } ?: File(rootDir, "../dist")
 val dfuAssetsDir = layout.buildDirectory.dir("generated/dfuAssets")
 fun dfuVersionOf(zip: File): String = ZipFile(zip).use { z ->
@@ -64,8 +64,8 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 69
-        versionName = "0.18.2"
+        versionCode = 70
+        versionName = "0.18.3"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")

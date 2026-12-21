@@ -11,7 +11,11 @@ import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-/** Flash layout of the Wio Tracker L1 and MeshTracker X1 builds (zephcore/boards/common/nrf52_partitions_sdv7.dtsi). */
+/**
+ * Flash layout of the Wio Tracker L1 and MeshTracker X1 builds (zephcore/boards/common/nrf52_partitions_sdv7.dtsi).
+ * The ThinkNode M3 ships S140 6.1.1 (nrf52_partitions_sdv6.dtsi): its application starts at [APP_START_SDV6], the key
+ * pages stay at [APP_END].
+ */
 object FlashLayout {
     /** after MBR + S140 7.3.0: the bootloader's CODE_REGION_1_START, Zephyr's code_partition */
     const val APP_START = 0x27000
@@ -19,6 +23,9 @@ object FlashLayout {
     const val APP_END = 0xD0000
     /** an image this size or smaller never makes the single-bank bootloader erase the key pages */
     const val APP_MAX = APP_END - APP_START
+    const val APP_START_SDV6 = 0x26000
+
+    fun appStartOf(board: String?): Int = if (board == DfuDevices.BOARD_M3) APP_START_SDV6 else APP_START
     const val RAM_START = 0x20000000L
     const val RAM_END = 0x20040000L
 }
@@ -49,24 +56,24 @@ class DfuPackage(val image: ByteArray, val initPacket: ByteArray, val version: S
     val imageSha256: String get() = sha256Hex(image)
 
     companion object {
-        /** Boards with a bundled build; both have the same nRF52840 flash layout (S140 7.3.0 bootloader). */
-        val BOARDS = setOf("wio_tracker_l1", "meshtracker_x1")
+        /** Boards with a bundled build: the Wio and the X1 with S140 7.3.0, the M3 with 6.1.1 ([FlashLayout.appStartOf]). */
+        val BOARDS = setOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1, DfuDevices.BOARD_M3)
 
         fun sha256Hex(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
         /** Problems with an application image for this board; empty when it is fine. */
-        fun checkImage(image: ByteArray): List<String> {
+        fun checkImage(image: ByteArray, appStart: Int = FlashLayout.APP_START): List<String> {
             if (image.isEmpty()) return listOf("empty image")
             val out = mutableListOf<String>()
             if (image.size % 4 != 0) out += "size not a multiple of 4"
-            if (image.size > FlashLayout.APP_MAX) out += "image larger than the application partition: the bootloader would erase the key pages"
+            if (image.size > FlashLayout.APP_END - appStart) out += "image larger than the application partition: the bootloader would erase the key pages"
             if (image.size >= 8) {
                 fun u32(o: Int) = (0 until 4).fold(0L) { acc, i -> acc or ((image[o + i].toLong() and 0xFF) shl (8 * i)) }
                 val sp = u32(0)
                 val reset = u32(4)
                 if (sp <= FlashLayout.RAM_START || sp > FlashLayout.RAM_END) out += "initial stack pointer not in RAM"
                 val r = reset and 1L.inv()
-                if (reset and 1L == 0L || r < FlashLayout.APP_START || r >= FlashLayout.APP_START + image.size) out += "reset vector outside the image"
+                if (reset and 1L == 0L || r < appStart || r >= appStart + image.size) out += "reset vector outside the image"
             }
             return out
         }
@@ -94,11 +101,12 @@ class DfuPackage(val image: ByteArray, val initPacket: ByteArray, val version: S
             val ip = InitPacket.parse(dat) ?: throw DfuPackageException("bad init packet")
             if (ip.deviceType != InitPacket.DEVICE_TYPE_ADAFRUIT) throw DfuPackageException("device type is not 0x0052")
             if (ip.crc16 != Crc16.of(bin)) throw DfuPackageException("init packet CRC does not match the image")
-            checkImage(bin).firstOrNull()?.let { throw DfuPackageException(it) }
             val lt = files["libretag.json"]?.let { runCatching { Json.parseToJsonElement(String(it)).jsonObject }.getOrNull() }
                 ?: throw DfuPackageException("no libretag.json")
             val board = lt["board"]?.jsonPrimitive?.contentOrNull ?: ""
             if (board !in BOARDS) throw DfuPackageException("package is for board '$board'")
+            lt["app_start"]?.jsonPrimitive?.intOrNull?.let { if (it != FlashLayout.appStartOf(board)) throw DfuPackageException("app_start does not match the board") }
+            checkImage(bin, FlashLayout.appStartOf(board)).firstOrNull()?.let { throw DfuPackageException(it) }
             val version = lt["version"]?.jsonPrimitive?.contentOrNull ?: throw DfuPackageException("no version")
             lt["size"]?.jsonPrimitive?.intOrNull?.let { if (it != bin.size) throw DfuPackageException("size does not match libretag.json") }
             lt["sha256"]?.jsonPrimitive?.contentOrNull?.let { if (!it.equals(sha256Hex(bin), true)) throw DfuPackageException("sha256 does not match libretag.json") }

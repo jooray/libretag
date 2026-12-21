@@ -2,6 +2,19 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.3 (2026-12-21): no false "no answers" warning, the ThinkNode M3
+
+| Part | Version |
+|---|---|
+| Android app | 0.18.3 (bundles tracker firmware 0.12.0, now also for the ThinkNode M3) |
+| Tracker firmware | 0.12.0, new build for the Elecrow ThinkNode M3 (patch 0094); the other boards unchanged |
+| everything else | as in 0.18.0 |
+
+- **Another controller's ACK.** A second controller (the web app, a control share) that ACKs the same report first gets its entry sent, and the bridge's "ack sent" note names that entry. The app counted its own ACK as unanswered and warned "heard but gets no answers" after two reports. A foreign note for the report of the app's last ACK now marks it answered (`AckRec.foreignNoteAt`). Only the Android app has this warning; the PWA, the Python host and the bridges needed nothing.
+- **ThinkNode M3 (nRF52840, LR1110).** ZephCore's `thinknode_m3` board builds the tracker unchanged. Patch 0094 puts the LR1110 to warm sleep when a reception is cancelled (it stayed in receive before, as the X1's LR20xx did until patch 0084) and turns the power LED off in the tracker role through a board `tracker.overlay`. Its bootloader carries S140 6.1.1, so the application starts at 0x26000; `dfu.py` and the app check the layout per board (`libretag.json` `app_start`), the app knows the M3 bootloader (`239a:00da`), bundles its package and no longer takes Meshtastic on the M3 (`239a:4405`) for a bootloader. Bench: boots, GPS NMEA, repeaters answer, about 8 to 11 dB weaker than a Wio at the same desk; `dfu serial` and an update with the keys kept. Not measured yet: GPS fix, sleep current, range.
+
+Release notes: `docs/release-notes/app-0.18.3.md`.
+
 ## 0.18.2 (2026-12-21): bridge regions for Austria, Germany and the Netherlands
 
 Only the Android app (0.18.2); everything else as in 0.18.0.

@@ -33,6 +33,7 @@ Every release ships all of these, built from a clean tree (`-p always`) in `firm
 |---|---|---|---|---|
 | Tracker, Wio Tracker L1 | `build-tracker` | `wio_tracker_l1` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-wio_tracker_l1.uf2`, `-dfu.zip` |
 | Tracker, MeshTracker X1 | `build-x1` | `meshtracker_x1` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-meshtracker_x1.uf2`, `-dfu.zip` |
+| Tracker, ThinkNode M3 | `build-m3` | `thinknode_m3` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-thinknode_m3-dfu.zip` (its bootloader has no drive, so no `.uf2`) |
 | Tracker, Heltec V3 (no GPS) | `build-esp-tracker` | `heltec_wifi_lora32_v3/esp32s3/procpu` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-heltec_wifi_lora32_v3.bin` |
 | Bridge node, Heltec V3 | `build-esp-bridge-v3` | `heltec_wifi_lora32_v3/esp32s3/procpu` | `boards/common/nostr_bridge.conf` | `libretag-bridge-<app>-heltec_wifi_lora32_v3.bin` |
 | Bridge node, Heltec V4.3 | `build-esp-bridge-v43` | `heltec_wifi_lora32_v43/esp32s3/procpu` | `boards/common/nostr_bridge.conf` | `libretag-bridge-<app>-heltec_wifi_lora32_v43.bin` |
@@ -43,6 +44,7 @@ west build -p always -b wio_tracker_l1 zephcore -d build-tracker -- -DEXTRA_CONF
 # the same for the other rows; the .uf2/.hex/.bin are in <dir>/zephyr/
 uv run --project ../../host python ../../host/tools/dfu.py pack build-tracker/zephyr/zephyr.hex -o ../../dist/libretag-tracker-wio_tracker_l1-dfu.zip
 uv run --project ../../host python ../../host/tools/dfu.py pack build-x1/zephyr/zephyr.hex -o ../../dist/libretag-tracker-meshtracker_x1-dfu.zip
+uv run --project ../../host python ../../host/tools/dfu.py pack --board thinknode_m3 build-m3/zephyr/zephyr.hex -o ../../dist/libretag-tracker-thinknode_m3-dfu.zip
 ```
 
 Copy the tracker images to `dist/libretag-tracker-<board>.{uf2,bin}` and the DFU zips as above **before** building the Android release: Gradle bundles them into the app (Service, Update firmware). The ESP32-S3 builds need the Espressif toolchain from the Zephyr SDK and `west blobs fetch hal_espressif` (section "ESP32-S3 without GPS" below). Size limits: the nRF52840 application area ends where the Adafruit bootloader starts (the linker fails if an image does not fit); on the Heltec bridge, free DRAM is the tight resource, so read the `dram0_0_seg` line of the build output and keep a few KB free.
@@ -299,6 +301,14 @@ The tracker role needs: a LoRa radio, GNSS through `ZephyrGPSManager`, battery m
 |---|---|
 | Seeed Wio Tracker L1 (Pro) | verified on hardware 2026-11-15 |
 | Heltec Wireless Stick Lite V3 (ESP32-S3, no GPS) | Wi-Fi zones and reports verified on the bench 2026-11-17, `docs/design/fw-wifi-esp32.md` |
+| Elecrow ThinkNode M3 (nRF52840, LR1110) | boots, GPS NMEA, discover answered on the bench 2026-12-21; GPS fix, sleep current and range not measured yet |
+
+### ThinkNode M3
+
+- Build: `west build -b thinknode_m3 zephcore -d build-m3 -- -DEXTRA_CONF_FILE="boards/common/tracker.conf"` (flash 522 KB, 75 %). The board directory's `tracker.overlay` (patch 0094) turns the always-on power LED off for the tracker role only.
+- Patch 0094 also puts the LR1110 to sleep when reception is cancelled; before, it stayed in Rx between reports, the same fault the LR2021 had on the X1 (patch 0084).
+- Flash: the bootloader carries SoftDevice S140 v6, so the application starts at 0x26000, one page below the Wio's; the key pages stay at 0xD0000. `dfu.py pack --board thinknode_m3 build-m3/zephyr/zephyr.hex -o dist/libretag-tracker-thinknode_m3-dfu.zip` checks against that layout, and the Android app bundles the package like the other boards. A LibreTag M3 enters its bootloader with the console's `dfu serial` (USB `239a:00da` "ThinkNode_M3", serial only, no drive); from Meshtastic a 1200 baud touch does it, which the app's "install LibreTag" step sends. Then `dfu.py flash -y dist/libretag-tracker-thinknode_m3-dfu.zip -p /dev/cu.usbmodem*`, or the app's Service → Update firmware. Checked on the bench 2026-12-21: `dfu serial`, the transfer with dfu.py, and the tag came back with the same id (keys kept).
+- On the bench, next to a Wio Tracker L1 that heard the same two repeaters at SNR +10 and +8, the M3 heard them at −1 and −3 and was heard at +2 (Wio +10): about 8 to 11 dB less both ways, most likely the antenna inside the case. Noise read −91 dBm on USB.
 
 ## ESP32-S3 without GPS (Wi-Fi)
 

@@ -53,6 +53,17 @@ def test_too_large_image_is_refused():
     assert any("key pages" in p for p in dfu.check_image(image))
 
 
+def test_thinknode_m3_layout():
+    m3 = dfu.app_start_of("thinknode_m3")
+    assert m3 == 0x26000 and dfu.app_start_of("meshtracker_x1") == dfu.APP_START
+    image = struct.pack("<II", 0x20010000, m3 + 0x101) + b"\x01" * 1000
+    assert dfu.check_image(image, m3) == []
+    assert any("reset vector" in p for p in dfu.check_image(image))
+    assert any("key pages" in p for p in dfu.check_image(image + b"\0" * (dfu.APP_END - m3), m3))
+    _, _, lt = dfu.read_package(dfu.build_package(image, "1.2.3", "thinknode_m3"))
+    assert lt["app_start"] == m3 and lt["board"] == "thinknode_m3"
+
+
 def test_wrong_load_address_is_caught():
     image = struct.pack("<II", 0x20010000, 0x1001) + b"\x00" * 64
     assert any("reset vector" in p for p in dfu.check_image(image))

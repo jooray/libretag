@@ -43,7 +43,7 @@ The board matrix, the build commands and the DFU packing are in `firmware/README
 3. Stage `dist/release-X.Y.Z/` (`dist/` is not in git):
    - `libretag-X.Y.Z.apk`, `nostrmesh-bridge-<bridge>.apk`
    - `libretag-bridge-X.Y.Z-heltec_wifi_lora32_v3.bin`, `libretag-bridge-X.Y.Z-heltec_wifi_lora32_v43.bin`
-   - `libretag-tracker-<fw>-wio_tracker_l1.uf2` and `-dfu.zip`, `libretag-tracker-<fw>-meshtracker_x1.uf2` and `-dfu.zip`, `libretag-tracker-<fw>-heltec_wifi_lora32_v3.bin` (always the current tracker firmware, also when it did not change, so users without Android can flash tags)
+   - `libretag-tracker-<fw>-wio_tracker_l1.uf2` and `-dfu.zip`, `libretag-tracker-<fw>-meshtracker_x1.uf2` and `-dfu.zip`, `libretag-tracker-<fw>-thinknode_m3-dfu.zip`, `libretag-tracker-<fw>-heltec_wifi_lora32_v3.bin` (always the current tracker firmware, also when it did not change, so users without Android can flash tags)
    - `THIRD_PARTY_NOTICES.md`, and `SHA256SUMS` over all of the above
 4. The public history on GitHub is one squashed commit per release, made from the release tree on top of the previous public commit, never the development history:
    ```sh

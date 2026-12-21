@@ -253,6 +253,11 @@ data class AckRec(
     val timed: Boolean = false,
     val reportAt: Long = 0,
     val noteAt: Long? = null,
+    /**
+     * Another controller's "ack sent" note for this report came (a second phone with a control share, the web app):
+     * a bridge did answer the tag, only not with our entry, so the ACK does not count towards "heard but no answers".
+     */
+    val foreignNoteAt: Long? = null,
     val settled: String? = null,
     val xa: String = "",
     /** 0.10.7: sent with KEEP_ANCHOR (0x40) so the tag kept its existing anchor instead of moving to [n]. */

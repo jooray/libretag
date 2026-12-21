@@ -560,6 +560,13 @@ object QuietPlan {
      * after hold ran out. Not when a bridge answered over 3 repeaters ([evidenceOnly]): such a tag
      * stores no path and keeps flooding from one place by design.
      */
+    /**
+     * [Tracker.acksNoNote] when the next report arrives: one more if our live ACK [last] went out over Nostr and no
+     * bridge said it sent it, neither ours nor another controller's entry for the same report; 0 otherwise.
+     */
+    fun acksNoNoteAfter(last: AckRec?, count: Int): Int = last?.let { a ->
+        if (a.path == "nostr" && !a.timed && a.noteAt == null && a.foreignNoteAt == null) count + 1 else 0 } ?: count
+
     fun noAnswers(t: Tracker): Boolean {
         if (!t.canCommand) return false
         if (t.acksNoNote >= 2) return true

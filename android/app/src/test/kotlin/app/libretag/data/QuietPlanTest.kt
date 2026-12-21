@@ -699,6 +699,16 @@ class QuietPlanTest {
         assertFalse(QuietPlan.noAnswers(tag(pos(5, 0)).copy(acksNoNote = 3, sharedBy = "x", sharedControl = false)))
     }
 
+    @Test fun acksNoNoteCountsOnlyUnansweredLiveAcks() {
+        val live = AckRec(8, now - h, 4, "near", "nostr")
+        assertEquals(2, QuietPlan.acksNoNoteAfter(live, 1))
+        assertEquals(0, QuietPlan.acksNoNoteAfter(live.copy(noteAt = now - h + 2000), 1))
+        // a second controller's ACK for the same report reached the bridge first: the tag was answered all the same
+        assertEquals(0, QuietPlan.acksNoNoteAfter(live.copy(foreignNoteAt = now - h + 1000), 1))
+        assertEquals(0, QuietPlan.acksNoNoteAfter(live.copy(timed = true), 1))
+        assertEquals(3, QuietPlan.acksNoNoteAfter(null, 3))
+    }
+
     @Test fun earlyAckNotePreservedAcrossPublish() {
         val prev = AckRec(9, now - 15 * min, 4, "near", "nostr", noteAt = now - 15 * min + 500)
         val sent = AckRec(10, now, 4, "near", "nostr")

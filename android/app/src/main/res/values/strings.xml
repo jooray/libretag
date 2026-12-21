@@ -662,6 +662,7 @@
     <string name="wz_flash_go">Install</string>
     <string name="board_wio" translatable="false">Wio Tracker L1</string>
     <string name="board_x1" translatable="false">MeshTracker X1</string>
+    <string name="board_m3" translatable="false">ThinkNode M3</string>
     <string name="board_heltec_v3" translatable="false">Heltec WiFi LoRa 32 V3</string>
     <string name="wz_name_ph">Backpack, Car, Max…</string>
     <string name="wz_new_tag">New tag</string>

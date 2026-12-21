@@ -298,18 +298,26 @@ class AddTagActivity : AppCompatActivity() {
     }
 
     private fun flashBoardDialog() {
-        val boards = (if (heltecOnCable()) listOf("heltec_wifi_lora32_v3") else listOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1))
+        val boards = (if (heltecOnCable()) listOf("heltec_wifi_lora32_v3") else listOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1, DfuDevices.BOARD_M3))
             .filter { BundledFirmware.availableFor(it) }
         if (boards.isEmpty()) return
         val names = boards.map {
             when (it) {
                 DfuDevices.BOARD_X1 -> getString(R.string.board_x1)
+                DfuDevices.BOARD_M3 -> getString(R.string.board_m3)
                 "heltec_wifi_lora32_v3" -> getString(R.string.board_heltec_v3)
                 else -> getString(R.string.board_wio)
             }
         }.toTypedArray()
         val product = (app.usb.state.value as? UsbState.Connected)?.tag?.productName ?: ""
-        var pick = boards.indexOfFirst { if (it == DfuDevices.BOARD_X1) product.contains("X1", true) else product.contains("L1", true) }.coerceAtLeast(0)
+        var pick = boards.indexOfFirst {
+            when (it) {
+                DfuDevices.BOARD_X1 -> product.contains("X1", true)
+                // Meshtastic on the M3 names itself "elecrow_eink"
+                DfuDevices.BOARD_M3 -> product.contains("ThinkNode", true) || product.contains("elecrow", true)
+                else -> product.contains("L1", true)
+            }
+        }.coerceAtLeast(0)
         MaterialAlertDialogBuilder(this).setTitle(R.string.wz_flash_board_title)
             .setSingleChoiceItems(names, pick) { _, i -> pick = i }
             .setNegativeButton(R.string.cancel, null)

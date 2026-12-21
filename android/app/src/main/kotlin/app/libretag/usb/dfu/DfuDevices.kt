@@ -19,12 +19,19 @@ object DfuDevices {
      * acknowledgement until the port is touched at 1200 baud).
      */
     val X1_PIDS = setOf(0x0057)
+    /** Elecrow ThinkNode M3, seen on the bench 2026-12-21: Adafruit 239A:00DA "ThinkNode_M3", serial DFU only. */
+    val M3_PIDS = setOf(0x00DA)
+    /** Adafruit-VID firmware that is no bootloader: Meshtastic on the ThinkNode M3 ("elecrow_eink"). */
+    val NOT_BOOTLOADER_PIDS = setOf(0x4405)
 
     const val BOARD_WIO = "wio_tracker_l1"
     const val BOARD_X1 = "meshtracker_x1"
+    const val BOARD_M3 = "thinknode_m3"
 
     /** Which tag a bootloader belongs to; null when it can't be told (the update then needs the tag's own `version`). */
     fun boardOf(vid: Int, pid: Int, product: String?): String? = when {
+        product?.contains("ThinkNode", ignoreCase = true) == true -> BOARD_M3
+        vid == ADAFRUIT_VID && pid in M3_PIDS -> BOARD_M3
         product?.contains("X1", ignoreCase = true) == true -> BOARD_X1
         vid == SEEED_VID && pid in X1_PIDS -> BOARD_X1
         product?.contains("TRACKER L1", ignoreCase = true) == true -> BOARD_WIO
@@ -42,7 +49,7 @@ object DfuDevices {
     fun isBootloader(vid: Int, pid: Int, product: String?): Boolean = when (vid) {
         SEEED_VID -> pid in WIO_L1_PIDS || pid in X1_PIDS || product?.contains("TRACKER L1", ignoreCase = true) == true ||
             product?.contains("MeshTracker", ignoreCase = true) == true
-        ADAFRUIT_VID -> true
+        ADAFRUIT_VID -> pid !in NOT_BOOTLOADER_PIDS
         else -> false
     }
 }

@@ -1258,8 +1258,7 @@ class LibreTagApp : Application() {
                 else if (a.keepAnchor && j == app.libretag.proto.QuietMesh.J_ROUTED) a.copy(settled = "next_routed")
                 else a.copy(settled = "no")
             }
-            val acksNoNote = if (!isNew) cur.acksNoNote else cur.lastAck?.let { a ->
-                if (a.path == "nostr" && !a.timed && a.noteAt == null) cur.acksNoNote + 1 else 0 } ?: cur.acksNoNote
+            val acksNoNote = if (!isNew) cur.acksNoNote else app.libretag.data.QuietPlan.acksNoNoteAfter(cur.lastAck, cur.acksNoNote)
             // never "recovered" while the tag still flags LOW_BATT (its threshold is configurable, up to 100 %)
             val recovered = !low && batt != null && batt > LOW_BATT_RESET_PCT
             val crit = app.libretag.data.CritBattery.onReport(cur, batt, isNew, receivedAtMs)
@@ -1986,7 +1985,9 @@ class LibreTagApp : Application() {
             }
             val after = app.libretag.data.QuietPlan.onForeignAck(cur.anchor, n, y) { gn, gt -> gridFor(cur, gn, gt) }
             if (after !== cur.anchor) logAnchor(cur.id, after, 0, "foreign_ack")
-            cur.copy(anchor = after)
+            // a bridge answered report n, only with the other controller's entry: the tag did get an answer
+            val ack = cur.lastAck?.let { a -> if (a.n == n && a.foreignNoteAt == null) a.copy(foreignNoteAt = minOf(ev.createdAt * 1000, System.currentTimeMillis())) else a }
+            cur.copy(anchor = after, lastAck = ack, acksNoNote = if (ack !== cur.lastAck) 0 else cur.acksNoNote)
         }
         if (early) {
             val now = System.currentTimeMillis()

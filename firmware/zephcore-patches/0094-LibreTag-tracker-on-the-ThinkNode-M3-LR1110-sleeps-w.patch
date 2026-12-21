@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Mon, 21 Dec 2026 16:16:45 +0100
+Subject: [PATCH] LibreTag tracker on the ThinkNode M3: LR1110 sleeps when
+ reception is cancelled, power LED off
+
+lr11xx: cancelling async reception (cb == NULL) now puts the chip in warm sleep, as
+lr20xx does since patch 0084; before, the LR1110 stayed in continuous Rx whenever the
+caller meant "radio off". The HAL wakes it with an NSS pulse before the next command.
+
+A board may ship tracker.overlay, loaded only for the tracker role on any platform. The
+ThinkNode M3's turns off the always-on power LED (P0.29 hog), which would otherwise be
+most of a sleeping tag's current.
+---
+ zephcore/CMakeLists.txt                         | 10 ++++++++++
+ .../nrf52840/thinknode_m3/tracker.overlay       | 14 ++++++++++++++
+ .../drivers/lora/lr11xx/lr11xx_lora.c           | 17 +++++++++++++++++
+ 3 files changed, 41 insertions(+)
+ create mode 100644 zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
+
+diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
+index bd70ad6..fc0e653 100644
+--- a/zephcore/CMakeLists.txt
++++ b/zephcore/CMakeLists.txt
+@@ -171,6 +171,16 @@ if(ZEPHCORE_BOARD_CONF)
+     zephcore_add_conf("${ZEPHCORE_BOARD_CONF}")
+ endif()
+ 
++# LibreTag tracker, any platform: a board may ship tracker.overlay with what a battery tag
++# needs and its other roles do not (e.g. ThinkNode M3: the always-on power LED off).
++if(ZEPHCORE_BUILD_ROLE STREQUAL "tracker")
++    zephcore_board_file(_BOARD_TRACKER_OVERLAY tracker.overlay)
++    if(_BOARD_TRACKER_OVERLAY)
++        zephcore_add_overlay("${_BOARD_TRACKER_OVERLAY}")
++        message(STATUS "LibreTag tracker overlay: ${_BOARD_TRACKER_OVERLAY}")
++    endif()
++endif()
++
+ # ---- Auto-included per-role features (ESP32 only today) ----
+ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
+     # CPU clock. Espressif parts idle in the tens of mA (WAITI gates the core
+diff --git a/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay b/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
+new file mode 100644
+index 0000000..443769a
+--- /dev/null
++++ b/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
+@@ -0,0 +1,14 @@
++/*
++ * ThinkNode M3 as a LibreTag tracker (only the tracker role loads this file).
++ * SPDX-License-Identifier: MIT
++ *
++ * The power LED (P0.29) is hogged on in board.overlay. On a battery tag that sleeps
++ * between reports a lit LED would be most of the sleep current, so the tracker keeps
++ * it off.
++ */
++&gpio0 {
++	led-power-hog {
++		/delete-property/ output-high;
++		output-low;
++	};
++};
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+index 74135ce..eb42c01 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+@@ -1121,6 +1121,23 @@ static int lr11xx_lora_recv_async(const struct device *dev,
+ 		data->async_rx_cb = NULL;
+ 		data->async_rx_user_data = NULL;
+ 		data->in_rx_mode = false;
++		/* Stop the receiver and put the chip to sleep, as sx126x does on
++		 * cancel and as lr20xx does since LibreTag 0.11.5. Clearing the
++		 * callback alone left the LR1110 in continuous Rx (about 5 mA)
++		 * whenever the caller meant "radio off", which empties a tag's
++		 * battery in days. Warm start keeps the configuration; the HAL
++		 * wakes the chip with an NSS pulse before the next command
++		 * (lr11xx_start_rx, a transmit, a CAD). */
++		if (data->configured && !data->tx_active) {
++			void *ctx = &data->hal_ctx;
++			lr11xx_system_sleep_cfg_t sleep_cfg = {
++				.is_warm_start = true,
++				.is_rtc_timeout = false,
++			};
++
++			lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
++			lr11xx_system_set_sleep(ctx, sleep_cfg, 0);
++		}
+ 		k_mutex_unlock(&data->spi_mutex);
+ 		return 0;
+ 	}

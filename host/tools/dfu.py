@@ -47,6 +47,13 @@ from pathlib import Path
 APP_START = 0x27000            # after MBR + S140 7.3.0 (the bootloader's CODE_REGION_1_START)
 APP_END = 0xD0000              # code_partition end; storage_partition (key pages) starts here
 APP_MAX = APP_END - APP_START  # 0xA9000: an image this size or smaller never erases the keys
+# the ThinkNode M3 ships S140 6.1.1 (nrf52_partitions_sdv6.dtsi): its application starts one page lower,
+# the key pages stay at APP_END
+APP_STARTS = {"wio_tracker_l1": APP_START, "meshtracker_x1": APP_START, "thinknode_m3": 0x26000}
+
+
+def app_start_of(board: str | None) -> int:
+    return APP_STARTS.get(board or "", APP_START)
 RAM_START, RAM_END = 0x20000000, 0x20040000
 
 # --- init packet (dfu_init.c in Adafruit_nRF52_Bootloader)
@@ -130,21 +137,22 @@ def read_ihex(path: Path) -> tuple[int, bytes]:
     return lo, bytes(mem.get(a, 0xFF) for a in range(lo, hi))
 
 
-def check_image(image: bytes) -> list[str]:
-    """Problems with an application image for this board; empty when it is fine."""
+def check_image(image: bytes, app_start: int = APP_START) -> list[str]:
+    """Problems with an application image for a board whose application starts at [app_start]; empty when fine."""
     out = []
+    app_max = APP_END - app_start
     if len(image) == 0:
         return ["empty image"]
     if len(image) % 4:
         out.append("size not a multiple of 4 (pack pads it)")
-    if len(image) > APP_MAX:
-        out.append(f"image {len(image)} B is larger than the application partition {APP_MAX} B: "
+    if len(image) > app_max:
+        out.append(f"image {len(image)} B is larger than the application partition {app_max} B: "
                    "the bootloader would erase the key pages")
     if len(image) >= 8:
         sp, reset = struct.unpack_from("<II", image)
         if not (RAM_START < sp <= RAM_END):
-            out.append(f"initial stack pointer 0x{sp:08x} is not in RAM: not a Cortex-M image for 0x{APP_START:x}?")
-        if not (reset & 1) or not (APP_START <= (reset & ~1) < APP_START + len(image)):
+            out.append(f"initial stack pointer 0x{sp:08x} is not in RAM: not a Cortex-M image for 0x{app_start:x}?")
+        if not (reset & 1) or not (app_start <= (reset & ~1) < app_start + len(image)):
             out.append(f"reset vector 0x{reset:08x} is outside the image: wrong load address?")
     return out
 
@@ -161,7 +169,7 @@ def build_package(image: bytes, version: str, board: str = "wio_tracker_l1", com
     meta = parse_init_packet(dat)
     manifest = {"manifest": {"application": {"bin_file": "application.bin", "dat_file": "application.dat",
                                              "init_packet_data": meta}, "dfu_version": 0.5}}
-    lt = {"board": board, "version": version, "app_start": APP_START, "size": len(image),
+    lt = {"board": board, "version": version, "app_start": app_start_of(board), "size": len(image),
           "sha256": hashlib.sha256(image).hexdigest(), "crc16": meta["firmware_crc16"]}
     buf = io.BytesIO()
     method = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
@@ -331,15 +339,19 @@ class Dfu:
 
 def cmd_pack(a) -> int:
     src = Path(a.input)
+    if a.board not in APP_STARTS:
+        print(f"error: unknown board {a.board!r} (known: {', '.join(sorted(APP_STARTS))})", file=sys.stderr)
+        return 1
+    app_start = APP_STARTS[a.board]
     if src.suffix.lower() == ".hex":
         start, image = read_ihex(src)
-        if start != APP_START:
-            print(f"error: {src} starts at 0x{start:x}, the application must start at 0x{APP_START:x}", file=sys.stderr)
+        if start != app_start:
+            print(f"error: {src} starts at 0x{start:x}, the application must start at 0x{app_start:x}", file=sys.stderr)
             return 1
     else:
         image = src.read_bytes()
-        print(f"note: a .bin carries no address; assuming 0x{APP_START:x}", file=sys.stderr)
-    problems = [p for p in check_image(image) if "pads" not in p]
+        print(f"note: a .bin carries no address; assuming 0x{app_start:x}", file=sys.stderr)
+    problems = [p for p in check_image(image, app_start) if "pads" not in p]
     if problems:
         for p in problems:
             print("error: " + p, file=sys.stderr)
@@ -360,7 +372,7 @@ def cmd_info(a) -> int:
     image, dat, lt = read_package(data)
     print(json.dumps({"package_sha256": hashlib.sha256(data).hexdigest(), "image_size": len(image),
                       "init_packet": parse_init_packet(dat), "libretag": lt,
-                      "problems": check_image(image)}, indent=2))
+                      "problems": check_image(image, app_start_of(lt.get("board")))}, indent=2))
     return 0
 
 
@@ -368,7 +380,7 @@ def cmd_flash(a) -> int:
     import serial  # pyserial, a dependency of the host project
 
     image, dat, lt = read_package(Path(a.package).read_bytes())
-    problems = check_image(image)
+    problems = check_image(image, app_start_of(lt.get("board")))
     if problems:
         for p in problems:
             print("error: " + p, file=sys.stderr)
