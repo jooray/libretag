@@ -8,7 +8,7 @@ Update the apps before the tags. A 0.12.0 tag refuses a command number an old ap
 
 | Part | Version |
 |---|---|
-| Tracker firmware | 0.12.0 (ZephCore patches 0086, 0088, 0090) |
+| Tracker firmware | 0.12.0 (ZephCore patches 0084, 0086, 0088, 0090) |
 | Android app | 0.18.0 (bundles firmware 0.12.0 and the in-app bridge) |
 | Web app | 0.7.0 |
 | Android bridge | 0.8.0 |
@@ -30,6 +30,7 @@ Update the apps before the tags. A 0.12.0 tag refuses a command number an old ap
 - **A note counts whenever it came.** Bridges keep "command sent" notes for entries they do not hold yet. An entry that reaches a second bridge after the first one sent it is not sent again.
 - **Heltec V3 bridge node:** about 10 KB more DRAM (AES tables in ROM, no GNSS driver in the bridge build); 9.3 KB stay free with the claim round and the note memory.
 - **Heltec V3 bridge image builds from a clean tree.** Its mbedTLS heap is 80 KB on boards without PSRAM and 96 KB with it, set in ZephCore's Kconfig (patch 0093). Every V3 bridge release so far ran with 80 KB, which came from the state of one build directory; a clean build took the 96 KB from `nostr_bridge.conf` and did not fit.
+- **MeshTracker X1 battery.** The LR20xx radio driver now puts the chip to sleep when a reception is cancelled (patch 0084). Before, the X1 stayed in receive between reports and emptied its 1100 mAh battery in about 3 days, even in Idle. On a test X1 over 38 hours on battery, the voltage now falls more than 6 times slower. The Wio Tracker L1 was not affected.
 - **Android: "No tag yet?"** The empty home screen and the Add tag wizard link to the Hardware section of the website (in the app's language), which lists the supported Seeed boards with the project's affiliate links and their disclosure. The app itself carries no shop link (`support/TagShop.kt`).
 
 Release notes: `docs/release-notes/app-0.18.0.md`.

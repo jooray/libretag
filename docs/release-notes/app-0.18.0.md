@@ -17,6 +17,7 @@ When two devices sent commands to the same tag, the tag could run them out of or
 - **Unknown commands get an answer.** A 0.12.0 tag acknowledges a command it does not know and says it did not run it. The app then tells you the tag does not support it, and bridges stop sending it. Before, it went out at every report until it expired.
 - **A second phone can still reach the tag.** When a confirmation moves the tag's schedule, the tag keeps listening on the old schedule for 3 more slots.
 - **The Heltec bridge node joins the claim round** that the other bridges use. To fit it, the bridge build gained about 10 KB of RAM, and 9.3 KB stay free.
+- **The MeshTracker X1 keeps its charge.** Its radio stayed in receive between reports, so an X1 emptied its battery in about 3 days, even in Idle. The radio now sleeps between reports. If you have an X1, update it to 0.12.0. The Wio Tracker L1 was not affected.
 - **No tag yet?** The empty start screen and the Add tag screen link to the hardware section of the website, which lists the boards LibreTag runs on.
 
 The full list is in `CHANGELOG.md`.
