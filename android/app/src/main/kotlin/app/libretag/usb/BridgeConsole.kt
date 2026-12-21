@@ -142,15 +142,62 @@ object BridgeAreas {
         Area("cz-msk", listOf("cz-olk", "cz-zlk")),
     ))
 
-    // one scope per country; the EU narrow preset (869.618, SF8, CR8) is shared by AT, DE, PL and CH
+    // Austria: Bundesländer with the macro-regions ost, süd and west (lt_subregion_grid.c at_macros);
+    // EU narrow radio, shared with Germany and Switzerland
+    private val AT = Country("at", "AT", "eu", listOf(
+        Area("at-bgld", listOf("at-noe", "at-stmk"), "at-ost"),
+        Area("at-ktn", listOf("at-stmk", "at-sbg", "at-t"), "at-sued"),
+        Area("at-noe", listOf("at-w", "at-ooe", "at-stmk", "at-bgld"), "at-ost"),
+        Area("at-ooe", listOf("at-noe", "at-stmk", "at-sbg"), "at-west", listOf("de")),
+        Area("at-sbg", listOf("at-ooe", "at-stmk", "at-ktn", "at-t"), "at-west", listOf("de")),
+        Area("at-stmk", listOf("at-noe", "at-ooe", "at-sbg", "at-ktn", "at-bgld"), "at-sued"),
+        Area("at-t", listOf("at-sbg", "at-ktn", "at-vbg"), "at-west", listOf("de", "ch")),
+        Area("at-vbg", listOf("at-t"), "at-west", listOf("de", "ch")),
+        Area("at-w", listOf("at-noe"), "at-ost"),
+    ))
+
+    // Germany: Länder, no macro-regions; EU narrow radio like Austria, Switzerland and Poland
+    private val DE = Country("de", "DE", "de", listOf(
+        Area("de-bb", listOf("de-be", "de-mv", "de-ni", "de-st", "de-sn"), borders = listOf("pl")),
+        Area("de-be", listOf("de-bb")),
+        Area("de-bw", listOf("de-by", "de-he", "de-rp"), borders = listOf("ch", "at")),
+        Area("de-by", listOf("de-bw", "de-he", "de-th", "de-sn"), borders = listOf("at")),
+        Area("de-hb", listOf("de-ni")),
+        Area("de-he", listOf("de-ni", "de-th", "de-by", "de-bw", "de-rp", "de-nw")),
+        Area("de-hh", listOf("de-sh", "de-ni")),
+        Area("de-mv", listOf("de-sh", "de-ni", "de-bb"), borders = listOf("pl")),
+        Area("de-ni", listOf("de-hb", "de-hh", "de-sh", "de-mv", "de-bb", "de-st", "de-th", "de-he", "de-nw")),
+        Area("de-nw", listOf("de-ni", "de-he", "de-rp")),
+        Area("de-rp", listOf("de-nw", "de-he", "de-bw", "de-sl")),
+        Area("de-sh", listOf("de-hh", "de-ni", "de-mv")),
+        Area("de-sl", listOf("de-rp")),
+        Area("de-sn", listOf("de-bb", "de-st", "de-th", "de-by"), borders = listOf("pl")),
+        Area("de-st", listOf("de-ni", "de-bb", "de-sn", "de-th")),
+        Area("de-th", listOf("de-ni", "de-st", "de-sn", "de-by", "de-he")),
+    ))
+
+    // the Netherlands: provinces, no macro-regions; its radio (SF7) differs from Germany's
+    private val NL = Country("nl", "NL", "nl", listOf(
+        Area("nl-dr", listOf("nl-gr", "nl-fr", "nl-ov")),
+        Area("nl-fl", listOf("nl-ov", "nl-ge", "nl-ut", "nl-nh", "nl-fr")),
+        Area("nl-fr", listOf("nl-gr", "nl-dr", "nl-ov", "nl-fl")),
+        Area("nl-ge", listOf("nl-ov", "nl-fl", "nl-ut", "nl-zh", "nl-nb", "nl-li")),
+        Area("nl-gr", listOf("nl-fr", "nl-dr")),
+        Area("nl-li", listOf("nl-nb", "nl-ge")),
+        Area("nl-nb", listOf("nl-ze", "nl-zh", "nl-ge", "nl-li")),
+        Area("nl-nh", listOf("nl-zh", "nl-ut", "nl-fl")),
+        Area("nl-ov", listOf("nl-dr", "nl-fr", "nl-fl", "nl-ge")),
+        Area("nl-ut", listOf("nl-nh", "nl-zh", "nl-ge", "nl-fl")),
+        Area("nl-ze", listOf("nl-zh", "nl-nb")),
+        Area("nl-zh", listOf("nl-nh", "nl-ut", "nl-ge", "nl-nb", "nl-ze")),
+    ))
+
+    // the kraje / Länder of SK, CZ, AT, DE, NL (lt_subregion_grid.c); HU, PL and CH have one scope each
     val countries: List<Country> = listOf(
-        SK, CZ,
+        SK, CZ, AT, DE, NL,
         Country("hu", "HU", "hu", borders = listOf("sk")),
-        Country("at", "AT", "eu", borders = listOf("de", "ch")),
-        Country("de", "DE", "de", borders = listOf("at", "ch", "pl")),
         Country("pl", "PL", "pl", borders = listOf("de")),
         Country("ch", "CH", "ch", borders = listOf("de", "at")),
-        Country("nl", "NL", "nl"),
     )
 
     const val MAX_REGIONS = 8

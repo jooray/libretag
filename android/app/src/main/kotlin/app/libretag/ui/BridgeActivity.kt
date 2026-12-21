@@ -309,6 +309,43 @@ class BridgeActivity : ScreenActivity() {
             "cz-olk" -> R.string.scope_cz_olk
             "cz-zlk" -> R.string.scope_cz_zlk
             "cz-msk" -> R.string.scope_cz_msk
+            "at-bgld" -> R.string.scope_at_bgld
+            "at-ktn" -> R.string.scope_at_ktn
+            "at-noe" -> R.string.scope_at_noe
+            "at-ooe" -> R.string.scope_at_ooe
+            "at-sbg" -> R.string.scope_at_sbg
+            "at-stmk" -> R.string.scope_at_stmk
+            "at-t" -> R.string.scope_at_t
+            "at-vbg" -> R.string.scope_at_vbg
+            "at-w" -> R.string.scope_at_w
+            "de-bb" -> R.string.scope_de_bb
+            "de-be" -> R.string.scope_de_be
+            "de-bw" -> R.string.scope_de_bw
+            "de-by" -> R.string.scope_de_by
+            "de-hb" -> R.string.scope_de_hb
+            "de-he" -> R.string.scope_de_he
+            "de-hh" -> R.string.scope_de_hh
+            "de-mv" -> R.string.scope_de_mv
+            "de-ni" -> R.string.scope_de_ni
+            "de-nw" -> R.string.scope_de_nw
+            "de-rp" -> R.string.scope_de_rp
+            "de-sh" -> R.string.scope_de_sh
+            "de-sl" -> R.string.scope_de_sl
+            "de-sn" -> R.string.scope_de_sn
+            "de-st" -> R.string.scope_de_st
+            "de-th" -> R.string.scope_de_th
+            "nl-dr" -> R.string.scope_nl_dr
+            "nl-fl" -> R.string.scope_nl_fl
+            "nl-fr" -> R.string.scope_nl_fr
+            "nl-ge" -> R.string.scope_nl_ge
+            "nl-gr" -> R.string.scope_nl_gr
+            "nl-li" -> R.string.scope_nl_li
+            "nl-nb" -> R.string.scope_nl_nb
+            "nl-nh" -> R.string.scope_nl_nh
+            "nl-ov" -> R.string.scope_nl_ov
+            "nl-ut" -> R.string.scope_nl_ut
+            "nl-ze" -> R.string.scope_nl_ze
+            "nl-zh" -> R.string.scope_nl_zh
             else -> null
         }
         return if (id != null) "${getString(id)} ($scope)" else scope

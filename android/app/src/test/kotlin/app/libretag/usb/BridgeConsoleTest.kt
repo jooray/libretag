@@ -87,6 +87,10 @@ class BridgeConsoleTest {
         assertEquals(emptyList<String>(), BridgeAreas.bordersOf("sk-po"))
         // Czechia has its own radio: no same-radio neighbours
         assertTrue(BridgeAreas.countries.first { it.code == "cz" }.areas.all { it.borders.isEmpty() })
+        // Austria: Bundesland, neighbours, macro-region, country, then the same-radio neighbour
+        assertEquals(listOf("at-vbg", "at-t", "at-west", "at", "de", "ch"), BridgeAreas.regionsFor("at-vbg", BridgeAreas.bordersOf("at-vbg")))
+        assertEquals(listOf("de-sn", "de-bb", "de-st", "de-th", "de-by", "de", "pl"), BridgeAreas.regionsFor("de-sn", listOf("pl")))
+        assertTrue(BridgeAreas.country("nl")!!.areas.all { it.borders.isEmpty() })
         // the presets the bridge firmware knows (bridge_config.cpp)
         val known = setOf("sk", "hu", "cz", "eu", "de", "pl", "ch", "nl")
         assertTrue(BridgeAreas.countries.all { it.preset in known })

@@ -2,6 +2,15 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.2 (2026-12-21): bridge regions for Austria, Germany and the Netherlands
+
+Only the Android app (0.18.2); everything else as in 0.18.0.
+
+- **Länder and provinces.** The bridge's area picker now has the subregions the tracker firmware floods in first (`lt_subregion_grid.c`): Austria's 9 Bundesländer with the macro-regions `at-ost`, `at-sued`, `at-west`, Germany's 16 Länder and the Netherlands' 12 provinces, each with its neighbours. 0.18.1 offered only the country scope there, so a bridge missed a tag's narrowest level. The scope names are checked against the firmware's tables.
+- **Border level per Land.** Same-radio neighbours now come from the Land or Bundesland: Vorarlberg and Tirol (DE, CH), Salzburg and Oberösterreich (DE); Baden-Württemberg (CH, AT), Bayern (AT), Mecklenburg-Vorpommern, Brandenburg and Sachsen (PL).
+
+Release notes: `docs/release-notes/app-0.18.2.md`.
+
 ## 0.18.1 (2026-12-21): set up a Heltec bridge from the app
 
 | Part | Version |
