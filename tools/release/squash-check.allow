@@ -16,3 +16,5 @@ firmware/third_party/*	.
 web/site/vendor/nostr-live.js	bank\.com@evil\.example
 # generated country grid: rows of plain table offsets, numbers only
 firmware/lt_core/lt_country_grid.c	^\t(\d+, )+\d+,?\s*$
+# README "More from me" block: the owner's public showcase and blog, nothing else on that domain
+README.md	^\*\*Full project showcase:\*\* \[LibreTag in my project showcase\]\(https://juraj\.bednar\.io/showcase/#[A-Z]+-\d+\), or \[all my projects\]\(https://juraj\.bednar\.io/showcase/\)\.$|^I write about building things on \[my blog\]\(https://juraj\.bednar\.io/en/blog-en/\)\.

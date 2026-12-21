@@ -137,19 +137,19 @@ def test_lost_may_flood():
     assert tr.try_command(radio.out[0], clock.t).op == lt2.Op.SET_MODE and tr.mode == Mode.LOST
 
 
-def test_ack_needs_cmd_ack_flag_matching_seq_and_later_n():
+def test_ack_needs_matching_pair_and_later_n_not_the_flag():
     st = Store(":memory:")
     st.add_tracker("x", K0)
     st.queue_command("x", lambda s: Command.buzz(s, 1))
     p = st.pending_command("x")
     st.mark_sent(p.id, 7)
     assert st.ack_commands("x", 7, Report(cmd_ack=True, cmd_seq=1)) == 0       # the report it answered
-    assert st.ack_commands("x", 8, Report(cmd_ack=False, cmd_seq=1)) == 0      # no CMD_ACK flag
+    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1)) == 0       # no cmd_fp
     fp = Command.buzz(1, 1).fp()
     assert st.ack_commands("x", 7, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp)) == 0  # the report it answered
     assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=2, cmd_fp=fp)) == 0  # other seq
     assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp ^ 1)) == 0  # other command
-    assert st.ack_commands("x", 8, Report(cmd_ack=True, cmd_seq=1, cmd_fp=fp)) == 1
+    assert st.ack_commands("x", 8, Report(cmd_ack=False, cmd_seq=1, cmd_fp=fp)) == 1  # 0.12.0: the pair, no flag
     assert st.pending_command("x") is None
 
 
@@ -197,10 +197,10 @@ def test_resent_seq_is_only_acked_again():
     base.handle_raw(report())
     deliver(radio.out[0])
     tr.pending_ack = False  # the acking report gets lost
-    base.handle_raw(report())
-    assert len(radio.out) == 2
-    deliver(radio.out[1])
+    deliver(radio.out[0])   # a second copy of the same command (another bridge, the fallback)
     assert tr.log == ["applied BUZZ seq=1"] and tr.pending_ack
+    base.handle_raw(report())  # 0.12.0: the pair confirms, with or without the flag: nothing is resent
+    assert len(radio.out) == 1 and st.pending_command("car") is None
 
 
 def test_store_refuses_short_k0():

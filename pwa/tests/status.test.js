@@ -4,7 +4,7 @@ import { hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
 import { setLang } from '../src/lib/i18n.js';
-import { checkPlan, checkSOf, effectText, scheduleUnknown, inferIntervalMin, intervalMinOf, reportEveryOf, nextAt, nextCheck, positionText, slip, sortTags, statusOf, statusText, statusSub, timelineDays, queuedText } from '../src/lib/status.js';
+import { checkPlan, checkSOf, effectText, scheduleUnknown, inferIntervalMin, intervalMinOf, reportEveryOf, nextAt, nextCheck, positionText, silentAt, slip, sortTags, statusOf, statusText, statusSub, timelineDays, queuedText } from '../src/lib/status.js';
 
 const V = JSON.parse(readFileSync(new URL('../../host/tests/vectors/lt2.json', import.meta.url)));
 const chain = new L.KeyChain(hexToBytes(V.k0));
@@ -151,6 +151,10 @@ describe('command slips and timeline', () => {
     expect(slip(t, statusOf(t, NOW), NOW).text).toMatch(/not confirmed/);
     const c = tag([pos()], { lastCommand: { kind: 'BEEP', confirmedAt: NOW - 60_000 } });
     expect(slip(c, statusOf(c, NOW), NOW).state).toBe('done');
+    // tag 0.12.0 took it but does not know the command: failed, not supported
+    const r = tag([pos()], { lastCommand: { kind: 'BEEP', confirmedAt: NOW - 600_000 }, lastExpired: { kind: 'BEEP', at: NOW - 60_000, why: 'refused' } });
+    expect(slip(r, statusOf(r, NOW), NOW)).toMatchObject({ state: 'fail' });
+    expect(slip(r, statusOf(r, NOW), NOW).text).toMatch(/does not support/);
   });
   it('collapses long stretches into one row: quiet after a quiet report, a gap otherwise', () => {
     const ps = [pos({ n: 1, receivedAt: NOW - 10 * HOUR }), pos({ n: 2, receivedAt: NOW - 9 * HOUR, quiet: true, quietReason: 'owner' }), pos({ n: 3, receivedAt: NOW - 2 * HOUR }), pos({ n: 4, receivedAt: NOW - 1 * HOUR })];
@@ -197,5 +201,15 @@ describe('LT3: the tag states its IDLE config, the app does not guess it', () =>
     const p = pos({ n: 9, j: 9, receivedAt: NOW - 5 * HOUR, holdLeftQ: 40, schedIntervalMin: 60, schedReportEvery: 1 }); // 10 h left
     expect(statusOf(tag([p], { lastN: 9 }), NOW).kind).not.toBe('SILENT');
     expect(statusOf(tag([{ ...p, holdLeftQ: 0 }], { lastN: 9 }), NOW).kind).toBe('SILENT');
+  });
+  it('F15: the tag\'s own link bits decide the silence deadline', () => {
+    // a flood copy (j 0) of a tag that says NEAR in its link bits: the hold counts as for a hello
+    const p = pos({ n: 9, j: 0, link: 'NEAR', receivedAt: NOW - 5 * HOUR, holdLeftQ: 40, schedIntervalMin: 60, schedReportEvery: 1 });
+    expect(statusOf(tag([p], { lastN: 9 }), NOW).kind).not.toBe('SILENT');
+    expect(statusOf(tag([{ ...p, link: 'FAR' }], { lastN: 9 }), NOW).kind).toBe('SILENT');
+    // ROUTED in the link bits: one check interval more, as for a copy 11
+    const r = pos({ n: 9, j: 0, link: 'ROUTED', receivedAt: NOW - 5 * HOUR, schedIntervalMin: 60, schedReportEvery: 1 });
+    expect(silentAt(tag([r], { lastN: 9 }), NOW)).toBe(silentAt(tag([{ ...r, j: 11, link: 'FAR' }], { lastN: 9 }), NOW));
+    expect(silentAt(tag([r], { lastN: 9 }), NOW)).toBeGreaterThan(silentAt(tag([{ ...r, link: 'FAR' }], { lastN: 9 }), NOW));
   });
 });

@@ -11,3 +11,4 @@ For developers (the top-level `SPEC.md` and `PROTOCOL.md` are the reference):
 - `research/`: measurements and source reading that the code relies on (flood latency, region handling).
 - `vectors/`: test vectors shared by the C core, the Python reference, the app and the bridges.
 - `nostr-mesh-bridge.md`: the general Nostr over MeshCore framework and the bridge.
+- `MAINTAINING.md`: the checks, the firmware matrix and how a release is cut.

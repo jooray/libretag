@@ -151,7 +151,7 @@ def decode(rec: bytes) -> dict:
                  anchor_n=None if an == 0xFFFFFFFF else an, prev_slots_left=prev, next_in=nib, listen_ms=lms,
                  slot_k=sk, events=[nm for b, nm in EV_BITS if evs & b], stall=stalls)
         if cfl & 1:
-            d.update(cmd_op=op, cmd_seq=cseq, cmd_k=ck, cmd_ms=cms, cmd_dup=bool(cfl & 2),
+            d.update(cmd_op=op, cmd_seq=cseq, cmd_k=ck, cmd_ms=cms, cmd_dup=bool(cfl & 2), cmd_stale=bool(cfl & 32),
                      cmd_route="ble" if cfl & 16 else "direct" if cfl & 4 else "flood",
                      cmd_type=None if cfl & 16 else "6C" if cfl & 8 else "4C")
     elif typ == 8:

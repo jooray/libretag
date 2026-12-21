@@ -1,0 +1,917 @@
+{
+  "version": 1,
+  "about": "Command order (PROTOCOL.md 3, 'cmd_seq' and 'cmd_fp'). cmd_seq is a serial number 1..255, 0 = no command yet. fp values are 24-bit: SHA-256(\"LT3-cfp\" || pt)[0] | [1] << 8 | [2] << 16; a report carries byte [0] in byte 38 and [1], [2] in bytes 44, 45 (tag 0.12.0; firmware up to 0.11.x sends 0, 0 there). Two fingerprints are the same command when their low bytes are equal and, if both have bits 8..23 not all 0, all 24 bits are equal. d = (seq - last) mod 255. last = 0: new. d = 0 and the same fp: repeat (acknowledge again, never execute). 1 <= d <= 127: new (execute). Anything else: stale (no execution, no CMD_ACK, no report, pair unchanged). old_firmware is the rule of tag firmware up to 0.11.x: the same seq and byte 38 (last != 0) is a repeat, any other pair is new. Apps pick seq = next(newer(tag's cmd_seq in its newest report, own last)); next(255) = 1. An app confirms a pending command on any report above queued_at_n that shows its pair (no CMD_ACK needed); it is superseded when the newest report above queued_at_n shows a cmd_seq equal to or newer than its own with another pair. superseded: what an app does with a superseded command. It queues it again by itself (requeue) only when it saw every report counter from queued_at_n + 1 up to the report n that superseded it (seen: the counters above queued_at_n it saw while the command was pending, in any order; at most 64 counters after queued_at_n are checked) and the command was not queued again already. Then the command cannot have run: had the tag run it, one of those reports would show its pair. With a gap the answer report may have been lost, so the command may have run: unknown (no automatic send; the owner is told and may send it again). Already queued again once and no gap: told (not carried out). old_order: may the tag run an older command after a newer one (firmware up to 0.11.x)? A report with a command (cmd_seq != 0) decides: bits 8..23 of its fp all 0 means yes. Without one, the firmware the app last read over USB decides: 0.12.0 or later means no; unknown means yes. Apps then publish a replacement only after the deletions of the command it replaces were answered by the relays (at most 15 s).",
+  "order": [
+    {
+      "name": "first command",
+      "last_seq": 0,
+      "last_fp": 0,
+      "seq": 17,
+      "fp": 171,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "first command, seq 255",
+      "last_seq": 0,
+      "last_fp": 0,
+      "seq": 255,
+      "fp": 9,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "next number",
+      "last_seq": 17,
+      "last_fp": 171,
+      "seq": 18,
+      "fp": 34,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "repeat",
+      "last_seq": 17,
+      "last_fp": 171,
+      "seq": 17,
+      "fp": 171,
+      "result": "repeat",
+      "old_firmware": "repeat"
+    },
+    {
+      "name": "equal seq, other fp",
+      "last_seq": 17,
+      "last_fp": 171,
+      "seq": 17,
+      "fp": 172,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "older by 1",
+      "last_seq": 18,
+      "last_fp": 34,
+      "seq": 17,
+      "fp": 171,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "newer by 127",
+      "last_seq": 10,
+      "last_fp": 1,
+      "seq": 137,
+      "fp": 2,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "older by 127",
+      "last_seq": 137,
+      "last_fp": 2,
+      "seq": 10,
+      "fp": 1,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "128 apart",
+      "last_seq": 10,
+      "last_fp": 1,
+      "seq": 138,
+      "fp": 2,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "wrap 255 to 1",
+      "last_seq": 255,
+      "last_fp": 5,
+      "seq": 1,
+      "fp": 6,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "wrap 250 to 3",
+      "last_seq": 250,
+      "last_fp": 5,
+      "seq": 3,
+      "fp": 6,
+      "result": "new",
+      "old_firmware": "new"
+    },
+    {
+      "name": "1 is older than 255 after the wrap back",
+      "last_seq": 1,
+      "last_fp": 6,
+      "seq": 255,
+      "fp": 5,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "seq 0 is never a command number",
+      "last_seq": 40,
+      "last_fp": 7,
+      "seq": 0,
+      "fp": 7,
+      "result": "stale",
+      "old_firmware": "new"
+    },
+    {
+      "name": "repeat with the 24-bit fingerprint",
+      "last_seq": 17,
+      "last_fp": 3412651,
+      "seq": 17,
+      "fp": 3412651,
+      "result": "repeat",
+      "old_firmware": "repeat"
+    },
+    {
+      "name": "same byte 38, other bytes 44 and 45",
+      "last_seq": 17,
+      "last_fp": 3412651,
+      "seq": 17,
+      "fp": 5640875,
+      "result": "stale",
+      "old_firmware": "repeat"
+    },
+    {
+      "name": "pair saved by 0.11.x (byte 38 only), the same command again",
+      "last_seq": 17,
+      "last_fp": 171,
+      "seq": 17,
+      "fp": 3412651,
+      "result": "repeat",
+      "old_firmware": "repeat"
+    }
+  ],
+  "sequences": [
+    {
+      "name": "A, B, late A: the replaced command never runs after its replacement",
+      "steps": [
+        {
+          "seq": 5,
+          "fp": 50,
+          "result": "new"
+        },
+        {
+          "seq": 6,
+          "fp": 60,
+          "result": "new"
+        },
+        {
+          "seq": 5,
+          "fp": 50,
+          "result": "stale"
+        },
+        {
+          "seq": 6,
+          "fp": 60,
+          "result": "repeat"
+        }
+      ],
+      "last_seq": 6,
+      "last_fp": 60
+    },
+    {
+      "name": "console in between: a local command leaves the pair alone",
+      "steps": [
+        {
+          "seq": 10,
+          "fp": 100,
+          "result": "new"
+        },
+        {
+          "console": true
+        },
+        {
+          "seq": 10,
+          "fp": 100,
+          "result": "repeat"
+        },
+        {
+          "seq": 11,
+          "fp": 110,
+          "result": "new"
+        }
+      ],
+      "last_seq": 11,
+      "last_fp": 110
+    },
+    {
+      "name": "replaced before it ran: the newer command first, the older one never",
+      "steps": [
+        {
+          "seq": 21,
+          "fp": 1,
+          "result": "new"
+        },
+        {
+          "seq": 23,
+          "fp": 3,
+          "result": "new"
+        },
+        {
+          "seq": 22,
+          "fp": 2,
+          "result": "stale"
+        }
+      ],
+      "last_seq": 23,
+      "last_fp": 3
+    }
+  ],
+  "next_seq": [
+    {
+      "name": "nothing known",
+      "tag_seq": null,
+      "own_seq": 0,
+      "seq": 1
+    },
+    {
+      "name": "tag at 0 (never commanded or unpaired), own 0",
+      "tag_seq": 0,
+      "own_seq": 0,
+      "seq": 1
+    },
+    {
+      "name": "tag only",
+      "tag_seq": 41,
+      "own_seq": 0,
+      "seq": 42
+    },
+    {
+      "name": "own only",
+      "tag_seq": null,
+      "own_seq": 41,
+      "seq": 42
+    },
+    {
+      "name": "own newer (a command still waits)",
+      "tag_seq": 40,
+      "own_seq": 41,
+      "seq": 42
+    },
+    {
+      "name": "tag newer (another device)",
+      "tag_seq": 90,
+      "own_seq": 41,
+      "seq": 91
+    },
+    {
+      "name": "equal",
+      "tag_seq": 41,
+      "own_seq": 41,
+      "seq": 42
+    },
+    {
+      "name": "wrap",
+      "tag_seq": 255,
+      "own_seq": 254,
+      "seq": 1
+    },
+    {
+      "name": "newer across the wrap",
+      "tag_seq": 2,
+      "own_seq": 250,
+      "seq": 3
+    },
+    {
+      "name": "old random number from an old app, more than 127 ahead: the own one counts",
+      "tag_seq": 200,
+      "own_seq": 50,
+      "seq": 51
+    }
+  ],
+  "app": [
+    {
+      "name": "confirmed with CMD_ACK",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          31,
+          42
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "confirmed"
+    },
+    {
+      "name": "confirmed without CMD_ACK (another controller ACKed it, or the tag rebooted)",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 105,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          31,
+          42
+        ],
+        "cmd_ack": false,
+        "newest": true
+      },
+      "result": "confirmed"
+    },
+    {
+      "name": "confirmed by an older report that arrived late",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 102,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          31,
+          42
+        ],
+        "cmd_ack": true,
+        "newest": false
+      },
+      "result": "confirmed"
+    },
+    {
+      "name": "tag on 0.11.x (bytes 44, 45 are 0): confirmed on byte 38",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          0,
+          0
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "confirmed"
+    },
+    {
+      "name": "tag on 0.11.x, same seq and byte 38 from another device: confirmed (1 in 256, the old limit)",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          0,
+          0
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "confirmed"
+    },
+    {
+      "name": "the report it was queued after: nothing",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 100,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          31,
+          42
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "none"
+    },
+    {
+      "name": "still the tag's older command: nothing",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 41,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          6,
+          11
+        ],
+        "cmd_ack": false,
+        "newest": true
+      },
+      "result": "none"
+    },
+    {
+      "name": "same seq, other fp (two devices tied): superseded",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 42,
+        "cmd_fp": 76,
+        "cmd_fp_ext": [
+          31,
+          42
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "superseded"
+    },
+    {
+      "name": "same seq and byte 38, other bytes 44 and 45: superseded",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 42,
+        "cmd_fp": 77,
+        "cmd_fp_ext": [
+          31,
+          43
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "superseded"
+    },
+    {
+      "name": "newer seq from another device: superseded",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 43,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          6,
+          11
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "superseded"
+    },
+    {
+      "name": "newer seq from another device, tag on 0.11.x: superseded",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 43,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          0,
+          0
+        ],
+        "cmd_ack": true,
+        "newest": true
+      },
+      "result": "superseded"
+    },
+    {
+      "name": "newer seq in a report that is not the newest: nothing yet",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 43,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          6,
+          11
+        ],
+        "cmd_ack": true,
+        "newest": false
+      },
+      "result": "none"
+    },
+    {
+      "name": "newer seq across the wrap: superseded",
+      "pending": {
+        "seq": 254,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 2,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          6,
+          11
+        ],
+        "cmd_ack": false,
+        "newest": true
+      },
+      "result": "superseded"
+    },
+    {
+      "name": "far older seq (an old app's random number): nothing",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 200,
+        "cmd_fp": 5,
+        "cmd_fp_ext": [
+          6,
+          11
+        ],
+        "cmd_ack": false,
+        "newest": true
+      },
+      "result": "none"
+    },
+    {
+      "name": "tag shows 0 (unpaired): nothing",
+      "pending": {
+        "seq": 42,
+        "fp": 2760525,
+        "queued_at_n": 100
+      },
+      "report": {
+        "n": 101,
+        "cmd_seq": 0,
+        "cmd_fp": 0,
+        "cmd_fp_ext": [
+          0,
+          0
+        ],
+        "cmd_ack": false,
+        "newest": true
+      },
+      "result": "none"
+    }
+  ],
+  "fingerprints": [
+    {
+      "pt": "32ad040500000000000000000000000000",
+      "fp": 3157417,
+      "byte38": 169,
+      "bytes44_45": [
+        45,
+        48
+      ]
+    },
+    {
+      "pt": "322a01012c013c00000000000000000000",
+      "fp": 11161489,
+      "byte38": 145,
+      "bytes44_45": [
+        79,
+        170
+      ]
+    },
+    {
+      "pt": "320101035802a005000000000000000000",
+      "fp": 12205571,
+      "byte38": 3,
+      "bytes44_45": [
+        62,
+        186
+      ]
+    }
+  ],
+  "superseded": [
+    {
+      "name": "the next report shows another device's newer command",
+      "queued_at_n": 100,
+      "seen": [
+        101
+      ],
+      "n": 101,
+      "requeued": false,
+      "result": "requeue"
+    },
+    {
+      "name": "every report seen, in any order",
+      "queued_at_n": 100,
+      "seen": [
+        103,
+        101,
+        102
+      ],
+      "n": 103,
+      "requeued": false,
+      "result": "requeue"
+    },
+    {
+      "name": "report 102 never seen: its answer may have been lost",
+      "queued_at_n": 100,
+      "seen": [
+        101,
+        103
+      ],
+      "n": 103,
+      "requeued": false,
+      "result": "unknown"
+    },
+    {
+      "name": "nothing seen before the superseding report",
+      "queued_at_n": 100,
+      "seen": [],
+      "n": 102,
+      "requeued": false,
+      "result": "unknown"
+    },
+    {
+      "name": "the superseding report itself need not be in seen",
+      "queued_at_n": 100,
+      "seen": [
+        101,
+        102
+      ],
+      "n": 103,
+      "requeued": false,
+      "result": "requeue"
+    },
+    {
+      "name": "queued again once already, no gap",
+      "queued_at_n": 100,
+      "seen": [
+        101
+      ],
+      "n": 101,
+      "requeued": true,
+      "result": "told"
+    },
+    {
+      "name": "queued again once already, with a gap",
+      "queued_at_n": 100,
+      "seen": [
+        102
+      ],
+      "n": 102,
+      "requeued": true,
+      "result": "unknown"
+    },
+    {
+      "name": "more than 64 counters after queued_at_n",
+      "queued_at_n": 100,
+      "seen": [
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137,
+        138,
+        139,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        149,
+        150,
+        151,
+        152,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        165
+      ],
+      "n": 165,
+      "requeued": false,
+      "result": "unknown"
+    },
+    {
+      "name": "exactly 64 counters after queued_at_n",
+      "queued_at_n": 100,
+      "seen": [
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137,
+        138,
+        139,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        149,
+        150,
+        151,
+        152,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164
+      ],
+      "n": 164,
+      "requeued": false,
+      "result": "requeue"
+    },
+    {
+      "name": "counters seen before the command was queued do not count",
+      "queued_at_n": 100,
+      "seen": [
+        99,
+        100,
+        102
+      ],
+      "n": 102,
+      "requeued": false,
+      "result": "unknown"
+    }
+  ],
+  "old_order": [
+    {
+      "name": "nothing known",
+      "firmware": null,
+      "cmd_seq": 0,
+      "cmd_fp": 0,
+      "result": true
+    },
+    {
+      "name": "report shows a pair with an 8-bit fp: 0.11.x",
+      "firmware": null,
+      "cmd_seq": 42,
+      "cmd_fp": 77,
+      "result": true
+    },
+    {
+      "name": "report shows a 24-bit fp: 0.12.0",
+      "firmware": null,
+      "cmd_seq": 42,
+      "cmd_fp": 2760525,
+      "result": false
+    },
+    {
+      "name": "no command yet, USB says 0.11.4",
+      "firmware": "0.11.4",
+      "cmd_seq": 0,
+      "cmd_fp": 0,
+      "result": true
+    },
+    {
+      "name": "no command yet, USB says 0.12.0",
+      "firmware": "0.12.0",
+      "cmd_seq": 0,
+      "cmd_fp": 0,
+      "result": false
+    },
+    {
+      "name": "no command yet, USB says 1.0",
+      "firmware": "1.0",
+      "cmd_seq": 0,
+      "cmd_fp": 0,
+      "result": false
+    },
+    {
+      "name": "the report wins over a stale USB version (8-bit fp)",
+      "firmware": "0.12.0",
+      "cmd_seq": 42,
+      "cmd_fp": 77,
+      "result": true
+    },
+    {
+      "name": "the report wins over a stale USB version (24-bit fp)",
+      "firmware": "0.11.4",
+      "cmd_seq": 42,
+      "cmd_fp": 2760525,
+      "result": false
+    },
+    {
+      "name": "an unreadable version",
+      "firmware": "dev",
+      "cmd_seq": 0,
+      "cmd_fp": 0,
+      "result": true
+    }
+  ]
+}

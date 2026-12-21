@@ -109,7 +109,7 @@ class Relay:
             if msg[0] == "EVENT" and len(msg) >= 3 and isinstance(msg[2], dict):
                 got.append(msg[2])
             elif not fut.done():
-                fut.set_result(None)
+                fut.set_result(msg[0])  # "EOSE" or "CLOSED"
         elif msg[0] == "EVENT" and len(msg) >= 3 and isinstance(msg[2], dict) and self.on_event:
             try:
                 r = self.on_event(msg[2], self.url)
@@ -197,6 +197,32 @@ class Relay:
                 pass
         return got
 
+    async def query_eose(self, filters: list[dict], timeout: float = 6.0) -> tuple[list[dict], bool]:
+        """As query(), and whether the relay answered with EOSE in time (False: not connected, timeout,
+        CLOSED)."""
+        try:
+            await asyncio.wait_for(self._connected.wait(), timeout)
+        except asyncio.TimeoutError:
+            return [], False
+        sid = "nm-q" + secrets.token_hex(4)
+        got: list = []
+        fut = asyncio.get_running_loop().create_future()
+        self._queries[sid] = (got, fut)
+        ok = False
+        try:
+            await self._ws.send(json.dumps(["REQ", sid, *filters]))
+            ok = await asyncio.wait_for(fut, timeout) != "CLOSED"
+        except Exception:  # noqa: BLE001
+            ok = False
+        finally:
+            self._queries.pop(sid, None)
+            try:
+                if self._ws is not None:
+                    await self._ws.send(json.dumps(["CLOSE", sid]))
+            except Exception:  # noqa: BLE001
+                pass
+        return got, ok
+
     async def subscribe(self, sid: str, filters: list[dict]):
         self.subs[sid] = filters
         if self._ws is not None:
@@ -265,6 +291,19 @@ class RelayPool:
                     seen.add(e.get("id"))
                     out.append(e)
         return out
+
+    async def query_eose(self, filters: list[dict], timeout: float = 6.0) -> tuple[list[dict], bool]:
+        """Events from the connected subscribe relays, and True only when every one of them answered with EOSE (and
+        at least one is connected)."""
+        live = [u for u in self.subscribe_urls if self.relays[u]._connected.is_set()]
+        res = await asyncio.gather(*(self.relays[u].query_eose(filters, timeout) for u in live))
+        seen, out = set(), []
+        for evs, _ in res:
+            for e in evs:
+                if isinstance(e, dict) and e.get("id") not in seen:
+                    seen.add(e.get("id"))
+                    out.append(e)
+        return out, bool(res) and all(ok for _, ok in res)
 
     async def publish_once(self, event: dict, urls: list[str], timeout: float = 15.0) -> dict[str, tuple[bool, str]]:
         """Publish to relays outside the pool over a short-lived connection each, no retry."""

@@ -24,18 +24,11 @@ describe('commands as the app builds them', () => {
     expect(hexOf(buildCommand('NORMAL', 3))).toBe('3203010000000000000000000000000000');
     expect(hexOf(buildCommand('TRACK', 4))).toBe('3204010' + '12c013c00000000000000000000');
   });
-  it('picks a sequence that is not the one the tag last executed', () => {
-    const tag = { cmdSeq: 4, positions: [pos({ cmdSeq: 5 })] };
-    expect(nextSeq(tag)).not.toBe(5);
-    // R6: random, unlike the tag's last executed cmd_seq (all 8 bits, LT3) and this browser's previous command
-    for (let i = 0; i < 200; i++) {
-      const s2 = nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] });
-      expect(s2).toBeGreaterThanOrEqual(1); expect(s2).toBeLessThanOrEqual(255);
-      expect(s2).not.toBe(0x12); expect(s2).not.toBe(0x31);
-    }
-    // only the full value is avoided: 0x21 shares the low four bits with 0x31 and is allowed
-    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] }, () => 0x20)).toBe(0x21);
-    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] }, () => 0x30)).not.toBe(0x31);
+  it('picks the number after the newer of the tag\'s and its own (PROTOCOL.md 3)', () => {
+    expect(nextSeq({ cmdSeq: 4, positions: [pos({ cmdSeq: 5 })] })).toBe(6);
+    expect(nextSeq({ cmdSeq: 0x31, positions: [pos({ cmdSeq: 0x12 })] })).toBe(0x32);
+    expect(nextSeq({ cmdSeq: 0, positions: [pos({ cmdSeq: 255 })] })).toBe(1);
+    expect(nextSeq({ cmdSeq: 0, positions: [] })).toBe(1);
   });
 });
 
@@ -97,6 +90,16 @@ describe('mailbox events (signed mailbox, PROTOCOL.md 4.2)', () => {
     expect(lost.length).toBe(12);
     expect(lost.every((e) => e.tags.some((t) => t[0] === 'route' && t[1] === 'both'))).toBe(true);
     expect(lost.some((e) => e.tags.some((t) => t[0] === 'fb'))).toBe(false);
+  });
+  it('F15: after a near and a routed note for the newest report, untimed entries ask for route both', async () => {
+    const lastAck = { n: 200, at: NOW, live: true, ids: ['e1'], noteAt: NOW + 500, noteForms: ['1', '2'] };
+    const tag = { chain, lastN: 200, positions: [pos()], lastAck };
+    const evs = await mailboxEntries(tag, { kind: 'BEEP', body: hexOf(buildCommand('BEEP', 1)) }, NOW + 3600);
+    const untimed = evs.filter((e) => e.at === null);
+    expect(untimed.length).toBeGreaterThan(0);
+    expect(untimed.every((e) => e.tags.some((t) => t[0] === 'route' && t[1] === 'both'))).toBe(true);
+    const plain = await mailboxEntries({ ...tag, lastAck: { ...lastAck, noteForms: ['1'] } }, { kind: 'BEEP', body: hexOf(buildCommand('BEEP', 1)) }, NOW + 3600);
+    expect(plain.filter((e) => e.at === null).every((e) => e.tags.some((t) => t[0] === 'route' && t[1] === 'flood'))).toBe(true);
   });
   it('a candidate grid gets its own entries, only the latest of one try keeps the fallback', async () => {
     const t0 = 1_800_000_000_000;

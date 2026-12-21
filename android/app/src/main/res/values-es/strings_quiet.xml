@@ -33,6 +33,14 @@
     <string name="notif_not_delivered_sent">Salió, pero el localizador nunca lo confirmó.</string>
     <!-- %1$s es el nombre del localizador -->
     <string name="notif_not_delivered_unheard">No se oyó a %1$s mientras el comando esperaba.</string>
+    <string name="notif_ended_ran_title">%2$s ejecutó %1$s al final</string>
+    <string name="notif_ended_ran_cancelled">Lo cancelaste, pero un puente ya lo había enviado y el localizador lo ejecutó.</string>
+    <string name="notif_ended_ran_replaced">Lo reemplazaste por un comando más nuevo, pero un puente ya lo había enviado y el localizador lo ejecutó.</string>
+    <string name="notif_ended_ran_superseded">El comando de otro dispositivo había llegado antes al localizador, pero el localizador ejecutó este más tarde.</string>
+    <string name="notif_superseded_unknown_title">%1$s para %2$s: no se sabe si se ejecutó</string>
+    <string name="notif_superseded_unknown_text">El comando de otro dispositivo llegó antes al localizador y falta un informe intermedio, así que este pudo ejecutarse. Envíalo de nuevo si todavía lo necesitas.</string>
+    <string name="notif_superseded_text">El comando de otro dispositivo llegó antes al localizador, dos veces seguidas. Envíalo de nuevo si todavía lo necesitas.</string>
+    <string name="notif_ended_ran_expired">La app ya había dejado de esperar, pero el localizador lo ejecutó.</string>
 
     <string name="notif_no_answers_title">Se oye a %1$s, pero no recibe las respuestas</string>
 

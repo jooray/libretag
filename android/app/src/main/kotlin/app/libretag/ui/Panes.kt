@@ -20,6 +20,7 @@ import app.libretag.Reach
 import app.libretag.data.Status
 import app.libretag.data.TagStatus
 import app.libretag.data.Tracker
+import app.libretag.support.TagShop
 
 /** The top app bar of the home screen: "LibreTag", the connection chip and the app menu. */
 @SuppressLint("ViewConstructor")
@@ -156,6 +157,9 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         }, lp(WRAP, WRAP).margins(t = dp(16)))
         addView(ctx.button(ctx.getString(R.string.empty_scan_shared), Btn.TEXT, R.drawable.ic_qr) { onBanner("scan-share") }, lp(WRAP, WRAP).margins(t = dp(12)))
         addView(ctx.button(ctx.getString(R.string.bk_restore_first), Btn.TEXT, R.drawable.ic_download) { onBanner("restore-backup") }, lp(WRAP, WRAP))
+        addView(ctx.button(ctx.getString(R.string.empty_get_tag), Btn.TEXT, R.drawable.ic_open) {
+            ctx.openUrl(TagShop.url(ctx.resources.configuration.locales[0].language))
+        }, lp(WRAP, WRAP))
     }
 
     fun render(tags: List<Tracker>, selected: String?, reach: Reach, now: Long = System.currentTimeMillis()) {

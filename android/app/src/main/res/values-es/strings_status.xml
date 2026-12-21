@@ -55,7 +55,16 @@
     <string name="slip2_out_heard">%1$s · sale cuando vuelva a dar señal</string>
     <string name="slip2_out_first">%1$s · sale con el primer informe</string>
     <string name="slip2_sent">%1$s · enviado %2$s, esperando al localizador</string>
+    <string name="slip2_claimed">%1$s · un puente lo está enviando</string>
     <string name="slip2_confirmed">%1$s · confirmado %2$s</string>
+    <string name="slip2_ran_cancelled">%1$s · ejecutado %2$s. Lo habías cancelado, pero un puente ya lo había enviado.</string>
+    <string name="slip2_ran_replaced">%1$s · ejecutado %2$s. Lo habías reemplazado, pero un puente ya lo había enviado.</string>
+    <string name="slip2_ran_superseded">%1$s · ejecutado %2$s, después del comando de otro dispositivo.</string>
+    <string name="slip2_requeued">%1$s · el comando de otro dispositivo llegó antes al localizador. Enviando el tuyo de nuevo.</string>
+    <string name="slip2_refused">%1$s · no ejecutado. Este localizador no admite el comando (%2$s).</string>
+    <string name="slip2_superseded_unknown">%1$s · no se sabe si se ejecutó. El comando de otro dispositivo llegó antes al localizador y falta un informe intermedio (%2$s).</string>
+    <string name="slip2_superseded">%1$s · no ejecutado. El comando de otro dispositivo llegó antes al localizador (%2$s).</string>
+    <string name="slip2_ran_expired">%1$s · ejecutado %2$s, cuando la app ya había dejado de esperar.</string>
     <string name="slip2_retry">%1$s · sin respuesta, próximo intento ~%2$s</string>
     <string name="slip2_retry_later">%1$s · sin respuesta aún, se reintentará</string>
     <!-- the list row: command and time only, "Beep · ~1:13" -->

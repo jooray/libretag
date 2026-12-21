@@ -38,6 +38,7 @@ export const serializeTag = (t) => ({
   id: t.id, name: t.name, type: t.type, mark: t.mark, k0: t.k0, share: t.share, sharedBy: t.sharedBy ?? null, shares: t.shares ?? [],
   intervalMin: t.intervalMin ?? null, lastN: t.lastN, cmdSeq: t.cmdSeq ?? null,
   pending: t.pending ?? null, lastCommand: t.lastCommand ?? null,
+  ended: t.ended ?? [], endedRan: t.endedRan ?? null, lastExpired: t.lastExpired ?? null,
   modeUntil: t.modeUntil ?? null, modeIntervalS: t.modeIntervalS ?? null,
   updated: t.updated ?? 0, imported: !!t.imported, extra: t.extra ?? {}, zones: t.zones ?? [],
   alarm: t.alarm ?? null, inZone: t.inZone ?? null, leftPlace: t.leftPlace ?? null, leftAt: t.leftAt ?? null,

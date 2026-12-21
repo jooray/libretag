@@ -1,9 +1,15 @@
 # LibreTag formal model and Lean 4 proofs
 
-This directory checks the LT3 wire format (firmware 0.11.2, app 0.17.1) in two ways:
+This directory checks the LT3 protocol in three ways. The Lean proofs and the TLA+ models follow the
+code of 2026-12-19: tag firmware 0.12.0, Android app 0.18.0, web app 0.7.0, Python bridge 0.9.0, Android
+bridge 0.8.0, ZephCore bridge patches up to 0092. The simulator sections
+below describe firmware 0.11.2 and were not revisited.
 
 - `model/` is an executable multi-actor simulator. It runs adversarial scenarios and a fault matrix.
-- `lean/` holds machine-checked proofs about simplified transition functions.
+- `lean/` holds machine-checked proofs about single transition functions, for all values and for
+  traces of any length.
+- `tla/` holds TLA+ models of command delivery, the anchor schedule, the ACK link and the mailbox lock,
+  checked with TLC for small systems with every interleaving. See `tla/README.md`.
 
 ## Limits
 
@@ -11,9 +17,11 @@ This directory checks the LT3 wire format (firmware 0.11.2, app 0.17.1) in two w
   checker. Clients see only what reaches them (reports, ACK notes, their own clock); they never read
   the tag's or a bridge's state. The app's anchor logic is the reference implementation,
   `host/src/libretag/quietmesh.py::AppAnchor`.
-- The Lean proofs are about the functions written in `LibreTag.lean`, not about the C, Kotlin, Python
-  or JavaScript code. The implementations are tied together by their own tests and the shared vectors
-  in `docs/vectors/`.
+- The Lean proofs are about the functions written in `lean/LibreTag/*.lean`, not about the C, Kotlin,
+  Python or JavaScript code. Each function names the code it mirrors and was written by reading it.
+  Where the C core and the Python reference differ, Lean follows C. The implementations are tied
+  together by their own tests and the shared vectors in `docs/vectors/`; the command-order vectors are
+  also run against the proved Lean functions at build time.
 - Not covered: 32-bit counter wrap, large clock drift, and the time between a reboot and the BOOT
   report.
 
@@ -90,60 +98,136 @@ The checker exits with 1 when a scenario fails that is not listed as expected fo
 
 ## Proofs (`lean/`)
 
-No `sorry`, no dependencies beyond Lean core, standard axioms only.
-
-1. **Rolling 24 h IDLE budget** (`stepIdleFlood_preserves_inv`, `runBudgetTrace_preserves_inv`,
-   `runBudgetTrace_windowBound`). For any monotone sequence of wake-up times, every 24 h window holds
-   at most 8 IDLE fallback floods. Event floods and command answers do not count. The counter lives
-   in RAM and restarts at boot (PROTOCOL.md 2.5).
-2. **LT3 schedule soundness** (namespace `LT3`). The app computes its anchor only from the reports it
-   receives (`anchor_delta`, `SCHED_MISMATCH`, `MUST_FLOOD`, `sched_cfg`, copy kind), its own ACKs
-   and its own clock. Traces may drop any copy, ACK or note, use any KEEP_ANCHOR policy, and change
-   the schedule by SET_IDLE or the USB console.
-   - `step_preserves_inv`: every valid step keeps the invariant.
-   - `inv_sound`: under the invariant, a claimed grid is one the tag listens on.
-   - `run_preserves_inv`, `lt3_schedule_sound`: the same over whole traces.
-   - `inv_fresh`, `inv_synced`: starting states.
-   - `first_cheap_exact`: a grid resolved from a hello or routed copy is the tag's anchor.
-   - Counterexamples, each a valid or explicitly invalid trace where the app claims a grid the tag
-     no longer uses:
-     - `apps_as_is_must_flood_counterexample`: without rule 1.
-     - `no_claim_expiry_counterexample`: without rule 2.
-     - `foreign_ack_without_own_ack_counterexample`: another controller re-anchors on a report this
-       app did not ACK. This is outside the guarantee.
-
-   Assumptions (`Step.valid`): the app ACKs only reports it received; a foreign re-anchoring ACK is
-   covered only when the app ACKed the same report and got the bridge's note; a flood the app misses
-   completely comes no earlier than the next report it was told about, and such floods are at least
-   one slot apart.
-3. **Bridge command lifecycle**: `routine_report_never_closes_unsent_group` (P1.1),
-   `failed_tx_preserves_retry` (P1.2), `done_claim_unknown_sender_rejected`,
-   `done_claim_anchor_via_rejected`, `done_claim_nonpeer_unsent_rejected`,
-   `done_claim_unheard_rejected` (P1.3), `direct_overhear_never_cancels_tx` (P1.4).
-4. **Heltec eviction (`MB_CAP = 24`)**: `heltecInsertV2_cap`, `heltecInsertV2_spam_never_evicts_owner`,
-   `heltecInsertV2_timed_never_evicts_untimed_owner`.
-
-5. **The tag's answer to a command** (section 8, firmware 0.11.4, bridges 0.8.3).
-   - `regular_gap_ge_listen`, `regular_gap_ge_interval`: the tag's report timing (the interval runs
-     from wake-up to wake-up, the next wake-up at least the listen window after the report).
-   - `time_rule_skips_a_retry`, `time_rule_skips_a_retry_fixto`: counterexamples to "a report within
-     110 s of the last one is the answer". With Track every 2 min (or 5 min with a 600 s GPS timeout)
-     a regular report comes 62 or 65 s after the one before, so the rule would drop a needed retry.
-     `time_rule_safe_only_if`: it holds only when the interval less the longest search is at least
-     110 s, which the bridge cannot check.
-   - `no_lost_retry`: with the rule the bridges use (wait 8 s for the owner's deletion), a command the
-     tag did not execute is always sent for the next report. `no_second_command`: when the app deleted
-     in time, nothing is sent. `app_offline_sends`: without the app the bridge behaves as before.
-   - `repeat_after_ack_no_report`, `new_command_answered`, `old_rule_extra_report`: the tag's 0.11.4
-     rule. A repeat in the window of a report that carried CMD_ACK makes no extra report and keeps
-     CMD_ACK pending; a new command is always executed and answered; under 0.10.6 alone the repeat
-     made a report (n = 196 on 2026-12-12, n = 491 on 2026-12-15).
+Lean 4 (v4.36.0), no dependencies beyond Lean core. `lean/LibreTag.lean` is the root; the proofs are in
+`lean/LibreTag/*.lean`, one module per topic. No `sorry`, no `native_decide`, and no axiom beyond the
+three standard ones (`propext`, `Classical.choice`, `Quot.sound`): `LibreTag/Axioms.lean` collects the
+axioms of every theorem and definition and fails the build on any other. It also prints the axioms of
+the main theorems into the build log.
 
 Build:
 
 ```sh
 cd formal/lean && lake build
 ```
+
+`LibreTag/CmdOrderVectors.lean` is generated from `docs/vectors/command-order-v1.json` and checks every
+case of that file against the proved functions with `decide`. After a change of the vectors:
+
+```sh
+python3 formal/lean/tools/gen_cmd_order_vectors.py          # write the module again
+python3 formal/lean/tools/gen_cmd_order_vectors.py --check  # exit 1 when the module is out of date
+```
+
+### Budget (`Budget.lean`)
+
+`stepIdleFlood_preserves_inv`, `runBudgetTrace_preserves_inv`, `runBudgetTrace_windowBound`. For any
+monotone sequence of wake-up times, every 24 h window holds at most 8 IDLE fallback floods. Event
+floods and command answers do not count. The counter lives in RAM and restarts at boot (PROTOCOL.md
+2.5).
+
+### Schedule and the previous grid (`Schedule.lean`, namespace `LT3`)
+
+The app computes its anchor only from the reports it receives (`anchor_delta`, `SCHED_MISMATCH`,
+`MUST_FLOOD`, `sched_cfg`, the mode, copy kind), its own ACKs, the bridges' notes and its own clock.
+Traces may drop any copy, ACK or note, use any KEEP_ANCHOR policy, and change the schedule by SET_IDLE
+or the USB console. The tag follows `lt_sched_on_flood_sent`, `lt_sched_on_window_ack` and
+`lt_sched_on_prev_slot`: a flood and a re-anchoring ACK are the same move, and the grid the tag leaves
+stays open for 3 more slots (PROTOCOL.md 2.6, review F14).
+
+- `step_preserves_inv`, `inv_sound`, `run_preserves_inv`, `lt3_schedule_sound`: over any valid trace,
+  a grid the app claims is one the tag listens on. `inv_fresh`, `inv_synced` are the starting states.
+- `first_cheap_exact`: a grid resolved from a hello or routed copy is the tag's anchor.
+- `move_keeps_old_grid`, `report_move_keeps_old_grid`, `old_grid_three_slots`: after any anchor move
+  (flood or ACK) the tag listens on the old grid for exactly 3 more slots.
+- `move_idempotent`: a second ACK of the same report moves nothing.
+- `at_most_two_grids`, `second_move_drops_first_grid`: the tag keeps one previous grid. A second move
+  inside the 3 slots drops the first grid at once. This is the limit of the rule.
+- KEEP_ANCHOR is honoured only with a valid anchor, a matching grid and IDLE mode (`Tag.keeps`); the
+  app asks for it only on an IDLE report (`Step.valid`).
+- Counterexamples: `apps_as_is_must_flood_counterexample` (without rule 1),
+  `no_claim_expiry_counterexample` (without rule 2), `ack_0_11_drops_grid_at_once` (the 0.11.x tag,
+  which dropped the old grid on an ACK), `foreign_ack_without_own_ack_counterexample` (another
+  controller re-anchors on a report this app never saw and no note arrives: the app's grid is good for
+  the next two slots and dead after the third), `foreign_ack_ahead_note` (with the note, the app stops
+  claiming).
+
+Assumptions (`Step.valid`): report numbers grow; the app ACKs only reports it received; another
+controller's re-anchoring ACK of a report the app received is covered when the app ACKed it too; an
+anchor move the app did not see (a missed flood, or another controller's ACK of a report the app
+missed) either comes with the bridge's note or comes no earlier than the next report the app was told
+about, and such moves are at least one slot apart.
+
+### Bridges (`Bridge.lean`, `Mailbox.lean`)
+
+- Lifecycle: `routine_report_never_closes_unsent_group` (P1.1), `failed_tx_preserves_retry` (P1.2, a
+  refused send leaves no trace), `direct_overhear_never_cancels_tx` (P1.4).
+- Done claims (P1.3, review F11): `done_claim_unknown_sender_rejected`,
+  `done_claim_anchor_via_rejected`, `done_claim_without_evidence_rejected`,
+  `done_claim_foreign_report_rejected`, `done_claim_stale_rejected`, and
+  `done_claim_needs_no_own_send`: a bridge that never sent the group closes it on a good claim and
+  drops its timed entries.
+- Claim round with takeover (namespace `Round`, mirror of `lt_bridge_cmd_round_step`):
+  `round_only_winner_sends`, `takeover_send_needs`, `takeover_never_sends_deleted_or_noted`,
+  `takeover_send_age` (a takeover sends at most 40 s after the report and never inside the winner's
+  answer wait plus 4 s), `takeover_after_winner` (the winner's note always has 4 s to arrive).
+- `wait_fits_window`: with the answer wait at most 8 s, every send the round can make reaches the tag
+  inside its 60 s listen window when the hearing delay and the air time together are at most 20 s. The
+  earlier theorem of this name only restated its hypothesis; this one is derived from the round
+  function.
+- Mailbox of the ZephCore node, for every capacity above zero (the builds use 32 and 24):
+  `heltecInsertV2_cap`, `heltecInsertV2_spam_never_evicts_owner`,
+  `heltecInsertV2_timed_never_evicts_untimed_owner`.
+
+### Command order (`CmdOrder.lean`, firmware 0.12.0, apps 0.18.0 / 0.7.0)
+
+`cmdOrder` mirrors `lt_cmd_order`: a command number is new when it is 1 to 127 steps ahead of the last
+executed one in the circle 1..255, a repeat when number and fingerprint match, stale otherwise. `run`
+feeds a tag any list of command copies, in any order, with any repeats.
+
+- `execs_increasing`: the executed commands are strictly increasing in serial order. Each is 1 to 127
+  steps ahead of the one before, and the steps add up without wrapping as long as the whole trace
+  stays inside 127 steps.
+- `no_command_twice`, `executed_never_again`: no command runs twice.
+- `never_older_after_newer`, `behind_never_runs`: a command at or behind the tag's number never runs
+  later, inside the window.
+- `take_idempotent`, `copies_execute_nothing`, `repeat_changes_nothing`, `stale_changes_nothing`:
+  repeats and stale copies change nothing.
+- `next_valid`, `wrap_255_to_1`, `next_is_new`: the wrap from 255 to 1.
+- The limit: `stale_within_window` (an old command is stale while the tag is at most 127 steps past
+  it), `old_looks_new_after_128` and `limit_trace` (after 128 or more newer commands an old entry that
+  still exists looks new and runs). Entries live 26 h, so this needs more than 127 commands to one tag
+  in 26 h.
+- `old_rule_runs_stale_command`, `old_rule_runs_replaced_command`: the 0.11.x rule (any other pair is
+  new) ran a late copy of a replaced command.
+- `fpSame_not_transitive`: the fingerprint comparison of mixed 8-bit and 24-bit values is not
+  transitive.
+- Apps: `nextSeq_valid`, `nextSeq_new_for_tag`, `nextSeq_new_for_own`, `nextSeq_limit` (the number the
+  app picks is new for the tag and for its own pending command); `confirmed_shows_pair`,
+  `confirmed_was_executed` (a confirmation means the tag executed a command with that number and a
+  matching fingerprint); `superseded_is_stale`, `superseded_never_runs` (a command the app ends as
+  superseded can no longer run); `requeue_only_without_gap`.
+
+### The tag's answer to a command (`Answer.lean`)
+
+- `regular_gap_ge_listen`, `regular_gap_ge_interval`, `time_rule_skips_a_retry`,
+  `time_rule_skips_a_retry_fixto`, `time_rule_safe_only_if`: no rule on the gap between two reports
+  can tell the answer from a regular report. With Track every 2 min (or 5 min with a 600 s GPS
+  timeout) a regular report comes 62 or 65 s after the one before.
+- The bridges' answer wait (review F10). `any_known_send_waits`: every known send of the group for
+  another report makes the entry wait, whoever sent it and in whatever form. `restart_waits`,
+  `same_report_no_wait`. `timed_send_then_no_second_command`: after a timed send the app's deletion
+  stops the next entry, which the rule before F10 sent at once. `unknown_send_no_wait`: a bridge that
+  knows of no send does not wait; the tag's order rule then makes the copy a repeat.
+- `no_lost_retry`, `wanted_retry_is_sent`: a command the tag did not execute is withheld only when the
+  owner ended it (replace, cancel, expiry, superseded). `no_second_command`, `app_offline_sends`.
+- The tag (`take`, `report`, `ack`, `console`, mirror of `take_command` and `apply_command`):
+  `take_core` (the pair moves exactly as in `CmdOrder`, so those theorems are about this tag),
+  `runs_iff_new`, `stale_does_nothing`, `new_command_answered`, `unknown_opcode_taken` (0.12.0: taken,
+  acknowledged with the refused bit, nothing run), `repeat_after_ack_no_report`,
+  `cmd_ack_three_reports`, `ack_clears_cmd_ack`, `console_keeps_pair`, `old_rule_extra_report`.
+
+The one assumption (`World.valid`): an app confirms a command only when the tag executed it. Two
+commands with the same number and the same 24-bit fingerprint would break it.
 
 ## Flood-scope ladder (0.11.2)
 
@@ -204,60 +288,57 @@ routed ACKs, evidence, `ladder_delivered` and area change. Invariants: `INV_LADD
 | S40 | `[ch, *]`, daily heartbeats every 24 h + 20 s and every 24 h - 5 min: copy 0 never unscoped the day after an unscoped copy 10, every heartbeat arrives, and with the 10 min slack the unscoped copy 10 goes out every day |
 | S41 | quiet needs two rounds: after a fresh climb, the phone off for one round does not make the ladder quiet and the tag settles on sk once it is back; off for good: quiet exactly after the second round, then no scoped copy 10 |
 
-### Open findings from the model
+### Findings from the model
 
-- `ladder_delivered` clears `rounds` but keeps `from0`. An answer to copy 10 (counted as delivered)
-  in the middle of a climb from level 0 therefore does not stop that climb from counting as an
-  unanswered round when its next flood loses its ACK. Trace (S37 B setting, p = 0.65, seed 0): after two
-  lost ACKs at a proven sk, the climb from level 0 has its copy 10 at sk answered (delivered,
-  rounds 0); the next copy 0 at sk loses its ACK and the wrap counts round 1; the next climb loses its
-  sk ACKs too and the ladder goes quiet, losing the next two reports. In 300 seeded 100 h runs, 58 %
-  go quiet at least once at p = 0.65 (97 % at p = 0.5). With `from0 = false` in `ladder_delivered` the
-  figures drop to 24 % and 82 %, and the no-answer case still goes quiet after two rounds.
+- Fixed: `ladder_delivered` used to clear `rounds` but keep `from0`, so an answer to copy 10
+  in the middle of a climb from level 0 did not stop that climb from counting as an unanswered round.
+  In 300 seeded 100 h runs on a 3-hop link with p = 0.65, 58 % went quiet at least once (97 % at
+  p = 0.5); with `from0 = false` in `ladder_delivered`, as the code now has it, the figures are 24 % and 82 %, and the
+  no-answer case still goes quiet after two rounds.
 - Delivery on a 3-hop link with p = 0.65: final 0.11.2 89 %, after the first review 90 %, 0.11.1 with
   3-hop ACKs 79 %, the first 0.11.2 59 %.
 
-## Proofs about the ladder (`lean/`, sections 5 and 7)
+## Proofs about the ladder (`lean/LibreTag/Ladder.lean`, `LadderOld.lean`, `Watchdog.lean`)
 
-Section 5.1 (0.11.1) proves the step function (`ladderStep`), `ladderReset` and `levelNext`: evidence
-keeps the level, the level stays in range, unscoped only when allowed, a tag without ACKs is at
-`(l + k) mod m` after `k` floods, and with a repeat as evidence (0.11.0) it never leaves its level.
-Section 5.2, `old_ladder_daily_floods_stuck_at_0` (review F1): with floods 24 h or more apart, the
-0.11.1 ladder sends every copy 0 at level 0.
+`LadderOld.lean` (namespace `LibreTag.Legacy`) keeps the ladders of 0.11.0 and 0.11.1 for their
+counterexamples; nothing in it describes current firmware. A tag without ACKs is at `(l + k) mod m`
+after `k` floods, with a repeat as evidence (0.11.0) it never leaves its level, and
+`old_ladder_daily_floods_stuck_at_0` (review F1): with floods 24 h or more apart, the 0.11.1 ladder
+sends every copy 0 at level 0.
 
-Section 5.3 models the final 0.11.2 ladder with the whole state of `lt_ladder_t` (`Lad`: level, probe
+`Ladder.lean` models the current ladder with the whole state of `lt_ladder_t` (`Lad`: level, probe
 clock, `quiet`, `proven`, `miss`, `from0`, `rounds`, `probe`, `back`, probe back-off) and `Lad.flood`,
 the step the tag runs for every flood: probe tick, `levelNext`, copy 0, the link's gating of
 `important` by quiet and LOST, the copy 10 check. The environment chooses the time, whether unscoped is
-allowed, evidence, `important` and LOST freely at every flood.
+allowed, evidence, `important` and LOST freely at every flood. The functions follow the C core
+(`lt_level_next`, `lt_ladder_after_flood`).
 
+- `copy0_never_unscoped`, `copy0_never_unscoped_run`, `copy0_never_unscoped_events`: copy 0 is never
+  unscoped, from any state at all, over any sequence of floods and of the other events (delivered,
+  late evidence, routed ACK, near ACK or area reset, reboot). Unscoped is only ever a copy 10.
 - `levelNext_unproven_keeps`: an unproven climb at a scoped level keeps its level at any time.
 - `flood_noev`, `dist_decreases`, `ladder_reaches_every_level_any_cadence`: without evidence, copy 0
-  visits every scoped level within `m + 1` floods (the number of levels), at any cadence, quiet or
-  not, in any mode (review F1, F12.2).
-- `proven_survives_one_miss`: a proven scoped level survives one unanswered flood: copy 0 at the level,
-  no copy 10, still proven, and the next flood goes there again (review F6.1).
+  visits every scoped level within `m` floods (the number of scoped levels), from any unproven state,
+  at any cadence, quiet or not, in any mode (review F1, F12.2).
+- `proven_survives_one_miss`: a proven scoped level survives one unanswered flood (review F6.1).
 - `probe_fails_back`: when the probe time came, copy 0 probes one level narrower; without an answer
   copy 10 goes at the proven level whatever `important`, quiet or LOST, and the level is proven again
-  with one more failed probe.
-- `probe_answered_adopts`: an answered probe adopts the narrower level and clears the back-off.
-- `evidence_same_level_keeps_clock`: more evidence at the same proven level keeps the probe clock.
+  with one more failed probe (at most 3).
+- `probe_answered_adopts`, `evidence_same_level_keeps_clock`.
+- `step_ok`, `runEv_ok`: the invariant `Lad.Ok` (a probe runs only from a proven level, a proven level is
+  not in a counted climb from level 0, the back-off is at most 3, `back` is 0 outside a probe) holds
+  after every event from the fresh and the booted state.
+- `afterFlood_c_eq_py`: the C core and the Python reference differ in the failed-probe branch (C keeps
+  `from0` and `rounds`; Python clears them). On every state with `Lad.Ok` the two give the
+  same result, so the difference cannot be reached. `afterFlood_c_ne_py_outside` shows a state outside
+  the invariant where they differ.
+- `copy10_unscoped_needs_allowance`, `unscoped_gap`: an unscoped copy 10 goes out only with the
+  allowance free, and two of them are at least 24 h less 10 min apart (`lt_idle_unscoped_ok`). A
+  reboot frees the allowance and is not part of this model.
+- Quiet: `quiet_sticky`, `quiet_copy10_only_unscoped_probe`, `quiet_needs_two_rounds`,
+  `flood_quietOk` (a ladder goes quiet only with two unanswered rounds on record),
+  `delivered_proves_nothing`, `lost_keeps_copy10`.
 
-Section 7 is about the same `Lad.flood`, where `quiet` and `rounds` are part of the state:
-
-- `flood_scoped`, `copy0_never_unscoped_run`: from a scoped state, copy 0 is never unscoped, with or
-  without evidence, at any time (unscoped is only ever a copy 10).
-- `quiet_never_copy0_unscoped`, `quiet_run_never_unscoped`: a quiet ladder never sends copy 0 unscoped,
-  from any state (review F6.3).
-- `quiet_sticky`: without an answer a quiet ladder stays quiet.
-- `quiet_copy10_only_unscoped_probe`: outside LOST a quiet ladder sends no copy 10 except the unscoped
-  one.
-- `quiet_needs_two_rounds`: a ladder that is not quiet and has no unanswered round on record does not
-  go quiet in one flood.
-- `delivered_proves_nothing`: an unattributed answer ends quiet and the round count and changes
-  neither the level, `proven` nor the probe clock.
-- `lost_keeps_copy10`: LOST keeps copy 10 on a quiet ladder.
-
-Lean section 6 proves the phase watchdog across sleep (patch 0077): without clearing `phase_was` on
+`Watchdog.lean` proves the phase watchdog across sleep (patch 0077): without clearing `phase_was` on
 wake-up, two consecutive identical phases separated by a sleep longer than the deadline always trigger
 a false stall; with `wakeReset`, the first tick arms fresh and never stalls within the deadline.

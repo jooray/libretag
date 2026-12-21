@@ -142,6 +142,7 @@ typedef struct {
 	bool cmd_ack;
 	uint8_t cmd_seq;        /* byte 37, full 8 bits */
 	uint8_t cmd_fp;         /* byte 38, lt_command_fp() of the last command taken */
+	uint8_t cmd_fp_ext[2];  /* bytes 44, 45 (0.12.0): bits 8..23 of lt_command_fp24(); 0, 0 = not known */
 	bool low_batt;
 	bool nb_discover;       /* nb[].snr4 is the repeater's SNR of us */
 	uint8_t nb_total;       /* repeaters heard / answering in total */
@@ -166,6 +167,7 @@ typedef struct {
 	uint8_t flood_lvl;      /* byte 42 bits 4-5 */
 	uint8_t hold_cfg;       /* byte 43 bits 0-3 */
 	uint8_t ack_patience;   /* byte 43 bits 4-5 */
+	bool cmd_refused;       /* byte 43 bit 6 (0.12.0): the command in cmd_seq/cmd_fp was taken but not run (unknown opcode) */
 	uint8_t next_in;        /* lt_next_in_encode() */
 	uint8_t energy;         /* lt_energy_encode() */
 	bool has_ble;           /* BLE summary in bytes 28..30 (at most 4 repeaters) */
@@ -533,12 +535,25 @@ typedef struct {
 	uint8_t op;
 	uint8_t args[14];
 	uint8_t fp;  /* set by the open functions: lt_command_fp() of the plaintext */
+	uint8_t fp_ext[2]; /* the same: bits 8..23 of lt_command_fp24() */
 } lt_command_t;
 
 /* SHA-256("LT3-cfp" || pt)[0]: the report echoes it in byte 38 next to cmd_seq */
 uint8_t lt_command_fp(const uint8_t pt[LT_CMD_PT_LEN]);
+/* 0.12.0: SHA-256("LT3-cfp" || pt)[0..2] as h0 | h1 << 8 | h2 << 16; the report carries h1, h2 in bytes 44, 45 */
+uint32_t lt_command_fp24(const uint8_t pt[LT_CMD_PT_LEN]);
+/* Two 24-bit fingerprints name the same command. When either has bits 8..23 all 0 (not known: a report or a
+ * saved pair from firmware up to 0.11.x), only the low byte (cmd_fp, byte 38) is compared. */
+bool lt_cmd_fp_same(uint32_t a, uint32_t b);
 /* the same from the fields */
 uint8_t lt_command_fp_of(const lt_command_t *c);
+
+/* 0.12.0, PROTOCOL.md 3: cmd_seq is a serial number 1..255 (0 = no command yet). Against the last executed
+ * pair: NEW (execute), REPEAT (the same pair: acknowledge again, never execute) or STALE (an older number, or
+ * the same number with another cmd_fp, lt_cmd_fp_same: no execution, no CMD_ACK, no report, pair unchanged).
+ * Vectors: docs/vectors/command-order-v1.json. */
+typedef enum { LT_CMD_NEW = 0, LT_CMD_REPEAT = 1, LT_CMD_STALE = 2 } lt_cmd_order_t;
+lt_cmd_order_t lt_cmd_order(uint8_t last_seq, uint32_t last_fp, uint8_t seq, uint32_t fp); /* fp: 24-bit */
 
 /* k = 0: the window right after report n; k >= 1: check k after it (0.7, u16(k) in the derivation). */
 void lt_command_tag_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t tag[LT_TAG_LEN]);
@@ -811,7 +826,8 @@ static inline bool lt_sched_sync_for(const lt_sched_t *s, uint32_t n)
 /* a flood copy of report n went out at t_flood; has_first: a hello or routed copy of n went out first
  * at t_first in the same wake-up. Copy 10 or 1 of the same report does not move it again. */
 void lt_sched_on_flood_sent(lt_sched_t *s, uint32_t n, int64_t t_flood, bool has_first, int64_t t_first);
-/* an ACK for (n, 0) in the listen window of report n (first transmission t_first) */
+/* an ACK for (n, 0) in the listen window of report n (first transmission t_first). A move keeps the old
+ * grid LT_PREV_GRID_SLOTS slots as a flood does (0.12.0); an ACK of the n a flood moved to changes nothing. */
 void lt_sched_on_window_ack(lt_sched_t *s, uint32_t n, int64_t t_first);
 /* a slot of the previous grid passed (listened or skipped) */
 void lt_sched_on_prev_slot(lt_sched_t *s);

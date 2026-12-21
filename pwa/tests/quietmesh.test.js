@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { b64decode, bytesToHex, hexToBytes } from '../src/lib/bytes.js';
 import * as L from '../src/lib/lt2.js';
 import * as Q from '../src/lib/quietmesh.js';
-import { ackEntries, ackNoteSettles, ackPlan, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, shouldKeepAnchor, siblingAckAllowed, siblingAckPlan, foreignAckNote } from '../src/lib/acks.js';
+import { ackEntries, ackNoteSettles, ackPlan, nearAndRouted, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, shouldKeepAnchor, siblingAckAllowed, siblingAckPlan, foreignAckNote } from '../src/lib/acks.js';
 import { buildCommand, checkSlotEntries } from '../src/lib/mailbox.js';
 import { sendGrids } from '../src/lib/status.js';
 
@@ -146,6 +146,22 @@ describe('ACK entries while the web app is open (SPEC.md 3.2)', () => {
     // a later live attempt for the same report keeps the note; a new report starts over
     expect(recordAck(noted, plan10, ['e11'], NOW).noteAt).toBe(1_800_000_013_000);
     expect(siblingAckAllowed(noted, 301, '00000000', 'both')).toBe(true);
+  });
+  it('F15: near and routed notes for one ACK: commands go both until the next report', () => {
+    const rec = { n: 300, at: NOW, live: true, ids: ['e1'], tries: [] };
+    const near = ackNoteSettles(rec, { created_at: 1_800_000_013, tags: [['y', 'aabbccdd'], ['ack', '1'], ['e', 'e1']] });
+    expect(near.noteForms).toEqual(['1']);
+    expect(nearAndRouted({ lastN: 300, lastAck: near })).toBe(false);
+    // a routed note over 3 repeaters left no path: no escalation
+    const far = ackNoteSettles(near, { created_at: 1_800_000_014, tags: [['y', 'aabbccdd'], ['ack', '2'], ['hops', '3'], ['e', 'e1']] });
+    expect(far.noteForms).toEqual(['1']);
+    const both = ackNoteSettles(near, { created_at: 1_800_000_014, tags: [['y', 'aabbccdd'], ['ack', '2'], ['hops', '1'], ['e', 'e1']] });
+    expect(both.noteForms).toEqual(['1', '2']);
+    expect(both.noteAt).toBe(near.noteAt);
+    expect(nearAndRouted({ lastN: 300, lastAck: both })).toBe(true);
+    // the next report's own link bits decide
+    expect(nearAndRouted({ lastN: 301, lastAck: both })).toBe(false);
+    expect(nearAndRouted({ lastN: 300, lastAck: { ...both, live: false } })).toBe(false);
   });
   it('a routed ACK claim (["a", "1"]) is told apart from a command claim', () => {
     expect(isAckClaim({ tags: [['y', 'aabbccdd'], ['hops', '2'], ['a', '1']] })).toBe(true);

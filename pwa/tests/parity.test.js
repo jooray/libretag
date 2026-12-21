@@ -222,15 +222,64 @@ describe('report interval as a command (SET_IDLE)', () => {
     expect(out.ok).toBe(1);
     expect(t.pending).toMatchObject({ kind: 'INTERVAL', wakeMin: 60, every: 2, checkS: 30 });
     expect(slip(t, statusOf(t, NOW), NOW).text).toMatch(/^Reports every 2 h · waiting/);
-    const fp = L.commandFp(Uint8Array.from(t.pending.body.match(/../g).map((h) => parseInt(h, 16))));
-    // LT3: the same cmd_seq with another cmd_fp is some other command, not this one
-    await app._addReport(t, 2, { ...pos({ n: 2 }), neighbours: [], cmdAck: true, cmdSeq: t.pending.seq, cmdFp: fp ^ 1, nextInS: 7200 }, Date.now());
-    expect(t.pending).not.toBeNull();
-    await app._addReport(t, 3, { ...pos({ n: 3 }), neighbours: [], cmdAck: true, cmdSeq: t.pending.seq, cmdFp: fp, nextInS: 7200,
+    const fpOf = (p) => L.commandFp(Uint8Array.from(p.body.match(/../g).map((h) => parseInt(h, 16))));
+    const first = t.pending.seq;
+    // the same cmd_seq with another cmd_fp is another device's command: this one is queued once more, next number
+    await app._addReport(t, 2, { ...pos({ n: 2 }), neighbours: [], cmdAck: true, cmdSeq: first, cmdFp: fpOf(t.pending) ^ 1, nextInS: 7200 }, Date.now());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.pending).toMatchObject({ kind: 'INTERVAL', wakeMin: 60, every: 2, checkS: 30, requeued: true, seq: first + 1 });
+    expect(slip(t, statusOf(t, NOW), NOW).text).toMatch(/another device/);
+    await app._addReport(t, 3, { ...pos({ n: 3 }), neighbours: [], cmdAck: false, cmdSeq: t.pending.seq, cmdFp: fpOf(t.pending), nextInS: 7200,
       schedIntervalMin: 60, schedReportEvery: 2, checkS: 30 }, Date.now());
     expect(t.pending).toBeNull();
     expect(t.intervalMin).toBe(60);
     expect(t.extra).toMatchObject({ report_every: 2, check_s: 30 });
+  });  it('on a 0.11.x tag a replacement is published only after the relays answered the old command\'s deletions', async () => {
+    for (const [fp, waits] of [[77, true], [0x2a1f4d, false]]) {
+      const app = new App();
+      const order = [];
+      let release;
+      app.publish = (evs) => { order.push('del'); return new Promise((r) => { release = () => { order.push('del done'); r(evs.length); }; }); };
+      app.publishPending = async () => { order.push('pending'); return { ok: 1, events: 1 }; };
+      app.publishAnchors = async () => 0;
+      app.persist = () => {};
+      const t = mk([pos({ n: 1, receivedAt: NOW - 10 * 60_000, nextInS: 3600, cmdSeq: 7, cmdFp: fp })]);
+      app.tags.push(t);
+      app.firstSyncDone.add(t.id);
+      await app.queueCommand(t.id, 'BEEP', 0, 0);
+      t.pending.sent = [{ id: 'a'.repeat(64), n: 2 }];
+      order.length = 0;
+      const q = app.queueCommand(t.id, 'NORMAL', 0, 0);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(order[0]).toBe('del');
+      expect(order.includes('pending')).toBe(!waits);
+      release();
+      await q;
+      if (waits) expect(order.indexOf('del done')).toBeLessThan(order.indexOf('pending'));
+    }
+  });
+  it('a superseded command with a report missing since it was queued is not sent again by itself: "Send again"', async () => {
+    const app = new App();
+    app.publishPending = async () => ({ ok: 1, events: 1 });
+    app.publishAnchors = async () => 0;
+    app.publish = async () => ({});
+    app.persist = () => {};
+    const t = mk([pos({ n: 1, receivedAt: NOW - 10 * 60_000, nextInS: 3600 })]);
+    t.anchor = { a: { n: 1, t0: NOW - 10 * 60_000 }, cands: [], lastN: 1, seen: {}, known: true };
+    app.tags.push(t);
+    app.firstSyncDone.add(t.id);
+    await app.queueCommand(t.id, 'BEEP', 0, 0);
+    const first = t.pending.seq;
+    // report 2 never arrived (it may have carried this command's answer); report 3 shows another device's newer one
+    await app._addReport(t, 3, { ...pos({ n: 3 }), neighbours: [], cmdAck: true, cmdSeq: first + 1, cmdFp: 5, nextInS: 3600 }, Date.now());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.pending).toBeNull();
+    expect(t.lastExpired).toMatchObject({ kind: 'BEEP', why: 'superseded_unknown' });
+    expect(slip(t, statusOf(t, NOW), Date.now()).text).toMatch(/not sure it ran/);
+    const out = await app.sendAgain(t.id);
+    expect(out.ok).toBe(1);
+    expect(t.pending).toMatchObject({ kind: 'BEEP', seq: first + 2 });
+    expect(t.pending.requeued).toBeUndefined();
   });
 });
 

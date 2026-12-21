@@ -168,6 +168,27 @@ object QuietPlan {
     }
 
     /**
+     * A "command sent" note (kind 24244 ["cmd", "1"|"2"], ["e", id], PROTOCOL.md 4.1) for an entry of [p] sealed for
+     * report [n] (-1 unknown), at slot [at] (unix s, null untimed) when the note came at [atMs]. A send for a newer
+     * report than the last one starts a new "sent" (a retry after "not confirmed"); the slot's check k (1-based) comes
+     * from the grid of n when the app has it, else 1. Returns [p] unchanged when it says nothing new.
+     */
+    fun noteSent(p: PendingCommand, anchor: AnchorState, n: Long, at: Long?, atMs: Long): PendingCommand {
+        val newer = n >= 0 && n > (p.sentForN ?: -1L)
+        if (p.sentAt != null && !newer) return p
+        val k = at?.let { s ->
+            anchor.grids.firstOrNull { it.n == n }?.let { g -> g.offsetsS.indexOfFirst { g.t0 / 1000 + it == s } + 1 }
+                ?.takeIf { it > 0 } ?: 1
+        }
+        return p.copy(sentAt = atMs, sentForN = if (n >= 0) n else p.sentForN, sentForCheck = k,
+            notConfirmed = if (newer) false else p.notConfirmed, tries = p.tries + 1)
+    }
+
+    /** The ["cmd", form] of a "command sent" note (PROTOCOL.md 4.1), or null for any other 24244. */
+    fun cmdNote(tags: List<List<String>>): String? =
+        tags.firstOrNull { it.size >= 2 && it[0] == "cmd" }?.get(1)?.takeIf { it == "1" || it == "2" }
+
+    /**
      * A kind 24244 claim for a routed ACK (PROTOCOL.md 4.1, 4.3): it carries ["a", "1"] like the ACK entries. Its `y` is a
      * report copy's x, which the command entries for that report name too, so it must never count as "command sent".
      */
@@ -193,6 +214,14 @@ object QuietPlan {
      * second sighting. Report n + 1 resolves it through anchor_delta. [x] (the note's y, a copy of n) joins its vias.
      * Returns [s] itself when nothing changes.
      */
+    /**
+     * Another controller's "ack sent" note for a report [n] above the newest one the app has: the tag moved its anchor
+     * to a report this app has not seen. No exact schedule until that report or a later one arrives (the report rule
+     * sets [AnchorState.known] again); sends keep using the grids. Returns [s] itself when nothing changes.
+     */
+    fun onForeignAckAhead(s: AnchorState, n: Long): AnchorState =
+        if (n <= s.lastN || !s.known) s else s.copy(known = false)
+
     fun onForeignAck(s: AnchorState, n: Long, x: String?, grid: (Long, Long) -> CheckPlan?): AnchorState {
         val t = s.seen[n]
         if (n != s.lastN || s.a?.n == n || s.cands.any { it.n == n } || t == null) return s
@@ -225,40 +254,109 @@ object QuietPlan {
     // ---------------------------------------------------------------- command hygiene (P12)
 
     /**
-     * R6: a random cmd_seq 1..255 that differs from the tag's newest report's cmd_seq (all 8 bits, LT3) and
-     * from this device's previous command, so a second or restored device never repeats the tag's last
-     * executed number. [rnd] gives 0..254.
+     * PROTOCOL.md 3 (tag 0.12.0): cmd_seq is a serial number 1..255, 0 = no command yet. The newer of two
+     * numbers ((a - b) mod 255 in 1..127 means a is newer); null and 0 are unknown, [a] when equal.
      */
-    fun pickSeq(tagSeq: Int?, prevSeq: Int, rnd: (Int) -> Int): Int {
-        val avoid = setOfNotNull(tagSeq?.and(0xFF), prevSeq.takeIf { it > 0 }?.and(0xFF))
-        repeat(64) {
-            val s = 1 + rnd(255)
-            if (s !in avoid) return s
-        }
-        return (1..255).first { it !in avoid }
+    fun seqNewer(a: Int?, b: Int?): Int? {
+        val x = a?.and(0xFF)?.takeIf { it > 0 }
+        val y = b?.and(0xFF)?.takeIf { it > 0 }
+        if (x == null) return y
+        if (y == null) return x
+        return if (Math.floorMod(x - y, 255) <= 127) x else y
     }
-
-    /** cmd_fp of a pending command's 17 B plaintext (PROTOCOL.md 3), null when its body is not readable. */
-    fun pendingFp(p: PendingCommand): Int? =
-        app.libretag.proto.LibreTag.hexToBytes(p.body)?.takeIf { it.size == app.libretag.proto.LibreTag.CMD_PT_LEN }
-            ?.let { app.libretag.proto.LibreTag.commandFp(it) }
 
     /**
-     * R5 / LT3: report [n] confirms [p] only when its counter is above the newest one when the command was
-     * queued, it is the newest report, its radio time is not older than [p.queuedAt] (with 15 s skew), and
-     * it has CMD_ACK with the command's full 8-bit cmd_seq and the cmd_fp of its plaintext.
+     * The number of a new command: one after the newer of the tag's (its newest report, [tagSeq]) and this
+     * device's last one ([prevSeq]); 255 is followed by 1. A replacement therefore always gets a newer number
+     * than the command it replaces, and a tag on firmware 0.11.x (which runs any pair other than its last)
+     * never sees its own number again. docs/vectors/command-order-v1.json `next_seq`.
      */
-    fun confirms(p: PendingCommand, n: Long, newest: Boolean, cmdAck: Boolean, cmdSeq: Int, cmdFp: Int,
-                 receivedAtMs: Long? = null): Boolean {
-        if (!newest || !cmdAck || (p.seq and 0xFF) != (cmdSeq and 0xFF)) return false
-        if (pendingFp(p) != (cmdFp and 0xFF)) return false
-        if (n <= p.queuedAtN) return false
-        if (receivedAtMs != null && receivedAtMs + 15_000L < p.queuedAt) return false
-        return true
+    fun pickSeq(tagSeq: Int?, prevSeq: Int): Int = (seqNewer(tagSeq, prevSeq) ?: 0) % 255 + 1
+
+    /** The 24-bit cmd_fp of a pending command's 17 B plaintext (PROTOCOL.md 3), null when its body is not readable. */
+    fun pendingFp(p: PendingCommand): Int? =
+        app.libretag.proto.LibreTag.hexToBytes(p.body)?.takeIf { it.size == app.libretag.proto.LibreTag.CMD_PT_LEN }
+            ?.let { app.libretag.proto.LibreTag.commandFp24(it) }
+
+    enum class Decision { CONFIRMED, SUPERSEDED, NONE }
+
+    /**
+     * What report [n] says about pending command [p] (PROTOCOL.md 3, docs/vectors/command-order-v1.json `app`):
+     * CONFIRMED when any report above [p.queuedAtN] (the newest or a late one) shows its (cmd_seq, cmd_fp); the
+     * CMD_ACK flag is not needed (another controller may have ACKed that report, or the tag rebooted).
+     * SUPERSEDED when the newest report above [p.queuedAtN] shows the same or a newer cmd_seq with another pair:
+     * another device's command ran, and a tag from 0.12.0 on will never run this one.
+     */
+    fun decide(p: PendingCommand, n: Long, newest: Boolean, cmdSeq: Int, cmdFp: Int): Decision =
+        pendingFp(p)?.let { decideFp(p.seq, it, p.queuedAtN, n, newest, cmdSeq, cmdFp) } ?: Decision.NONE
+
+    /** [decide] on the numbers: pending ([pSeq], 24-bit [pFp], [queuedAtN]) against report [n]'s ([cmdSeq], [cmdFp]). */
+    fun decideFp(pSeq: Int, pFp: Int, queuedAtN: Long, n: Long, newest: Boolean, cmdSeq: Int, cmdFp: Int): Decision {
+        if (n <= queuedAtN) return Decision.NONE
+        val seq = cmdSeq and 0xFF
+        if (seq == (pSeq and 0xFF) && app.libretag.proto.LibreTag.fpSame(cmdFp, pFp)) return Decision.CONFIRMED
+        if (newest && seq != 0 && Math.floorMod(seq - (pSeq and 0xFF), 255) <= 127) return Decision.SUPERSEDED
+        return Decision.NONE
     }
+
+    /**
+     * May the tag run an older command after a newer one (firmware up to 0.11.x, one remembered pair)?
+     * docs/vectors/command-order-v1.json `old_order`: a report with a command decides by its fingerprint (bits 8..23
+     * all 0: yes); else the firmware read over USB ([firmware], 0.12.0 or later: no); unknown: yes.
+     */
+    fun mayRunOlder(firmware: String?, cmdSeq: Int, cmdFp: Int): Boolean {
+        if (cmdSeq != 0) return (cmdFp ushr 8) and 0xFFFF == 0
+        val v = firmware?.split(".")?.take(2)?.map { it.toIntOrNull() ?: return true }
+        if (v == null || v.size < 2) return true
+        return v[0] == 0 && v[1] < 12
+    }
+
+    fun mayRunOlder(t: Tracker): Boolean = mayRunOlder(t.firmware, t.last?.cmdSeq ?: 0, t.last?.cmdFp ?: 0)
+
+    /** How many report counters after queuedAtN a pending command remembers ([PendingCommand.seenNs]). */
+    const val SEEN_MAX = 64
+
+    /** [p] with report counter [n] added to the counters it saw (above its queuedAtN, at most [SEEN_MAX]). */
+    fun seen(p: PendingCommand, n: Long): PendingCommand =
+        if (n <= p.queuedAtN || n - p.queuedAtN > SEEN_MAX || n in p.seenNs) p else p.copy(seenNs = (p.seenNs + n).sorted())
+
+    enum class SupersededAction { REQUEUE, TOLD, UNKNOWN }
+
+    /**
+     * What to do with a command report [n] superseded (docs/vectors/command-order-v1.json `superseded`): queue it
+     * again by itself only when every counter from [queuedAtN] + 1 to [n] - 1 was seen and it was not queued again
+     * before; then the tag cannot have run it (a report would show its pair). With a gap the answer may have been
+     * lost and the command may have run: UNKNOWN, the owner decides. Queued again once already: TOLD.
+     */
+    fun supersededAction(queuedAtN: Long, seen: Collection<Long>, n: Long, requeued: Boolean): SupersededAction {
+        val have = seen.toHashSet()
+        if (n - queuedAtN > SEEN_MAX || (queuedAtN + 1 until n).any { it !in have }) return SupersededAction.UNKNOWN
+        return if (requeued) SupersededAction.TOLD else SupersededAction.REQUEUE
+    }
+
+    fun confirms(p: PendingCommand, n: Long, cmdSeq: Int, cmdFp: Int): Boolean =
+        decide(p, n, false, cmdSeq, cmdFp) == Decision.CONFIRMED
 
     /** R7: the command's lifetime ran out. */
     fun expired(p: PendingCommand, now: Long): Boolean = p.expiresAt > 0 && now >= p.expiresAt
+
+    /** how long an ended command is remembered: the longest lifetime of a mailbox entry */
+    const val ENDED_KEEP_MS = 48 * 3600_000L
+
+    /** [ended] with command [p] added (why: cancelled, replaced, expired); entries older than 48 h dropped, at most 8. */
+    fun endCommand(ended: List<EndedCommand>, p: PendingCommand?, why: String, now: Long): List<EndedCommand> {
+        val keep = ended.filter { now - it.at < ENDED_KEEP_MS }
+        val fp = p?.let { pendingFp(it) } ?: return keep
+        return (keep + EndedCommand(p.seq and 0xFF, fp, p.kind, p.body, why, now, p.queuedAtN)).takeLast(8)
+    }
+
+    /**
+     * Report [n] with the tag's (cmd_seq, cmd_fp): the ended command it shows as carried out (a report after the one
+     * the command was queued after), or null. The CMD_ACK flag is not needed: the pair is the tag's record of what it
+     * executed last, and the app picked a cmd_seq unlike the tag's when it queued the command.
+     */
+    fun ranAfterEnd(ended: List<EndedCommand>, n: Long, cmdSeq: Int, cmdFp: Int, now: Long): EndedCommand? =
+        ended.firstOrNull { now - it.at < ENDED_KEEP_MS && n > it.queuedAtN && it.seq == (cmdSeq and 0xFF) && app.libretag.proto.LibreTag.fpSame(it.fp, cmdFp) }
 
     // ---------------------------------------------------------------- link and silence (A3, 4.4)
 
@@ -385,25 +483,41 @@ object QuietPlan {
      * An own "ack sent" note applied to [a]: the record after it, and the routed bridge and its `via` as one pair when
      * this note is now the best path evidence for the report (null: leave the pair as it is).
      */
-    data class NoteResult(val ack: AckRec?, val matched: Boolean, val route: Pair<String, String>? = null)
+    data class NoteResult(val ack: AckRec?, val matched: Boolean, val route: Pair<String, String>? = null, val also: String? = null)
 
     /**
      * [a] after an own "ack sent" note (entry [e], at [noteAtMs]) whose ACK carried [hops] path entries ([ackNoteHops],
      * null: malformed, ignored for the path). Only a note that [ackNoteMatches] changes anything. The first sets noteAt
      * and [AckRec.settledBy]; every note for the report keeps the fewest hops (a near ACK from one bridge makes a 3-hop
-     * routed one from another irrelevant). A routed note over 1 or 2 hops that names its `via` and has the fewest hops
-     * so far gives the pair (its author [author], its [via]) for the next copy 11 entries: a bridge is never combined
-     * with another note's via.
+     * routed one from another irrelevant for the link shown). A routed note over 1 or 2 hops that names its `via` and
+     * has the fewest hops among the report's routed notes gives the pair (its author [author], its [via]) for the next
+     * copy 11 entries, also after a near note (F15: the next commands go `both` with that via): a bridge is never
+     * combined with another note's via. Another bridge's routed note naming the same via gives [NoteResult.also]: the
+     * next routed entries name both bridges in `p`.
      */
     fun applyAckNote(a: AckRec?, e: String?, keyN: Long, timedNote: Boolean, noteAtMs: Long, form: String, hops: Int?,
                      via: String?, author: String): NoteResult {
         if (a == null || !ackNoteMatches(a, e, keyN, timedNote)) return NoteResult(a, false)
-        val best = hops != null && (a.noteHops == null || hops < a.noteHops)
         val noteHops = if (hops == null) a.noteHops else minOf(hops, a.noteHops ?: hops)
-        val next = if (a.noteAt == null) a.copy(noteAt = noteAtMs, noteHops = noteHops, settledBy = e?.takeIf { it.isNotEmpty() } ?: a.eventId)
+        val storesPath = form == "2" && hops != null && ackNoteStoresPath(hops) && !via.isNullOrEmpty()
+        val bestRoute = storesPath && (a.routeHops == null || hops!! < a.routeHops)
+        val base = if (a.noteAt == null) a.copy(noteAt = noteAtMs, noteHops = noteHops, settledBy = e?.takeIf { it.isNotEmpty() } ?: a.eventId)
                    else a.copy(noteHops = noteHops)
-        val route = if (form == "2" && best && hops != null && ackNoteStoresPath(hops) && !via.isNullOrEmpty()) author to via else null
-        return NoteResult(next, true, route)
+        val next = if (bestRoute) base.copy(routeHops = hops, routeVia = via) else base
+        val route = if (bestRoute) author to via!! else null
+        val also = if (storesPath && !bestRoute && via == a.routeVia) author else null
+        return NoteResult(next, true, route, also)
+    }
+
+    /**
+     * F15: the tag's newest report got both a near note and a routed note that left a path (two bridges answered it
+     * two ways). The link shown stays NEAR, but the next commands go with route `both` and the routed note's via,
+     * so a missed zero-hop send is followed by a path send or flood. The next report's own link bits end it.
+     */
+    fun nearAndRouted(t: Tracker): Boolean {
+        val p = t.last ?: return false
+        val a = t.lastAck ?: return false
+        return a.n == p.n && !a.timed && a.noteAt != null && a.noteHops == 0 && a.routeVia != null && t.routedVia == a.routeVia
     }
 
     /**

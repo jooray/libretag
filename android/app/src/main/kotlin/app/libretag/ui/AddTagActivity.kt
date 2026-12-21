@@ -29,6 +29,7 @@ import app.libretag.data.Tracker
 import app.libretag.data.Zone
 import app.libretag.support.SupportAsk
 import app.libretag.support.SupportCheckout
+import app.libretag.support.TagShop
 import app.libretag.usb.ConsoleParsers
 import app.libretag.usb.TagOps
 import app.libretag.usb.UsbFind
@@ -251,6 +252,9 @@ class AddTagActivity : AppCompatActivity() {
             addView(button(getString(R.string.empty_scan_shared), Btn.TEXT, R.drawable.ic_qr) {
                 ShareImport.scan(this@AddTagActivity); finish()
             }, lp(WRAP, WRAP).margins(t = dp(8)))
+            addView(button(getString(R.string.empty_get_tag), Btn.TEXT, R.drawable.ic_open) {
+                openUrl(TagShop.url(resources.configuration.locales[0].language))
+            }, lp(WRAP, WRAP))
         })
     }
 

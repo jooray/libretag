@@ -77,13 +77,20 @@ class RelayPool(
      * One-shot REQ on every live subscribe relay: events until EOSE (or [timeoutMs]), then CLOSE;
      * deduplicated by id.
      */
-    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 6_000): List<JsonObject> {
+    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 6_000): List<JsonObject> = queryEose(filters, timeoutMs).first
+
+    /**
+     * As [query], and whether every connected subscribe relay (at least one) answered with EOSE in time with fewer
+     * than [maxEvents] events (PROTOCOL.md 4: a bridge sends no command before its deletions were checked).
+     */
+    suspend fun queryEose(filters: List<JsonObject>, timeoutMs: Long = 6_000, maxEvents: Int = 64): Pair<List<JsonObject>, Boolean> {
         val sid = "nm-q" + java.lang.Long.toHexString(rng.nextLong())
         val res = relays.values.filter { it.subscriber && it.isConnected }.map { r ->
-            scope.async { r.query(sid, filters, timeoutMs) }
+            scope.async { r.query(sid, filters, timeoutMs, maxEvents) }
         }.awaitAll()
         val seen = HashSet<String>()
-        return res.flatten().filter { (it["id"]?.jsonPrimitive?.contentOrNull ?: "").let(seen::add) }
+        val evs = res.flatMap { it.first }.filter { (it["id"]?.jsonPrimitive?.contentOrNull ?: "").let(seen::add) }
+        return evs to (res.isNotEmpty() && res.all { it.second })
     }
 
     /**
@@ -148,7 +155,12 @@ class RelayPool(
         @Volatile private var closed = false
         private var backoff = 2_000L
         private val oks = ConcurrentHashMap<String, CompletableDeferred<Pair<Boolean, String>>>()
-        private val queries = ConcurrentHashMap<String, Pair<MutableList<JsonObject>, CompletableDeferred<Unit>>>()
+        private val queries = ConcurrentHashMap<String, Query>()
+
+        /** A one-shot query: events, at most [max] kept; [done] is true at EOSE, false at CLOSED. */
+        inner class Query(val got: MutableList<JsonObject>, val done: CompletableDeferred<Boolean>, val max: Int) {
+            @Volatile var full = false
+        }
         private var job: Job? = null
 
         fun start() = connect()
@@ -178,7 +190,7 @@ class RelayPool(
             emit()
             oks.values.forEach { it.complete(false to "error: $why") }
             oks.clear()
-            queries.values.forEach { it.second.complete(Unit) }
+            queries.values.forEach { it.done.complete(false) }
             if (closed) return
             Log.w(TAG, "$url: $why, retry in ${backoff / 1000} s")
             job = scope.launch {
@@ -202,19 +214,21 @@ class RelayPool(
             ws?.send(buildJsonArray { add(JsonPrimitive("CLOSE")); add(JsonPrimitive(subId)) }.toString())
         }
 
-        suspend fun query(sid: String, filters: List<JsonObject>, timeoutMs: Long): List<JsonObject> {
-            val socket = ws ?: return emptyList()
+        /** Events until EOSE (or a timeout), and true when EOSE came with fewer than [max] events. */
+        suspend fun query(sid: String, filters: List<JsonObject>, timeoutMs: Long, max: Int = 64): Pair<List<JsonObject>, Boolean> {
+            val socket = ws ?: return emptyList<JsonObject>() to false
             val got = java.util.Collections.synchronizedList(mutableListOf<JsonObject>())
-            val done = CompletableDeferred<Unit>()
-            queries[sid] = got to done
+            val q = Query(got, CompletableDeferred(), max)
+            queries[sid] = q
+            var eose = false
             try {
                 sendReq(sid, filters)
-                withTimeoutOrNull(timeoutMs) { done.await() }
+                eose = withTimeoutOrNull(timeoutMs) { q.done.await() } ?: false
             } finally {
                 queries.remove(sid)
                 socket.send(buildJsonArray { add(JsonPrimitive("CLOSE")); add(JsonPrimitive(sid)) }.toString())
             }
-            return synchronized(got) { got.toList() }
+            return synchronized(got) { got.toList() } to (eose && !q.full)
         }
 
         suspend fun publish(id: String, event: JsonObject): Pair<Boolean, String> {
@@ -248,7 +262,7 @@ class RelayPool(
                     val ev = (msg.getOrNull(2) as? JsonObject) ?: return
                     val q = msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }
                     if (q != null) {
-                        if (q.first.size < 64) q.first.add(ev)
+                        if (q.got.size < q.max) q.got.add(ev) else q.full = true
                         return
                     }
                     val kind = ev["kind"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
@@ -264,9 +278,9 @@ class RelayPool(
                     }
                     scope.launch { onEvent(ev, url) }
                 }
-                "EOSE" -> msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.second?.complete(Unit)
+                "EOSE" -> msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete(true)
                 "CLOSED" -> {
-                    msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.second?.complete(Unit)
+                    msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete(false)
                     Log.i(TAG, "$url: $text")
                 }
                 "NOTICE" -> Log.i(TAG, "$url: $text")

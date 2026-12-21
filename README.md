@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.10.6 (runs on the Wio Tracker L1 and the MeshTracker X1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.16.1, web app 0.5.1 (`pwa/`), Android bridge 0.6.0, Python bridge 0.7.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.18.0, web app 0.7.0 (`pwa/`), Android bridge 0.8.0, Python bridge 0.9.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
@@ -10,9 +10,9 @@ Everything is on the project's GitHub releases page. Battery life has not been m
 
 ### Android app
 
-- Download `libretag-<version>.apk` from the release, or add the repository to [Obtainium](https://github.com/ImranR98/Obtainium) (turn on pre-releases while releases are marked as such). Zapstore (`app.libretag`) is planned.
+- Download `libretag-<version>.apk` from the release, or add the repository to [Obtainium](https://github.com/ImranR98/Obtainium) (turn on pre-releases while releases are marked as such). Or install it from [Zapstore](https://zapstore.dev/apps/app.libretag), which keeps it updated.
 - Check the signing certificate before you install: `apksigner verify --print-certs libretag-<version>.apk` must show SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d`. The same value is in the app's menu. Updates only install over an APK signed with this certificate.
-- To use your own MeshCore node from the phone you need **MeshCore Open with the Local API**. Until the changes are merged upstream (zjs81/meshcore-open pull requests [#619](https://github.com/zjs81/meshcore-open/pull/619), [#628](https://github.com/zjs81/meshcore-open/pull/628), [#670](https://github.com/zjs81/meshcore-open/pull/670)), install the fork build from https://github.com/jooray/meshcore-open/releases/tag/localapi-test-10 (or later; LibreTag 0.13 and the bridges no longer pair with test-9 and older). Without it the app still works over Nostr, through bridges run by others.
+- To use your own MeshCore node from the phone you need **MeshCore Open with the Local API**. Until the changes are merged upstream (zjs81/meshcore-open pull requests [#619](https://github.com/zjs81/meshcore-open/pull/619), [#628](https://github.com/zjs81/meshcore-open/pull/628), [#670](https://github.com/zjs81/meshcore-open/pull/670)), install MeshCore Hub, which is MeshCore Open with these changes, from [Zapstore](https://zapstore.dev/apps/today.cypherpunk.meshcorehub) or [GitHub](https://github.com/jooray/meshcore-open/releases/latest). It installs next to the official app. Without it the app still works over Nostr, through bridges run by others.
 - The Local API itself (the loopback WebSocket MeshCore Open and `meshcored` serve) is defined in [MeshCore Local API](https://github.com/jooray/meshcore-local-api). The app, the Android bridge and the Python bridge use its client libraries.
 
 ### Tracker firmware: Wio Tracker L1 / L1 Pro
@@ -204,3 +204,19 @@ The tracker console (`help` shows everything), Nostr settings:
 Every report is **one packet**: an encrypted report on `#libretag` (near a border possibly also a copy to the neighbouring network). The public report in the firmware was removed: LT2 reports are published by bridges as kind 4243 (`PROTOCOL.md` 4). The tracker wakes on a schedule with a random offset of ±10 %, waits for GPS at most 90 s (indoors in IDLE, when the module hears no satellite at all, every other search ends after 25 s), and listens for 60 s after sending (`listen`). A report goes out first as a zero-hop hello that no repeater forwards. The owner's app confirms it through a bridge or the owner's own node. The tracker floods the report through the repeaters, narrowest region first, only when nobody confirmed it and it moved or was silent too long, or on an event such as a command answer, low battery or a restart. While quiet (home zone, owner nearby, parked) it sends at most a hello and a rare heartbeat, and every wake-up is a check: it listens for a command for 30 s (`check`, 0–180), longer on slower radio presets and for as long as the GPS searches. With `report every <n>` it reports only at every n-th wake-up and only listens at the others, without GPS, which saves battery and mesh traffic while a command still gets through within one interval, by default about an hour. On low battery the app sends the DM to the owner, below 10 % the tracker does it itself (`PROTOCOL.md` 5).
 
 The tracker does not accept DMs: it is controlled from the app (commands go after its report from the app's own radio and through the Nostr mailbox, PROTOCOL.md 4). It sends a DM itself only when the battery is below 10 %; at 25 % the app sends it.
+
+<!-- jooray-links:start -->
+### More from me
+
+**Related projects**
+
+- [meshcore-local-api](https://github.com/jooray/meshcore-local-api): lets several apps on one phone share a MeshCore companion radio; LibreTag uses it to talk through your own node
+- [MeshCore Hub](https://github.com/jooray/meshcore-open/releases/latest): MeshCore Open with the Local API built in, until the change is merged upstream
+- [MeshCore-BitChat](https://github.com/jooray/MeshCore-BitChat): a bridge between Bitchat and MeshCore #mesh on MeshCore firmware
+- [zephcore-bitchat](https://github.com/jooray/zephcore-bitchat): the same Bitchat bridge built on ZephCore
+- [Roadbeacon](https://github.com/jooray/roadbeacon): road-event reporting over Nostr and MeshCore
+
+**Full project showcase:** [LibreTag in my project showcase](https://juraj.bednar.io/showcase/#RF-05), or [all my projects](https://juraj.bednar.io/showcase/).
+
+I write about building things on [my blog](https://juraj.bednar.io/en/blog-en/). I also wrote a cypherpunk novel, [Tamers of Entropy](https://tamersofentropy.net/), and there is a [trailer](https://tamersofentropy.net/#trailer).
+<!-- jooray-links:end -->

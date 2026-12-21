@@ -139,6 +139,8 @@
     <string name="commands">Commando’s</string>
     <string name="snack_confirmed">%1$s bevestigde %2$s</string>
     <string name="slip_cancel">Commando annuleren</string>
+    <string name="slip_send_again">Opnieuw versturen</string>
+    <string name="slip_send_again_gone">Dit commando kan niet meer opnieuw worden verstuurd. Kies het met de knoppen hierboven.</string>
     <string name="note_view_only">Met je gedeeld door %1$s · alleen bekijken. Commando’s staan uit.</string>
     <string name="lost_dialog_title">Verloren-modus aanzetten voor %1$s?</string>
     <string name="lost_dialog_text">Meldingen elke 10 min gedurende 24 u. Kost ongeveer een derde van de batterij.</string>
@@ -186,6 +188,7 @@
     <string name="home_list_order">%1$s · eerst alarmen, dan op leeftijd</string>
     <string name="fit_all">Alles tonen</string>
     <string name="fit">Passend</string>
+    <string name="zoom_in">Inzoomen</string>
     <string name="hide_map">Kaart verbergen</string>
     <string name="show_map">Kaart tonen</string>
     <string name="all_tags">Alle trackers</string>
@@ -193,6 +196,7 @@
     <string name="empty_title">Sluit een tracker met een USB-C-kabel op deze telefoon aan om hem te koppelen.</string>
     <string name="empty_sub">Bij het koppelen wordt de tracker aan deze telefoon vastgezet. Er gaat niets via een account of server.</string>
     <string name="empty_scan_shared">Heeft iemand een tracker met je gedeeld? Scan de code</string>
+    <string name="empty_get_tag">Nog geen tracker? Bekijk waar je er een krijgt</string>
     <string name="banner_offline">Offline. Opgeslagen meldingen worden getoond, de leeftijd loopt door.</string>
     <string name="banner_nostr">Alleen Nostr. MeshCore Open is niet verbonden, dus meldingen komen via bruggen binnen.</string>
     <string name="banner_no_repeaters">Download de repeaterkaart om gebieden zonder GPS te schatten.</string>

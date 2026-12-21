@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
     private var trailFitKey: String? = null
     private var trailFocusN: Long? = null
     private var trailFitAll = false
+    private var trailZoomIn = false
     private var allFitted = false
 
     private lateinit var root: FrameLayout
@@ -227,7 +228,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
         allMap = null; allOverlay = null; trailMap = null; trailOverlay = null; repsChip = null
         homeBar = null; list = null; fab = null; head = null; pager = null; bodies = null; homeSheet = null
         root.removeAllViews()
-        trailFitKey = null; trailFocusN = null; trailFitAll = false
+        trailFitKey = null; trailFocusN = null; trailFitAll = false; trailZoomIn = false
         allFitted = false
     }
 
@@ -391,6 +392,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
             setOnCheckedChangeListener { _, c -> showReps = c; isChipIconVisible = !c; o.bubble = -1; updateTrail() }
         }
         m.topStart.addView(repsChip)
+        m.bottomEnd.addView(button(getString(R.string.zoom_in), Btn.ON_MAP, R.drawable.ic_zoom) { trailZoomIn = true; updateTrail() }, lp(WRAP, WRAP).margins(l = dp(8)))
         m.bottomEnd.addView(button(getString(R.string.fit), Btn.ON_MAP, R.drawable.ic_fit) { trailFitAll = true; updateTrail() }, lp(WRAP, WRAP).margins(l = dp(8)))
         if (allTagsButton) m.bottomEnd.addView(button(getString(R.string.all_tags), Btn.ON_MAP, R.drawable.ic_map) { closeDetail() }, lp(WRAP, WRAP).margins(l = dp(8)))
         trailMap = m; trailOverlay = o
@@ -585,6 +587,12 @@ class MainActivity : AppCompatActivity(), DetailHost {
                 val all = pts.map { Triple(it.lat, it.lon, if (it.n == sp?.n) (it.areaM95 ?: 120.0) else (it.areaM68 ?: 120.0)) } +
                     listOfNotNull(o.lastGps?.let { Triple(it.first.latitude, it.first.longitude, 120.0) })
                 if (all.isNotEmpty()) m.fit(all, 16.0, animate = true)
+            }
+            trailZoomIn -> {
+                // "Zoom in": the report picked in the timeline, close up
+                trailZoomIn = false
+                trailFitKey = key; trailFocusN = sp?.n
+                if (focus.isNotEmpty()) m.fit(focus, FOCUS_ZOOM, animate = true)
             }
             trailFitKey != key -> {
                 // a tag was opened (or another day picked): go to where it is
@@ -824,9 +832,13 @@ class MainActivity : AppCompatActivity(), DetailHost {
             .show()
     }
 
+    override fun sendAgain(t: Tracker) {
+        if (!app.sendAgain(t.id)) root.snack(getString(R.string.slip_send_again_gone))
+    }
+
     override fun supportStrip(t: Tracker, s: TagStatus): View? {
         val lc = t.lastCommand ?: return null
-        if (t.pending != null || System.currentTimeMillis() - lc.confirmedAt > TagText.SLIP_KEEP_MS) return null
+        if (t.pending != null || lc.ended != null || lc.superseded || lc.refused || System.currentTimeMillis() - lc.confirmedAt > TagText.SLIP_KEEP_MS) return null
         val busy = tags().any { Status.of(it).blocksSupport }
         val key = "cmd:${t.id}:${lc.seq}:${lc.confirmedAt}"
         if (!SupportAsk.consider(this, key, busy)) return null

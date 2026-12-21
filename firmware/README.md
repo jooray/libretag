@@ -25,6 +25,42 @@ firmware/tools/zephcore.sh export
 
 We split the commits in the clone by topic (radio, GPS, USB, tracker role), so that rebase conflicts are resolved in small pieces.
 
+## Release matrix
+
+Every release ships all of these, built from a clean tree (`-p always`) in `firmware/zephcore/`. An incremental build is fine while developing, but a release image must come from a pristine build: a build directory can carry configuration that no file in the repository has. The version printed by `version` comes from `zephcore/src/lt_version.h`, which `tools/zephcore.sh` generates from `VERSION`; regenerate it before building.
+
+| Image | Build dir | Board | `EXTRA_CONF_FILE` | Release asset |
+|---|---|---|---|---|
+| Tracker, Wio Tracker L1 | `build-tracker` | `wio_tracker_l1` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-wio_tracker_l1.uf2`, `-dfu.zip` |
+| Tracker, MeshTracker X1 | `build-x1` | `meshtracker_x1` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-meshtracker_x1.uf2`, `-dfu.zip` |
+| Tracker, Heltec V3 (no GPS) | `build-esp-tracker` | `heltec_wifi_lora32_v3/esp32s3/procpu` | `boards/common/tracker.conf` | `libretag-tracker-<fw>-heltec_wifi_lora32_v3.bin` |
+| Bridge node, Heltec V3 | `build-esp-bridge-v3` | `heltec_wifi_lora32_v3/esp32s3/procpu` | `boards/common/nostr_bridge.conf` | `libretag-bridge-<app>-heltec_wifi_lora32_v3.bin` |
+| Bridge node, Heltec V4.3 | `build-esp-bridge-v43` | `heltec_wifi_lora32_v43/esp32s3/procpu` | `boards/common/nostr_bridge.conf` | `libretag-bridge-<app>-heltec_wifi_lora32_v43.bin` |
+
+```sh
+cd firmware/zephcore && source ../.venv/bin/activate && export ZEPHYR_SDK_INSTALL_DIR=$HOME/zephyr-sdk-1.0.1
+west build -p always -b wio_tracker_l1 zephcore -d build-tracker -- -DEXTRA_CONF_FILE="boards/common/tracker.conf"
+# the same for the other rows; the .uf2/.hex/.bin are in <dir>/zephyr/
+uv run --project ../../host python ../../host/tools/dfu.py pack build-tracker/zephyr/zephyr.hex -o ../../dist/libretag-tracker-wio_tracker_l1-dfu.zip
+uv run --project ../../host python ../../host/tools/dfu.py pack build-x1/zephyr/zephyr.hex -o ../../dist/libretag-tracker-meshtracker_x1-dfu.zip
+```
+
+Copy the tracker images to `dist/libretag-tracker-<board>.{uf2,bin}` and the DFU zips as above **before** building the Android release: Gradle bundles them into the app (Service, Update firmware). The ESP32-S3 builds need the Espressif toolchain from the Zephyr SDK and `west blobs fetch hal_espressif` (section "ESP32-S3 without GPS" below). Size limits: the nRF52840 application area ends where the Adafruit bootloader starts (the linker fails if an image does not fit); on the Heltec bridge, free DRAM is the tight resource, so read the `dram0_0_seg` line of the build output and keep a few KB free.
+
+## 0.12.0: commands run in order, an unknown command is answered
+
+- Commands run only in `cmd_seq` order (PROTOCOL.md 3). A newer `cmd_seq` executes, the same pair is a repeat (acknowledged again), anything else is stale: not executed, no CMD_ACK, no report, the pair unchanged. The pair keeps 24 fingerprint bits; reports carry bits 8 to 23 in bytes 44 and 45. The console `track` no longer writes `cmd_seq` 0 over the pair (patch 0086).
+- When an ACK in the listen window moves the anchor, the previous grid keeps listening for its next 3 slots, as after a flood, so a second controller that missed the report can still reach the tag (patch 0088, PROTOCOL.md 2.6).
+- An unknown opcode is taken, acknowledged and marked with CMD_REFUSED (report byte 43 bit 6) instead of being ignored (patch 0090). Bridges stop sending it.
+- MeshTracker X1: the LR20xx radio goes to sleep when a reception is cancelled; before, the X1 stayed in receive between reports (patch 0084).
+- Update the apps before the tags: a 0.12.0 tag refuses a command number an app older than 0.18.0 picks about half of the time.
+- Bridge node (patches 0085, 0087, 0089, 0091, 0092, 0093): mailbox lock by lead time in `lt_bridge_core`, deletions checked with the relays before every command, the newest entry of a key wins, the claim round with proof and the runner-up takeover, and the "command sent" note once the radio sent the frame. AES tables in ROM and no GNSS driver in the bridge build give back about 10 KB of DRAM. The mbedTLS heap is 80 KB without PSRAM (Heltec V3, 9356 B of DRAM stay free) and 96 KB with it (V4.3), set in `zephcore/Kconfig` (patch 0093); before, the V3's 80 KB lived only in one build directory's state.
+
+## 0.11.3 and 0.11.4
+
+- 0.11.3: copy 10 waits for a free channel (listen-before-talk keeps the window open for up to 30 tries); an unscoped copy 10 that never went on air does not use up the daily allowance (patch 0082).
+- 0.11.4: a repeated command in the window of a report that already acknowledged it sends no new report (patch 0083).
+
 ## 0.11.2: a ladder that remembers what worked, routed ACKs over 3 repeaters
 
 - Scope ladder (PROTOCOL 2.7): a level that got an ACK or a command is proven and survives one unanswered flood without copy 10. After 24 h it probes one level narrower; a failed probe sends copy 10 at the proven level and doubles the wait (48 h, 96 h, up to 7 days). Evidence at a level that is already proven keeps the probe clock, so the probes at 24 h, 48 h, 96 h and 7 days fire. Two climbs in a row from the narrowest level that go round unanswered make the ladder quiet (`LT_QUIET_ROUNDS` 2; leaving level 0 starts one): no copy 10 except in LOST. Unscoped is only ever copy 10 (never copy 0 while the list has more than one level), at most once in 24 h minus 10 min (`LT_UNSCOPED_GAP_S`); a one-level list is not gated, and after it the ladder goes back round. Time no longer resets the ladder (the 0.11.1 reset 24 h after widening stopped a 24 h heartbeat from ever reaching the third of four levels). An answer that cannot be attributed to copy 0 (copy 10 was on air, or it may answer copy 11) counts as delivered: it ends quiet and clears the miss but proves no level, so a late ACK does not prove copy 10's level. Only `lvl` is saved; after a clean boot the unscoped allowance is free, after a reset loop it counts as spent.

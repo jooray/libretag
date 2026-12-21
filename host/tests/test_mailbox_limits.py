@@ -943,7 +943,7 @@ def test_lost_claim_on_copy0_does_not_replay_on_copy10():
     peer_pk = secp.pubkey(peer_sk).hex()
 
     async def go():
-        br = make(claim=True, claim_wait_s=0.05)
+        br = make(claim=True, claim_wait_s=0.05, cmd_takeover_s=0.3)
         br.lt2.peers.add(peer_pk)
         await br.start()
         t_start = int(br.clock_ref["t"])
@@ -959,9 +959,12 @@ def test_lost_claim_on_copy0_does_not_replay_on_copy10():
         rival = sign_event(peer_sk, now, lt2.NOSTR_CLAIM_KIND,
                            [["y", p0[:4].hex()], ["hops", "0"]], "")
         await br.on_relay_event(rival.to_dict(), "wss://b")
-        # This bridge hears copy 0 over 2 hops -> loses claim
+        # This bridge hears copy 0 over 2 hops -> loses claim; the winner's "command sent" note follows
         await br.on_datagram(heard(p0, 2))
         await asyncio.sleep(0.08)
+        note = sign_event(peer_sk, now, lt2.NOSTR_CLAIM_KIND,
+                          [["y", p0[:4].hex()], ["cmd", "1"], ["e", entry.id]], "")
+        await br.on_relay_event(note.to_dict(), "wss://b")
         await br.drain()
         assert br.stats.c["lt_cmd_lost_claim"] == 1
         # Copy 10 of the same report arrives 8 s later -> must NOT transmit!
@@ -1024,3 +1027,151 @@ def test_without_deletion_the_next_report_gets_the_command():
 def test_first_send_of_a_group_does_not_wait():
     br = _answer_run(deleted=False)
     assert br.stats.c["lt_cmd_answer_wait"] == 1  # only the entry for n + 1 waited
+
+
+# ---------------------------------------------------------------- F10, F11: every send of a group counts; done claims
+
+
+def _timed_then_answer(deleted):
+    """F10: a timed command of group G went out at its slot for report n; report n + 1 (the answer) waits
+    answer_wait_s for the owner's deletion like after an untimed send."""
+    from test_lt2bridge import deletion
+    p_n, p_n1 = report(1100), report(1101)
+
+    async def go():
+        br = make(timed_claim_lead_s=0.05, answer_wait_s=0.3)
+        await br.start()
+        await br.on_datagram(heard(p_n, 3))
+        await br.drain()
+        now = int(br.clock_ref["t"])
+        evs = group_setup(br, now, p_n, [p_n1[:4]], n_checks=1)
+        for ev in evs:
+            await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.clock_ref["t"] = now + 900 - 0.05  # the slot: the timed command goes out
+        br.lt2.timed_tick(br.clock_ref["t"])
+        await br.drain()
+        br.clock_ref["t"] = now + 960
+        await br.on_datagram(heard(p_n1, 3))
+        if deleted:
+            await asyncio.sleep(0.1)  # inside the wait, after the claim round
+            await br.on_relay_event(deletion(owner_sk(p_n1[:4]), [evs[-1].id], created_at=now).to_dict(), "wss://a")
+        await br.drain()
+        await br.stop()
+        return br
+
+    return run(go())
+
+
+def test_timed_send_makes_the_next_report_wait_and_a_deletion_stops_it():
+    br = _timed_then_answer(deleted=True)
+    assert [d.payload for d in br.radio.sent] == [command(900)]
+    assert br.stats.c["lt_cmd_answer_wait"] == 1 and br.stats.c["lt_cmd_answered_skip"] == 1
+
+
+def test_timed_send_then_next_report_without_deletion_still_sends_after_the_wait():
+    br = _timed_then_answer(deleted=False)
+    assert [d.payload for d in br.radio.sent] == [command(900), command(950)]
+    assert br.stats.c["lt_cmd_answer_wait"] == 1
+
+
+def _restart_run(created_before_start, deleted):
+    """F10: after a start the bridge does not know whether it sent a group before; an entry made before the
+    start waits as if the group had gone out, an entry made while it runs does not."""
+    from test_lt2bridge import deletion
+    p_n = report(1110)
+
+    async def go():
+        br = make(answer_wait_s=0.3)
+        await br.start()
+        now = int(br.clock_ref["t"])
+        created = now - 600 if created_before_start else now
+        ev = sign_event(owner_sk(p_n[:4]), created, 4244, plain_tags([p_n[:4]], G, created_at=created),
+                        base64.b64encode(command(1110)).decode())
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.clock_ref["t"] = now + 5
+        await br.on_datagram(heard(p_n, 0))
+        if deleted:
+            await asyncio.sleep(0.1)
+            await br.on_relay_event(deletion(owner_sk(p_n[:4]), [ev.id], created_at=now).to_dict(), "wss://a")
+        await br.drain()
+        await br.stop()
+        return br
+
+    return run(go())
+
+
+def test_entry_made_before_a_restart_waits_once_and_a_deletion_stops_it():
+    br = _restart_run(created_before_start=True, deleted=True)
+    assert br.radio.sent == [] and br.stats.c["lt_cmd_answer_wait"] == 1
+    br = _restart_run(created_before_start=True, deleted=False)
+    assert [d.payload for d in br.radio.sent] == [command(1110)] and br.stats.c["lt_cmd_answer_wait"] == 1
+    br = _restart_run(created_before_start=False, deleted=False)
+    assert [d.payload for d in br.radio.sent] == [command(1110)] and br.stats.c["lt_cmd_answer_wait"] == 0
+
+
+def test_another_bridges_fallback_note_makes_the_next_report_wait():
+    """F10: a "command sent" note of either form (here "2", the fallback flood) says the group's Pc went on air."""
+    from test_lt2bridge import deletion
+    p_n, p_n1 = report(1120), report(1121)
+    peer_sk = k(711)
+
+    async def go():
+        br = make(answer_wait_s=0.3)
+        br.lt2.peers.add(secp.pubkey(peer_sk).hex())
+        await br.start()
+        now = int(br.clock_ref["t"])
+        evs = []
+        for p, c in ((p_n, 1120), (p_n1, 1121)):
+            ev = sign_event(owner_sk(p[:4]), now, 4244, plain_tags([p[:4]], G, created_at=now),
+                            base64.b64encode(command(c)).decode())
+            evs.append(ev)
+            await br.on_relay_event(ev.to_dict(), "wss://a")
+        note = sign_event(peer_sk, now, lt2.NOSTR_CLAIM_KIND,
+                          [["y", p_n[:4].hex()], ["cmd", "2"], ["e", evs[0].id], ["g", G]], "")
+        await br.on_relay_event(note.to_dict(), "wss://b")
+        br.clock_ref["t"] = now + 70
+        await br.on_datagram(heard(p_n1, 0))
+        await asyncio.sleep(0.1)
+        await br.on_relay_event(deletion(owner_sk(p_n1[:4]), [evs[1].id], created_at=now).to_dict(), "wss://a")
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert br.radio.sent == [] and br.stats.c["lt_cmd_answered_skip"] == 1
+
+
+def test_done_claim_from_an_announced_bridge_closes_a_group_this_bridge_never_sent():
+    """F11: two bridges, only the other one sent; both heard n + 1. The other's done claim closes the group here
+    too, on this bridge's own hearing of n + 1, without a send of its own."""
+    p_n, p_n1 = report(1130), report(1131)
+    other_sk = k(712)
+
+    async def go(heard_answer):
+        br = make(timed_claim_lead_s=0.05)
+        br.lt2.announced[secp.pubkey(other_sk).hex()] = T0 + 7 * 86400
+        await br.start()
+        await br.on_datagram(heard(p_n, 3))
+        await br.drain()
+        now = int(br.clock_ref["t"])
+        for ev in group_setup(br, now, p_n, [p_n1[:4]], n_checks=3):
+            await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.lt2.peers.clear()
+        br.clock_ref["t"] = now + 950
+        if heard_answer:
+            await br.on_datagram(heard(p_n1, 3))
+            await br.drain()
+        done = sign_event(other_sk, now + 950, lt2.NOSTR_CLAIM_KIND, [["g", G], ["done", p_n1[:4].hex()]], "")
+        await br.on_relay_event(done.to_dict(), "wss://b")
+        for i in (2, 3):
+            br.clock_ref["t"] = now + 900 * i - 0.05
+            br.lt2.timed_tick(br.clock_ref["t"])
+            await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go(True))
+    assert br.ledger.group_done(G) and br.stats.c["lt_group_closed_by_claim"] == 1
+    assert [d.payload for d in br.radio.sent] == [command(950)]  # only the plain entry for n + 1, no timed one
+    br = run(go(False))  # no evidence of n + 1 here: the claim alone closes nothing
+    assert not br.ledger.group_done(G) and br.stats.c["lt_group_done_claim_ignored"] == 1

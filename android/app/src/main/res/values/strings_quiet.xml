@@ -34,6 +34,14 @@
     <!-- %1$s is the tag's name -->
     <string name="notif_no_answers_title">%1$s is heard but does not get the answers</string>
     <string name="notif_not_delivered_unheard">%1$s was not heard while the command waited.</string>
+    <string name="notif_ended_ran_title">%1$s reached %2$s after all</string>
+    <string name="notif_ended_ran_cancelled">You cancelled it, but a bridge had already sent it, and the tag carried it out.</string>
+    <string name="notif_ended_ran_replaced">You replaced it with a newer command, but a bridge had already sent it, and the tag carried it out.</string>
+    <string name="notif_ended_ran_superseded">Another device\'s command had reached the tag first, but the tag carried this one out later.</string>
+    <string name="notif_superseded_unknown_title">%1$s on %2$s: not sure it ran</string>
+    <string name="notif_superseded_unknown_text">Another device\'s command reached the tag first, and a report in between is missing, so this one may have run. Send it again if you still need it.</string>
+    <string name="notif_superseded_text">Another device\'s command reached the tag first, twice. Send it again if you still need it.</string>
+    <string name="notif_ended_ran_expired">The app had stopped waiting for it, but the tag carried it out.</string>
 
     <!-- Diagnosis rows and cards. %1$s is a time such as "18:40" or "yesterday 18:40" -->
     <string name="dg_row_bridge_offline">The bridge that hears it is offline since %1$s</string>

@@ -94,6 +94,9 @@ class BridgeRuntime(
             override fun subscribe(subId: String, filters: List<JsonObject>) { if (forOthers) relays.subscribe(subId, filters) }
             override val publishUrls get() = if (forOthers) relays.publishUrls else emptyList()
             override suspend fun query(filters: List<JsonObject>) = if (forOthers) relays.query(filters) else emptyList()
+            // own entries only: they and their deletions come from this app, not from relays
+            override suspend fun queryEose(filters: List<JsonObject>, maxEvents: Int) =
+                if (forOthers) relays.queryEose(filters, 6_000, maxEvents) else emptyList<JsonObject>() to true
             override suspend fun publishOnce(event: JsonObject, urls: List<String>) = if (forOthers) relays.publishOnce(event, urls) else true
         }
         // Stable bridge key (PROTOCOL.md 4.1): claims, receipts, announcements. Kept out of backups.

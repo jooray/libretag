@@ -9,6 +9,8 @@ import { b64encode, bytesToHex } from './bytes.js';
 import { CHECK_OFF, Command, EPOCH_REPORTS, J_ON_AIR, Mode, NOSTR_COMMAND_KIND, epoch, mailboxSk, reportTag, sealCommand } from './lt2.js';
 import { CHECK_S_DEFAULT, checkSOf, lastPos, sendGrids } from './status.js';
 import { commandSlots, pairFallback, sealSlotCommand, slotCommandTag, slotKey, slotSendAt } from './quietmesh.js';
+import { nextSeq as seqAfter } from './cmdorder.js';
+import { nearAndRouted } from './acks.js';
 
 /** untimed entries reach at least 10 counters ahead (R34) */
 export const MAILBOX_AHEAD = 10;
@@ -73,17 +75,12 @@ export function buildCommand(kind, seq, arg = 0, durationMin = 0, opts = {}) {
 }
 
 /**
- * R6: a random 1..255 that differs from the tag's newest report's cmd_seq (all 8 bits, LT3) and from this
- * browser's previous command, so a second or restored device never repeats the tag's last executed number.
+ * PROTOCOL.md 3: one after the newer of the tag's cmd_seq in its newest report and this browser's last command, so
+ * the tag (0.12.0) runs it, a replacement is always newer than what it replaces, and a tag on 0.11.x (which runs any
+ * pair other than its last) never sees its own number again.
  */
-export function nextSeq(tag, rnd = () => crypto.getRandomValues(new Uint8Array(1))[0]) {
-  const avoid = new Set([lastPos(tag)?.cmdSeq, tag.cmdSeq].filter((x) => x != null).map((x) => x & 0xff));
-  for (let i = 0; i < 64; i++) {
-    const s = 1 + (rnd() % 255);
-    if (!avoid.has(s)) return s;
-  }
-  for (let s = 1; s < 256; s++) if (!avoid.has(s)) return s;
-  return 1;
+export function nextSeq(tag) {
+  return seqAfter(lastPos(tag)?.cmdSeq, tag.cmdSeq);
 }
 
 /** ["g", 16 lowercase hex]: one random group id per command, on every entry of it (bridges stop a group once one entry went out). */
@@ -162,7 +159,7 @@ export async function mailboxEntries(tag, pending, nowS = Math.floor(Date.now() 
     if (!keyFor(chain, n)) continue;
     const pc = await sealCommand(chain.cmd(epoch(n)), n, pt);
     const ys = ysOf(chain, n);
-    const route = pending.kind === 'LOST' || pending.kind === 'TRACK' ? 'both' : 'flood';
+    const route = pending.kind === 'LOST' || pending.kind === 'TRACK' || nearAndRouted(tag) ? 'both' : 'flood';
     out.push({ n, at: null, ys, tags: [['v', '3'], ...ys.map((y) => ['y', y]), ['route', route], ...g, exp], content: b64encode(pc) });
   }
   const timed = await checkSlotEntries(tag, pt, nowS, g, pending.kind, untilS);

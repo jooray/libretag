@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Fri, 18 Dec 2026 12:12:13 +0100
+Subject: [PATCH] LibreTag 0.11.5: LR20xx puts the chip to sleep when reception
+ is cancelled (X1 stayed in Rx between reports)
+
+---
+ .../drivers/lora/lr20xx/lr20xx_lora.c         | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
+index 6c7f76b..09ab3c6 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
+@@ -2360,6 +2360,25 @@ static int lr20xx_lora_recv_async(const struct device *dev,
+ 		data->async_rx_cb = NULL;
+ 		data->async_rx_user_data = NULL;
+ 		data->in_rx_mode = false;
++		/* Stop the receiver and put the chip to sleep, as sx126x does on
++		 * cancel. Clearing the callback alone left the LR2021 in continuous
++		 * Rx (5.7 mA by DS, more with boost) whenever the caller meant
++		 * "radio off": a MeshTracker X1 in Idle emptied its 1100 mAh in
++		 * about three days. Warm sleep with retention (~0.6 uA) keeps the
++		 * modem config and the PRAM image; the HAL wakes the chip with an
++		 * NSS pulse before the next command (lr20xx_start_rx, a transmit,
++		 * a CAD), all of which begin from standby. */
++		if (data->configured && !data->tx_active) {
++			void *ctx = &data->hal_ctx;
++			lr20xx_system_sleep_cfg_t sleep_cfg = {
++				.is_clk_32k_enabled       = false,
++				.is_ram_retention_enabled = true,
++			};
++
++			lr20xx_system_set_standby_mode(ctx,
++						       LR20XX_SYSTEM_STANDBY_MODE_RC);
++			lr20xx_system_set_sleep_mode(ctx, &sleep_cfg, 0);
++		}
+ 		k_mutex_unlock(&data->spi_mutex);
+ 		return 0;
+ 	}

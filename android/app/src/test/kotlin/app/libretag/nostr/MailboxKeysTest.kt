@@ -94,6 +94,36 @@ class MailboxKeysTest {
     }
 
     @Test
+    fun timedEntriesOfTheCurrentGridSurviveANewerReport() {
+        // the anchor is report 960 (grid signed by 960, or 962 after a KEEP_ANCHOR hello); report 968 comes in
+        val a = MailboxKeys(null)
+        a.add(MailboxKey("h", 1, "u967", 5_000, n = 967), 1_000)
+        a.add(MailboxKey("h", 1, "u968", 5_000, n = 968), 1_000)
+        a.add(MailboxKey("h", 1, "g960", 5_000, n = 960, at = 4_000), 1_000)
+        a.add(MailboxKey("h", 1, "g962", 5_000, n = 962, at = 4_100), 1_000)
+        a.add(MailboxKey("h", 1, "g950", 5_000, n = 950, at = 4_200), 1_000) // a grid the app no longer holds
+        val gone = a.obsolete("h", 1, 968, setOf(960L, 962L))
+        assertEquals(setOf("u967", "g950"), gone.map { it.id }.toSet())
+        // the anchor moves to 968: the old grid's entries go too
+        assertEquals(setOf("u968", "g960", "g962"), a.obsolete("h", 1, 969, setOf(968L)).map { it.id }.toSet())
+    }
+
+    @Test
+    fun anEntryARelayTookIsNotPublishedAgain() {
+        val a = MailboxKeys(null)
+        a.add(MailboxKey("h", 1, "e1", 5_000, ys = listOf("aa", "bb")), 1_000)
+        assertTrue(!a.isOut("h", 1, listOf("aa", "bb"), 1_000)) // no relay took it yet
+        a.markOut("e1")
+        assertTrue(a.isOut("h", 1, listOf("aa", "bb"), 1_000))
+        assertTrue(a.isOut("h", 1, listOf("bb"), 1_000))
+        assertTrue(!a.isOut("h", 1, listOf("aa", "cc"), 1_000))
+        assertTrue(!a.isOut("h", 2, listOf("aa"), 1_000))           // another command
+        assertTrue(!a.isOut("h", 1, listOf("aa"), 4_950))           // expires within a minute: publish again
+        a.cancel("h", 1)
+        assertTrue(!a.isOut("h", 1, listOf("aa"), 1_000))           // deleted: not out any more
+    }
+
+    @Test
     fun keyForReturnsCounterAndSkipsCancelled() {
         val f = tmp.root.resolve("mailbox_keys.json")
         val a = MailboxKeys(f)

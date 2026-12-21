@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 19 Dec 2026 05:25:46 +0100
+Subject: [PATCH] LibreTag bridge: no takeover inside the winner's answer wait;
+ "command sent" notes kept per entry, also before the entry
+
+- The runner-up of a command claim round decides only LT_CMD_TAKEOVER_MS after the answer wait when it knows a
+  send of the entry's group for another report (lt_bridge_cmd_round_step answer_wait_ms, LT_CMD_STEP_WAIT).
+- "command sent" notes go into lt_note_ring (8 notes, 120 s) by entry id; a note counts whenever it came, so an
+  entry that arrives after another bridge sent it, or a note that came before the own round, means sent.
+---
+ zephcore/app/BridgeMesh.cpp | 51 +++++++++++++++++++++++++++----------
+ zephcore/app/BridgeMesh.h   |  8 ++++--
+ 2 files changed, 44 insertions(+), 15 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 038bc4c..fe2f075 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -81,6 +81,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	memset(&_done, 0, sizeof(_done));
+ 	memset(_acktx, 0, sizeof(_acktx));
+ 	memset(_claims, 0, sizeof(_claims));
++	memset(&_cmd_notes, 0, sizeof(_cmd_notes));
+ 	memset(_heardp, 0, sizeof(_heardp));
+ 	_heardp_pos = 0;
+ 	memset(_cmdtx, 0, sizeof(_cmdtx));
+@@ -860,6 +861,13 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		return -1;
+ 	}
+ 
++	if (!go && !e.has_at && cmdNoted(e)) {
++		/* another bridge already put this entry on air (its note came before our round or before the entry) */
++		bridge_diag("LT cmd y=%02x%02x%02x%02x noted", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++		e.sent = true;
++		return -1;
++	}
++
+ 	if (!go && !e.has_at) {
+ 		/* the claim round: a claim with the proof that this bridge heard P, LT_CMD_CLAIM_WAIT_MS, then cmdTick.
+ 		 * Timed entries have no secret to prove hearing with (only peers would count) and go without one. */
+@@ -1204,7 +1212,11 @@ void BridgeMesh::handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at
+ 	c.flags = flags;
+ 	c.up_ms = (uint32_t)k_uptime_get();
+ 	_claim_pos = (_claim_pos + 1) % CLAIM_CAP;
+-	if (flags & CLAIM_F_CMD_NOTE) onCmdNote(c, cmd_fb);
++	if (flags & CLAIM_F_CMD_NOTE) {
++		/* kept by entry also when the entry is not here yet: a late entry is then not sent again */
++		lt_note_ring_add(&_cmd_notes, e8, y, c.c.id, (flags & CLAIM_F_KNOWN) != 0, cmd_fb, c.up_ms);
++		onCmdNote(c, cmd_fb);
++	}
+ }
+ 
+ void BridgeMesh::publishAckClaim(const uint8_t y[4], uint8_t hops)
+@@ -1562,18 +1574,22 @@ BridgeMesh::CmdTx *BridgeMesh::cmdOf(const MailboxEntry &e)
+ 	return nullptr;
+ }
+ 
+-bool BridgeMesh::cmdNoted(const CmdTx &q, const MailboxEntry &e) const
++bool BridgeMesh::cmdNoted(const MailboxEntry &e) const
+ {
+-	/* a "command sent" note (either form) for this entry since the round began (1 s of slack, as lt2svc.py) */
++	/* a counting "command sent" note (either form) for this entry, whenever it came: before our round, or before
++	 * the entry reached this node. The entry is for one report, so it went on air (lt2svc.py _cmd_noted) */
++	return lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, -1, (uint32_t)k_uptime_get()) != nullptr;
++}
++
++void BridgeMesh::applyCmdNotes(MailboxEntry &e)
++{
++	/* an entry that arrives after another bridge's note for it: the group knows the send (F10), and a "1" note
++	 * answers its report for this key */
+ 	uint32_t up = (uint32_t)k_uptime_get();
+-	uint32_t since = up - (uint32_t)q.round_ms;
+-	for (size_t i = 0; i < CLAIM_CAP; i++) {
+-		const HeardClaim &c = _claims[i];
+-		if (!(c.flags & CLAIM_F_CMD_NOTE) || memcmp(c.e8, e.ev_id, 8) != 0) continue;
+-		uint32_t age = up - c.up_ms;
+-		if (age <= since + 1000u && age <= 30000u && noteCounts(e, c)) return true;
+-	}
+-	return false;
++	const lt_cmd_note_t *n = lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, -1, up);
++	if (!n) return;
++	if (e.has_group) addSendRef(e.group, n->y, nowUnix(), false);
++	if (lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, 0, up)) e.sent = true;
+ }
+ 
+ size_t BridgeMesh::cmdPlace(const CmdTx &q, const MailboxEntry &e) const
+@@ -1702,7 +1718,7 @@ void BridgeMesh::cmdTick(int64_t up)
+ 		}
+ 		if (q.state == CMDTX_ROUND) {
+ 			size_t place = cmdPlace(q, *e);
+-			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_ROUND, place, false, true, 0);
++			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_ROUND, place, false, true, 0, 0);
+ 			if (s == LT_CMD_STEP_TAKEOVER) {
+ 				q.state = CMDTX_TAKEOVER;
+ 				q.due_ms = up + LT_CMD_TAKEOVER_MS;
+@@ -1716,7 +1732,15 @@ void BridgeMesh::cmdTick(int64_t up)
+ 		} else if (q.state == CMDTX_TAKEOVER) {
+ 			const PathLock *lk = findLock(q.lock_x);
+ 			uint32_t age = lk ? (uint32_t)up - lk->heard_ms : UINT32_MAX;
+-			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_TAKEOVER, 1, cmdNoted(q, *e), true, age);
++			/* a known send of the group: the winner may be in its answer wait, no takeover before
++			 * LT_CMD_TAKEOVER_MS after it (PROTOCOL.md 4.3) */
++			uint32_t aw = (!q.aw_done && lk && groupSentBefore(*e, *lk)) ? LT_ANSWER_WAIT_MS : 0;
++			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_TAKEOVER, 1, cmdNoted(*e), true, age, aw);
++			if (s == LT_CMD_STEP_WAIT) {
++				q.aw_done = true;
++				q.due_ms = up + (int64_t)(aw + LT_CMD_TAKEOVER_MS - age);
++				continue;
++			}
+ 			if (s == LT_CMD_STEP_SEND) {
+ 				bridge_diag("LT cmd y=%02x%02x%02x%02x takeover", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
+ 				cmdGo(q, *e, up);
+@@ -2015,6 +2039,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		lt_del_ring_add(&_del_ring, slot->ev_id, slot->author_pk, now);
+ 	}
+ 	*slot = e;
++	if (!e.is_ack && !e.has_at) applyCmdNotes(*slot);
+ 	/* a command waits for its deletion check with the relays (PROTOCOL.md 4, "Cancelling") */
+ 	if (!e.is_ack && e.payload_len == LT_CMD_P_LEN) askDeletions(*slot);
+ 	else slot->del_state = DEL_CHECKED;
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 5640f38..93f2df5 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -247,6 +247,8 @@ class BridgeMesh : public Dispatcher {
+ #endif
+ 	HeardClaim _claims[CLAIM_CAP];
+ 	size_t _claim_pos;
++	/* "command sent" notes by entry, kept LT_NOTE_KEEP_MS also for entries not held yet (lt_note_ring) */
++	lt_note_ring_t _cmd_notes;
+ 
+ 	/* Report packets P (61 B) that locked a key, newest last: the proof of this bridge's command claims and the
+ 	 * check of rival proofs on arrival (PROTOCOL.md 4.1) */
+@@ -267,6 +269,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t state;
+ 		bool fallback;    /* a 0xFF6C fallback flood (note "2"), else the entry's own send (note "1") */
+ 		bool arm_fb;      /* QUEUED: arm the fallback once on air */
++		bool aw_done;     /* TAKEOVER: the wait for the winner's answer wait is over (PROTOCOL.md 4.3) */
+ 		bool fb_scoped;
+ 		bool cancelled;   /* the entry went away while the packet was being sent */
+ 		uint8_t mb_idx;   /* its _mb[] slot (checked against ev8) */
+@@ -276,7 +279,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t pkt_sig[8];
+ 		char fb_scope[BRIDGE_REGION_NAME_LEN];
+ 		int64_t due_ms;   /* ROUND / TAKEOVER / WAIT: when the wait ends; QUEUED: when it is given up */
+-		int64_t round_ms; /* when the claim round began (notes since then count) */
++		int64_t round_ms; /* when the claim round began */
+ 		Packet *pkt;
+ 	};
+ 	static constexpr size_t CMDTX_CAP = 4;
+@@ -351,7 +354,8 @@ class BridgeMesh : public Dispatcher {
+ 	MailboxEntry *cmdEntry(const CmdTx &q);
+ 	CmdTx *cmdOf(const MailboxEntry &e);
+ 	CmdTx *cmdAlloc();
+-	bool cmdNoted(const CmdTx &q, const MailboxEntry &e) const;
++	bool cmdNoted(const MailboxEntry &e) const;
++	void applyCmdNotes(MailboxEntry &e);
+ 	size_t cmdPlace(const CmdTx &q, const MailboxEntry &e) const;
+ 	void cmdSettle(CmdTx &q, MailboxEntry *e, bool answered);
+ 	void cmdGo(CmdTx &q, MailboxEntry &e, int64_t up);

@@ -441,6 +441,44 @@ def test_fallback_off_with_fb_0_and_after_zero_hop_only_with_both():
     assert run(go("flood", 1, False)) == [0xFF4C]
 
 
+@pytest.mark.parametrize("how", ["deletion", "relay_copy"])
+def test_deletion_or_relay_copy_of_the_answer_cancels_the_fallback(how):
+    """F5: the owner's deletion (the app saw the answer), or a kind 4243 copy of the answer from a relay, ends an
+    armed fallback as a radio hearing of the answer does."""
+    from test_lt2bridge import deletion
+    p, pc = report(405), command(405)
+    # made while the bridge runs (an entry made before its start waits answer_wait_s: F10)
+    ev = mailbox_event(pc, [p[:4]], "flood", binding=True, extra=[["g", G]], created_at=T0)
+    answer = report(406, 0)
+    nxt = mailbox_event(command(406), [answer[:4]], "flood", binding=True, extra=[["g", G]], created_at=T0)
+
+    async def go():
+        br = make()
+        br.cfg.libretag.fallback_after_s = 3.0  # wide margins: the test runs on wall-clock time
+        await br.start()
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        await br.on_relay_event(nxt.to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 1))
+        for _ in range(100):  # the path send went out, the fallback waits
+            if br.radio.sent:
+                break
+            await asyncio.sleep(0.01)
+        if how == "deletion":
+            await br.on_relay_event(deletion(owner_sk(p[:4]), [ev.id]).to_dict(), "wss://a")
+        else:
+            rep = sign_event(k(77), int(br.clock_ref["t"]), lt2.NOSTR_REPORT_KIND, [["y", answer[:4].hex()]],
+                             base64.b64encode(answer).decode())
+            await br.on_relay_event(rep.to_dict(), "wss://a")
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [d.data_type for d in br.radio.sent] == [0xFF4C]
+    assert br.stats.c["lt_fallback_cancelled"] == 1 and br.stats.c["lt_fallback_sent"] == 0
+
+
 def test_answer_along_the_path_cancels_the_fallback_and_closes_the_group():
     """Item 17: a slot send along the path; the answer comes back DIRECT with an empty path (copy 11 of n + 1,
     a y of the group's next untimed entry): no fallback flood, the group is done."""

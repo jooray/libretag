@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -233,6 +234,64 @@ class Lt2TimedTest {
         g.b.hear(p, direct0)
         advanceUntilIdle()
         assertEquals(0, g.m.sent.size)
+    }
+
+    @Test
+    fun afterStartACommandWaitsForItsDeletionsFromTheRelays() = runTest {
+        // PROTOCOL.md 4, "Cancelling": the 48 h load at start did not finish (a relay timed out), so each entry is
+        // checked on its own; a deletion made while the bridge was down is found, and without EOSE nothing goes out
+        for (case in listOf("none", "deleted", "no_eose")) {
+            val g = rig()
+            g.r.eose = false
+            g.b.subscriptions() // starts the 48 h load, which fails
+            runCurrent()
+            val ev = command(g.nowS())
+            g.r.eose = case != "no_eose"
+            if (case == "deleted") g.r.deletions += deletion(listOf(ev.id), g.nowS()).toJson()
+            g.b.onRelayEvent(ev.toJson())
+            advanceTimeBy(1000)
+            g.b.hear(p, direct0)
+            advanceUntilIdle()
+            assertEquals(case, if (case == "none") 1 else 0, g.m.sent.size)
+            assertTrue(case, g.r.eoseQueries.any { f -> f["#e"]?.jsonArray?.map { it.jsonPrimitive.content } == listOf(ev.id) })
+        }
+    }
+
+    @Test
+    fun withThe48hOfDeletionsReadNoPerEntryQuery() = runTest {
+        val g = rig()
+        g.b.subscriptions()
+        runCurrent()
+        g.b.onRelayEvent(command(g.nowS()).toJson())
+        advanceTimeBy(1000)
+        g.b.hear(p, direct0)
+        advanceUntilIdle()
+        assertEquals(1, g.m.sent.size)
+        assertTrue(g.r.eoseQueries.none { it.containsKey("#e") })
+    }
+
+    @Test
+    fun deletionMemoryOverflowTurnsThePerEntryCheckOn() = runTest {
+        val m = FakeMesh(pathCaps)
+        val r = FakeRelays()
+        val clock = { t0 + testScheduler.currentTime }
+        m.clock = clock
+        val b = Bridge(this, m, r, BridgeConfig(mailboxCap = 3).noAnchorLead(), emptyList(), clock = clock, random = Random(7),
+            newKey = keySource())
+        b.subscriptions()
+        runCurrent()
+        val nowS = clock() / 1000
+        val ev = command(nowS)
+        r.deletions += deletion(listOf(ev.id), nowS).toJson()
+        b.onRelayEvent(ev.toJson())
+        for (i in 0 until 5) // junk deletions of events nobody holds, under anyone's key
+            b.onRelayEvent(NostrEvent.sign(testKey(600 + i), nowS, Lt2.KIND_DELETION,
+                listOf(listOf("e", "%064x".format(i)), listOf("k", "4244")), "").toJson())
+        advanceTimeBy(1000)
+        b.hear(p, direct0)
+        advanceUntilIdle()
+        assertEquals(0, m.sent.size)
+        assertEquals(1L, b.status()["counters"]!!.jsonObject["lt_deletions_overflow"]?.jsonPrimitive?.longOrNull)
     }
 
     @Test

@@ -4,6 +4,7 @@
 
 #include "../lt_core.h"
 #include "lt2_vectors.h"
+#include "cmd_order_vectors.h"
 
 static int fails;
 #define CHECK(cond, ...)                                                                           \
@@ -630,6 +631,43 @@ static void test_wifi_zone(void)
 	}
 }
 
+/* 0.12.0: command order (docs/vectors/command-order-v1.json), the tag's rule of main_tracker.cpp take_command */
+static void test_cmd_order(void)
+{
+	for (size_t i = 0; i < sizeof(V_ORDER) / sizeof(V_ORDER[0]); i++) {
+		const struct vord *v = &V_ORDER[i];
+		CHECK(lt_cmd_order(v->last_seq, v->last_fp, v->seq, v->fp) == v->result, "order: %s", v->name);
+	}
+	for (size_t i = 0; i < sizeof(V_ORDER_SEQ) / sizeof(V_ORDER_SEQ[0]); i++) {
+		const struct vordseq *s = &V_ORDER_SEQ[i];
+		uint8_t last = 0;
+		uint32_t lfp = 0;
+		for (uint8_t j = 0; j < s->n; j++) {
+			const struct vordstep *st = &s->steps[j];
+			if (st->console) {
+				continue; /* a local command executes without touching the pair */
+			}
+			lt_cmd_order_t o = lt_cmd_order(last, lfp, st->seq, st->fp);
+			CHECK(o == st->result, "order sequence %s step %u", s->name, j);
+			if (o == LT_CMD_NEW) {
+				last = st->seq;
+				lfp = st->fp;
+			}
+		}
+		CHECK(last == s->last_seq && lfp == s->last_fp, "order sequence %s: last pair", s->name);
+	}
+	for (size_t i = 0; i < sizeof(V_FP) / sizeof(V_FP[0]); i++) {
+		lt_command_t c;
+		uint8_t pt[17];
+		memcpy(pt, V_FP[i].pt, 17);
+		CHECK(lt_command_fp24(pt) == V_FP[i].fp && lt_command_fp(pt) == (uint8_t)V_FP[i].fp, "fp24 %zu", i);
+		c.seq = pt[1];
+		c.op = pt[2];
+		memcpy(c.args, pt + 3, 14);
+		CHECK(lt_command_fp_of(&c) == (uint8_t)V_FP[i].fp, "fp_of %zu", i);
+	}
+}
+
 int main(void)
 {
 	lt_keys_t k;
@@ -657,6 +695,16 @@ int main(void)
 		uint8_t pt[LT_REPORT_PT_LEN], p[LT_REPORT_P_LEN_STEALTH], tag[4], pkt[LT_REPORT_PACKET_LEN];
 		lt_report_encode(&r, pt);
 		CHECK(memcmp(pt, v->pt, 46) == 0, "report %zu plaintext", i);
+		{
+			/* 0.12.0: cmd_refused is byte 43 bit 6 and touches nothing else */
+			lt_report_t rr = r;
+			uint8_t pr[LT_REPORT_PT_LEN];
+
+			rr.cmd_refused = true;
+			lt_report_encode(&rr, pr);
+			CHECK(pr[43] == (pt[43] | 0x40) && !memcmp(pr, pt, 43) && !memcmp(pr + 44, pt + 44, 2),
+			      "report %zu cmd_refused bit", i);
+		}
 		lt_report_tag(ke.view, v->n, v->j, tag);
 		CHECK(memcmp(tag, v->tag, 4) == 0, "report %zu tag", i);
 		CHECK(lt_seal_report(ke.view, v->pk, v->n, v->j, &r, false, p) == 61 && memcmp(p, v->p, 61) == 0,
@@ -780,6 +828,7 @@ int main(void)
 	test_080_bcon(&k);
 	test_095_bcon_wake(&k);
 	test_wifi_zone();
+	test_cmd_order();
 	printf("%s (%zu report vectors, %zu command vectors)\n", fails ? "FAILED" : "OK", nr, nc);
 	return fails ? 1 : 0;
 }

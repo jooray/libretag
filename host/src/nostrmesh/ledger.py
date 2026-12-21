@@ -201,7 +201,10 @@ class ReportPath:
 
 
 class Ledger:
+    DELETION_KEEP_S = 50 * 3600  # a deletion is remembered as long as its entry can live (48 h), then dropped
+
     def __init__(self, path: str | Path = ":memory:"):
+        self.cancel_evicted = 0  # deletions dropped by the cap since start (a flood of deletions, PROTOCOL.md 4)
         if str(path) != ":memory:":
             Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
             path = Path(path).expanduser()
@@ -491,6 +494,7 @@ class Ledger:
             if over > 0:
                 self._db.execute("DELETE FROM cancelled WHERE rowid IN (SELECT rowid FROM cancelled "
                                  "ORDER BY at LIMIT ?)", (over,))
+                self.cancel_evicted += over
             if not rows:
                 result = "unknown"
             elif any(r[1] is not None for r in rows):
@@ -503,6 +507,10 @@ class Ledger:
 
     def mailbox_size(self) -> int:
         return self._x("SELECT COUNT(*) FROM mailbox")[0]
+
+    def answered(self, y: str) -> bool:
+        """Was tag `y` already answered (see answer())?"""
+        return self._x("SELECT 1 FROM answered WHERE y=?", (y,)) is not None
 
     def answer(self, y: str, now: float) -> bool:
         """Claim tag `y` for one downlink; False if a command already went (or is going) out for it."""
@@ -646,7 +654,8 @@ class Ledger:
             n = self._db.execute("DELETE FROM events WHERE first_seen < ?", (cutoff,)).rowcount
             n += self._db.execute("DELETE FROM mailbox WHERE expires < ?", (now,)).rowcount
             n += self._db.execute("DELETE FROM answered WHERE at < ?", (cutoff,)).rowcount
-            n += self._db.execute("DELETE FROM cancelled WHERE at < ?", (cutoff,)).rowcount
+            n += self._db.execute("DELETE FROM cancelled WHERE at < ?",
+                                  (max(cutoff, now - self.DELETION_KEEP_S),)).rowcount
             n += self._db.execute("DELETE FROM sent_payloads WHERE at < ?", (cutoff,)).rowcount
             n += self._db.execute("DELETE FROM done_groups WHERE at < ?", (cutoff,)).rowcount
             n += self._db.execute("DELETE FROM anchors WHERE expires < ?", (now,)).rowcount

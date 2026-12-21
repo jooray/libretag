@@ -111,6 +111,17 @@ export function moreRepublish(set, t, nowS) {
 }
 
 /**
+ * The entry id of a "command sent" note (kind 24244 with ["cmd", "1"|"2"] and ["e", id], PROTOCOL.md 4.1): a bridge's
+ * radio took that entry's frame. Null for any other 24244.
+ */
+export function cmdNoteEntry(ev) {
+  const tags = ev?.tags ?? [];
+  const form = tags.find((x) => x[0] === 'cmd')?.[1];
+  if (form !== '1' && form !== '2') return null;
+  return tags.find((x) => x[0] === 'e')?.[1] ?? null;
+}
+
+/**
  * A kind 24244 claim for a routed ACK (PROTOCOL.md 4.1, 4.3) carries ["a", "1"] like the ACK entries. Its y is a report
  * copy's x, which the command entries for that report name too: it never means "command sent".
  */
@@ -151,16 +162,48 @@ export function recordAck(lastAck, plan, ids, now) {
   return { ...fresh, ...merged, noteAt: lastAck.noteAt, settledBy: lastAck.settledBy };
 }
 
+/** PROTOCOL.md 3.4: a routed ACK over at most this many repeaters leaves a path on the tag. */
+const PATH_MAX_HOPS = 2;
+
+/**
+ * The form an "ack sent" note says the ACK went in: '1' near, '2' routed that left a path on the tag (["hops"] 1 or
+ * 2; an older bridge's note without it: 1), null for a routed one over 3 repeaters (evidence only) or a malformed one.
+ */
+export function ackNoteForm(tags) {
+  const form = tags.find((x) => x[0] === 'ack')?.[1];
+  if (form === '1') return '1';
+  if (form !== '2') return null;
+  const h = tags.find((x) => x[0] === 'hops');
+  const hops = h ? Number(h[1]) : 1;
+  return Number.isInteger(hops) && hops >= 1 && hops <= PATH_MAX_HOPS ? '2' : null;
+}
+
 /**
  * An "ack sent" note (kind 24244 with ["ack"]) for one of this app's own entries, matched by its ["e"] to the record
- * (so to its report window, never by the counter alone): the first one sets noteAt and settledBy. Returns the new
- * record, or null when the note does not belong to `lastAck`.
+ * (so to its report window, never by the counter alone): the first one sets noteAt and settledBy; every one adds its
+ * form to noteForms (F15). Returns the new record, or null when the note does not belong to `lastAck`.
  */
 export function ackNoteSettles(lastAck, ev) {
-  const e = (ev?.tags ?? []).find((x) => x[0] === 'e')?.[1];
+  const tags = ev?.tags ?? [];
+  const e = tags.find((x) => x[0] === 'e')?.[1];
   if (!lastAck || !e || !ackIds(lastAck).includes(e)) return null;
-  if (lastAck.noteAt != null) return lastAck;
-  return { ...lastAck, noteAt: (ev.created_at ?? 0) * 1000, settledBy: e };
+  const form = ackNoteForm(tags);
+  const forms = lastAck.noteForms ?? [];
+  const next = form && !forms.includes(form) ? { ...lastAck, noteForms: [...forms, form] } : lastAck;
+  if (lastAck.noteAt != null) return next;
+  return { ...next, noteAt: (ev.created_at ?? 0) * 1000, settledBy: e };
+}
+
+/**
+ * F15: this browser's ACK for the tag's newest report got both a near note and a routed note that left a path. The
+ * tag may have missed the near one; the next commands go with route `both`, so a zero-hop send is followed by a
+ * flood. The next report (its own link bits) ends it.
+ */
+export function nearAndRouted(tag) {
+  const a = tag?.lastAck;
+  if (!a || a.live === false || a.n !== tag.lastN) return false;
+  const f = a.noteForms ?? [];
+  return f.includes('1') && f.includes('2');
 }
 
 /**

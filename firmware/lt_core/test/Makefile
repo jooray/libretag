@@ -9,7 +9,10 @@ SECP_SRC = $(SECP)/src/secp256k1.c $(SECP)/src/precomputed_ecmult.c $(SECP)/src/
 
 all: host_test nostr_test region_test qm_test link_test bridge_test
 
-host_test: host_test.c openssl_hooks.c ../lt_core.c ../lt_core.h lt2_vectors.h
+cmd_order_vectors.h: gen_cmd_order.py ../../../docs/vectors/command-order-v1.json
+	python3 gen_cmd_order.py
+
+host_test: host_test.c openssl_hooks.c ../lt_core.c ../lt_core.h lt2_vectors.h cmd_order_vectors.h
 	$(CC) $(CFLAGS) -o $@ host_test.c openssl_hooks.c ../lt_core.c $(LDFLAGS) -lm
 
 secp256k1.o: $(SECP_SRC)
@@ -34,7 +37,7 @@ qm_test: qm_test.c openssl_hooks.c ../lt_core.c ../lt_core.h ../lt_region.c ../l
 link_test: link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c ../lt_core.h
 	$(CC) $(CFLAGS) -o $@ link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c $(LDFLAGS) -lm
 
-bridge_test: bridge_test.c lt2_vectors.h openssl_hooks.c ../lt_bridge_core.c ../lt_bridge_core.h ../lt_road.c ../lt_road.h ../lt_nostr.c ../lt_core.c ../lt_region.c ../lt_country_grid.c ../lt_subregion_grid.c ../lt_secp_libsecp256k1.c secp256k1.o
+bridge_test: bridge_test.c lt2_vectors.h lock_vectors.h cmd_round_vectors.h openssl_hooks.c ../lt_bridge_core.c ../lt_bridge_core.h ../lt_road.c ../lt_road.h ../lt_nostr.c ../lt_core.c ../lt_region.c ../lt_country_grid.c ../lt_subregion_grid.c ../lt_secp_libsecp256k1.c secp256k1.o
 	$(CC) $(CFLAGS) -I$(SECP)/include -o $@ bridge_test.c openssl_hooks.c ../lt_bridge_core.c ../lt_road.c ../lt_nostr.c ../lt_core.c \
 	    ../lt_region.c ../lt_country_grid.c ../lt_subregion_grid.c ../lt_secp_libsecp256k1.c secp256k1.o $(LDFLAGS) -lm
 

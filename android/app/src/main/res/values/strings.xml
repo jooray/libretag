@@ -157,6 +157,8 @@
     <string name="commands">Commands</string>
     <string name="snack_confirmed">%1$s confirmed %2$s</string>
     <string name="slip_cancel">Cancel command</string>
+    <string name="slip_send_again">Send again</string>
+    <string name="slip_send_again_gone">This command can no longer be sent again. Choose it from the buttons above.</string>
     <string name="note_view_only">Shared with you by %1$s · view only. Commands are off.</string>
     <string name="lost_dialog_title">Turn on Lost mode for %1$s?</string>
     <string name="lost_dialog_text">Reports every 10 min for 24 h. Uses about a third of the battery.</string>
@@ -210,6 +212,7 @@
     <string name="home_list_order">%1$s · alarms first, then by age</string>
     <string name="fit_all">Fit all</string>
     <string name="fit">Fit</string>
+    <string name="zoom_in">Zoom in</string>
     <string name="hide_map">Hide map</string>
     <string name="show_map">Show map</string>
     <string name="all_tags">All tags</string>
@@ -217,6 +220,7 @@
     <string name="empty_title">Plug a tag into this phone with a USB-C cable to pair it.</string>
     <string name="empty_sub">Pairing locks the tag to this phone. Nothing goes through an account or a server.</string>
     <string name="empty_scan_shared">Someone shared a tag with you? Scan their code</string>
+    <string name="empty_get_tag">No tag yet? See where to get one</string>
     <string name="banner_offline">Offline. Showing saved reports, ages keep counting.</string>
     <string name="banner_nostr">Nostr only. MeshCore Open isn\'t connected, so reports come through bridges.</string>
     <string name="banner_no_repeaters">Download the repeater map to estimate areas without GPS.</string>

@@ -33,6 +33,14 @@
     <string name="notif_not_delivered_sent">Odešel, ale lokátor ho nikdy nepotvrdil.</string>
     <!-- %1$s je jméno lokátoru -->
     <string name="notif_not_delivered_unheard">%1$s se neozval, dokud příkaz čekal.</string>
+    <string name="notif_ended_ran_title">%2$s nakonec provedl %1$s</string>
+    <string name="notif_ended_ran_cancelled">Zrušil jsi ho, ale most ho už odeslal a lokátor ho provedl.</string>
+    <string name="notif_ended_ran_replaced">Nahradil jsi ho novějším příkazem, ale most ho už odeslal a lokátor ho provedl.</string>
+    <string name="notif_ended_ran_superseded">Příkaz z jiného zařízení se k lokátoru dostal dřív, ale lokátor provedl i tento, později.</string>
+    <string name="notif_superseded_unknown_title">%1$s pro lokátor %2$s: není jisté, jestli se provedlo</string>
+    <string name="notif_superseded_unknown_text">Příkaz z jiného zařízení se k lokátoru dostal dřív a hlášení mezi tím chybí, takže se tenhle mohl provést. Pošli ho znovu, pokud ho ještě potřebuješ.</string>
+    <string name="notif_superseded_text">Příkaz z jiného zařízení se k lokátoru dostal dřív, a to dvakrát po sobě. Pošli ho znovu, pokud ho ještě potřebuješ.</string>
+    <string name="notif_ended_ran_expired">Aplikace na něj už nečekala, ale lokátor ho provedl.</string>
 
     <string name="notif_no_answers_title">%1$s je slyšet, ale nedostává odpovědi</string>
 

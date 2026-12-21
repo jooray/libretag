@@ -313,3 +313,17 @@ def test_delivered_answer_ends_the_climb_round():
     lad = q.Ladder(1, 0, from0=True, rounds=1)
     lad = q.ladder_delivered(lad)
     assert not lad.from0 and lad.rounds == 0 and not lad.quiet
+
+
+def test_foreign_ack_ahead_hides_the_schedule_until_that_report():
+    """F14: another controller ACKed report n the app does not have; the tag keeps the old grid only 3 slots."""
+    from libretag.quietmesh import AppAnchor, J_FLOODS
+    a = AppAnchor()
+    a.on_report(5, sorted(J_FLOODS)[0], 1_000_000)
+    assert a.known
+    a.on_foreign_ack_ahead(5)
+    assert a.known
+    a.on_foreign_ack_ahead(6)
+    assert not a.known and a.a.n == 5
+    a.on_report(6, sorted(J_FLOODS)[0], 2_000_000)
+    assert a.known and a.a.n == 6

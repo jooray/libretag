@@ -246,6 +246,110 @@ def command_fp(cmd_pt: bytes) -> int:
     return hashlib.sha256(b"LT3-cfp" + cmd_pt).digest()[0]
 
 
+def command_fp24(cmd_pt: bytes) -> int:
+    """0.12.0: h[0] | h[1] << 8 | h[2] << 16 of SHA-256("LT3-cfp" || pt); a report carries h[1], h[2] in bytes 44, 45."""
+    h = hashlib.sha256(b"LT3-cfp" + cmd_pt).digest()
+    return h[0] | h[1] << 8 | h[2] << 16
+
+
+def report_fp24(rep) -> int:
+    """The fingerprint a report shows: byte 38 and, from tag 0.12.0, bytes 44 and 45."""
+    return (rep.cmd_fp & 0xFF) | (rep.cmd_fp_ext & 0xFFFF) << 8
+
+
+def fp_same(a: int, b: int) -> bool:
+    """Two 24-bit fingerprints name the same command; when either knows only its low byte (bits 8..23 are 0,
+    firmware up to 0.11.x), only byte 38 counts."""
+    if not a >> 8 or not b >> 8:
+        return (a & 0xFF) == (b & 0xFF)
+    return (a & 0xFFFFFF) == (b & 0xFFFFFF)
+
+
+# --- command order (PROTOCOL.md 3; docs/vectors/command-order-v1.json; lt_core.c lt_cmd_order) ---
+CMD_NEW, CMD_REPEAT, CMD_STALE = "new", "repeat", "stale"
+
+
+def _seq_d(a: int, b: int) -> int:
+    """(a - b) mod 255 on cmd_seq values 1..255."""
+    return (a - b) % 255
+
+
+def cmd_order(last_seq: int, last_fp: int, seq: int, fp: int) -> str:
+    """The tag's rule from 0.12.0: cmd_seq is a serial number 1..255 (0 = no command yet). new (execute),
+    repeat (the same pair: acknowledge again) or stale (older, or the same number with another cmd_fp)."""
+    if seq == 0:
+        return CMD_STALE
+    if not last_seq:
+        return CMD_NEW
+    d = _seq_d(seq, last_seq)
+    if d == 0:
+        return CMD_REPEAT if fp_same(fp, last_fp) else CMD_STALE
+    return CMD_NEW if d <= 127 else CMD_STALE
+
+
+def cmd_order_old_firmware(last_seq: int, last_fp: int, seq: int, fp: int) -> str:
+    """Tag firmware up to 0.11.x: one remembered pair; the same pair is a repeat, any other pair runs."""
+    return CMD_REPEAT if last_seq and seq == last_seq and (fp & 0xFF) == (last_fp & 0xFF) else CMD_NEW
+
+
+def seq_newer(a: int | None, b: int | None) -> int | None:
+    """The newer of two cmd_seq values (0 and None mean unknown); a when they are equal."""
+    if not a:
+        return b or None
+    if not b:
+        return a
+    return a if _seq_d(a, b) <= 127 else b
+
+
+def next_seq(tag_seq: int | None, own_seq: int | None) -> int:
+    """The app's cmd_seq for a new command: one after the newer of the tag's (its newest report) and its own
+    last issued one; 255 is followed by 1, nothing known gives 1."""
+    base = seq_newer(tag_seq, own_seq)
+    return 1 if not base else base % 255 + 1
+
+
+def command_decision(pend_seq: int, pend_fp: int, queued_at_n: int, n: int, cmd_seq: int, cmd_fp: int,
+                     newest: bool) -> str:
+    """What report n says about a pending command: "confirmed" (any report above queued_at_n with its pair,
+    CMD_ACK or not), "superseded" (the newest report above queued_at_n shows the same or a newer cmd_seq with
+    another pair: it can no longer run) or "none". Fingerprints are 24-bit (report_fp24, fp_same)."""
+    if n <= queued_at_n:
+        return "none"
+    if cmd_seq == pend_seq and fp_same(cmd_fp, pend_fp):
+        return "confirmed"
+    if newest and cmd_seq and _seq_d(cmd_seq, pend_seq) <= 127:
+        return "superseded"
+    return "none"
+
+
+def may_run_older(firmware: str | None, cmd_seq: int, cmd_fp: int) -> bool:
+    """May the tag run an older command after a newer one (firmware up to 0.11.x, one remembered pair)?
+    docs/vectors/command-order-v1.json `old_order`: a report with a command decides by its fp (bits 8..23 all 0:
+    yes); else the firmware read over USB (0.12.0 or later: no); unknown: yes."""
+    if cmd_seq:
+        return (cmd_fp >> 8) & 0xFFFF == 0
+    try:
+        major, minor = (int(x) for x in (firmware or "").split(".")[:2])
+    except ValueError:
+        return True
+    return (major, minor) < (0, 12)
+
+
+SUPERSEDED_SEEN_MAX = 64
+
+
+def superseded_action(queued_at_n: int, seen, n: int, requeued: bool) -> str:
+    """What an app does with a command report n superseded (docs/vectors/command-order-v1.json `superseded`):
+    "requeue" only when it saw every counter from queued_at_n + 1 to n - 1 (`seen`, any order) and did not queue it
+    again before: then the tag cannot have run it. "unknown" when a counter is missing (its answer report may have
+    been lost: the command may have run, so it is not sent again by itself). "told" when it was already queued
+    again once."""
+    have = {int(x) for x in seen}
+    if n - queued_at_n > SUPERSEDED_SEEN_MAX or any(k not in have for k in range(queued_at_n + 1, n)):
+        return "unknown"
+    return "told" if requeued else "requeue"
+
+
 def sched_cfg_encode(interval_min: int, report_every: int) -> int:
     """u16 LE: bits 0..10 interval_min (0..2047), bits 11..15 report_every (0..31)."""
     return (max(0, min(2047, interval_min)) & 0x07FF) | ((max(0, min(31, report_every)) & 0x1F) << 11)
@@ -377,6 +481,7 @@ class Report:
     cmd_ack: bool = False
     cmd_seq: int = 0                 # LT3: full 8-bit 0..255 in byte 37
     cmd_fp: int = 0                  # LT3: 8-bit command plaintext fingerprint in byte 38
+    cmd_fp_ext: int = 0              # 0.12.0: bytes 44, 45 = fingerprint bits 8..23 (0 = only byte 38 known)
     low_batt: bool = False
     nb_total: int = 0
     nb_discover: bool = False
@@ -406,6 +511,7 @@ class Report:
     flood_lvl: int = 0               # 0..3 current scope ladder level
     hold_cfg: int = 0                # 0..15 current hold in units of 3 h
     ack_patience: int = 0            # 0 unknown, 1 wait next check, 2 immediate
+    cmd_refused: bool = False        # byte 43 bit 6 (0.12.0): the pair's command was taken but not run (unknown opcode)
 
     @property
     def sync(self) -> bool:
@@ -462,8 +568,9 @@ class Report:
         out.append(max(0, min(255, self.check_s)))
         out.append(boot_info(self.boot_cause or "none", self.boot_resets or 0) if self.boot else 0)
         out.append((max(0, min(15, self.idle_floods_left)) & 0x0F) | ((self.flood_lvl & 0x03) << 4))
-        out.append((max(0, min(15, self.hold_cfg)) & 0x0F) | ((self.ack_patience & 0x03) << 4))
-        out += b"\x00\x00"  # reserved bytes 44..45
+        out.append((max(0, min(15, self.hold_cfg)) & 0x0F) | ((self.ack_patience & 0x03) << 4)
+                   | (0x40 if self.cmd_refused else 0))
+        out += struct.pack("<H", self.cmd_fp_ext & 0xFFFF)  # 0.12.0: cmd_fp bits 8..23 (0 up to 0.11.x)
         assert len(out) == REPORT_PT_LEN
         return bytes(out)
 
@@ -515,7 +622,7 @@ class Report:
             battery_pct=None if batt == 255 else batt,
             mode=Mode(mode_b & MODE_MASK) if (mode_b & MODE_MASK) in Mode._value2member_map_ else Mode.IDLE,
             cmd_ack=bool(flags & F_CMD_ACK), cmd_seq=pt[37], cmd_fp=pt[38],
-            low_batt=bool(flags & F_LOW_BATT),
+            cmd_fp_ext=pt[44] | pt[45] << 8, low_batt=bool(flags & F_LOW_BATT),
             nb_total=counts & 0x0F, nb_discover=bool(flags & F_NB_DISCOVER), neighbours=nbs,
             quiet=bool(flags & F_QUIET), quiet_owner=bool(flags & F_QUIET_OWNER),
             quiet_parked=bool(flags & F_QUIET) and not flags & F_QUIET_OWNER and bool(mode_b & B2_PARKED),
@@ -527,7 +634,7 @@ class Report:
             anchor_delta=anchor_delta, sched_interval_min=sched_iv, sched_report_every=sched_re,
             hold_left_q=pt[39], check_s=pt[40],
             idle_floods_left=rb & 0x0F, flood_lvl=(rb >> 4) & 0x03,
-            hold_cfg=lc & 0x0F, ack_patience=(lc >> 4) & 0x03,
+            hold_cfg=lc & 0x0F, ack_patience=(lc >> 4) & 0x03, cmd_refused=bool(lc & 0x40),
         )
 
 
@@ -855,6 +962,9 @@ class Command:
 
     def fp(self) -> int:
         return command_fp(self.encode())
+
+    def fp24(self) -> int:
+        return command_fp24(self.encode())
 
     @classmethod
     def set_mode(cls, seq: int, mode: Mode, interval_s: int = 0, duration_min: int = 0) -> "Command":

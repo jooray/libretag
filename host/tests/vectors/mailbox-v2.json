@@ -629,5 +629,381 @@
       "signed_by_pk_n": true,
       "for_bridge": true
     }
-  ]
+  ],
+  "pick": {
+    "note": "PROTOCOL.md 4.2, which untimed command entry answers a report (F6): of the entries known before the report was heard (known_at < heard_at) and signed by a locked key, per key the highest created_at; among equal created_at the one seen first (known_at, then id). chosen: one id per key, in order of known_at.",
+    "cases": [
+      {
+        "note": "replacement next to the old entry (a lost deletion): the newer goes",
+        "heard_at": 50,
+        "entries": [
+          {
+            "id": "a",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 10
+          },
+          {
+            "id": "b",
+            "pubkey": "k1",
+            "created_at": 200,
+            "known_at": 20
+          }
+        ],
+        "chosen": [
+          "b"
+        ]
+      },
+      {
+        "note": "newer seen first: still the newer",
+        "heard_at": 50,
+        "entries": [
+          {
+            "id": "b",
+            "pubkey": "k1",
+            "created_at": 200,
+            "known_at": 10
+          },
+          {
+            "id": "a",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 20
+          }
+        ],
+        "chosen": [
+          "b"
+        ]
+      },
+      {
+        "note": "equal created_at: the one seen first",
+        "heard_at": 50,
+        "entries": [
+          {
+            "id": "a",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 10
+          },
+          {
+            "id": "b",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 20
+          }
+        ],
+        "chosen": [
+          "a"
+        ]
+      },
+      {
+        "note": "two locked keys: one entry each",
+        "heard_at": 50,
+        "entries": [
+          {
+            "id": "a",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 10
+          },
+          {
+            "id": "b",
+            "pubkey": "k1",
+            "created_at": 200,
+            "known_at": 30
+          },
+          {
+            "id": "c",
+            "pubkey": "k2",
+            "created_at": 50,
+            "known_at": 20
+          }
+        ],
+        "chosen": [
+          "c",
+          "b"
+        ]
+      },
+      {
+        "note": "the newer arrived after the report: it is a late entry (sent on its own), the report takes the older",
+        "heard_at": 50,
+        "entries": [
+          {
+            "id": "a",
+            "pubkey": "k1",
+            "created_at": 100,
+            "known_at": 10
+          },
+          {
+            "id": "b",
+            "pubkey": "k1",
+            "created_at": 200,
+            "known_at": 60
+          }
+        ],
+        "chosen": [
+          "a"
+        ]
+      }
+    ]
+  },
+  "cmd_round": {
+    "note": "PROTOCOL.md 4.1 command claim round: claim_wait 1.5 s, cmd_takeover 4 s, late_max 40 s. counts: whether a rival command claim counts (p null: this bridge has no P for y). steps: the decision after the round (place among the counted claims) and after the runner-up's takeover wait. noted: a counting \"command sent\" note names the entry, whenever it came (also before the round, or before the entry reached this bridge). answer_wait_ms: 8000 when this bridge knows a send of the entry's group for another report, so the winner may be in its answer wait (PROTOCOL.md 4.3); the runner-up then waits until the report is answer_wait_ms + takeover_ms old and asks again with answer_wait_ms 0. age_ms counts from the hearing of the report.",
+    "claim_wait_ms": 1500,
+    "takeover_ms": 4000,
+    "late_max_ms": 40000,
+    "answer_wait_ms": 8000,
+    "counts": [
+      {
+        "note": "announced, proof of the heard P",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": false,
+        "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": true
+      },
+      {
+        "note": "named in p, proof of the heard P",
+        "peer": false,
+        "announced": false,
+        "named": true,
+        "timed": false,
+        "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": true
+      },
+      {
+        "note": "announced, proof of another P",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": false,
+        "proof": "70fec0ebaafeacea135d9fd27ac383b9ffc9a59452f7252ad79dabd1e9431eb9",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "announced, proof made for another key",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": false,
+        "proof": "fa529de0544290c0c4ee6e65fa34a90c55d0866ba6afafd0ec9de51ebd7e79a1",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "announced, no proof",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": false,
+        "proof": null,
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "a stranger with the right proof",
+        "peer": false,
+        "announced": false,
+        "named": false,
+        "timed": false,
+        "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "announced, this bridge never heard P",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": false,
+        "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8",
+        "p": null,
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "announced, timed entry",
+        "peer": false,
+        "announced": true,
+        "named": false,
+        "timed": true,
+        "proof": "7d8a86964497cbc5b931995328be86cebc8b777fc5605833af446ee5f46bbed8",
+        "p": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c",
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": false
+      },
+      {
+        "note": "a peer: always",
+        "peer": true,
+        "announced": false,
+        "named": false,
+        "timed": true,
+        "proof": null,
+        "p": null,
+        "pubkey": "efce6e2baac4565f5a79587648687c7898303f60960ff716fc8a4e038d1fc15e",
+        "counts": true
+      }
+    ],
+    "steps": [
+      {
+        "stage": "round",
+        "place": 0,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "step": "send"
+      },
+      {
+        "stage": "round",
+        "place": 0,
+        "noted": true,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "step": "send"
+      },
+      {
+        "stage": "round",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "step": "takeover"
+      },
+      {
+        "stage": "round",
+        "place": 2,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "step": "lost"
+      },
+      {
+        "stage": "round",
+        "place": 3,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "step": "lost"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 6000,
+        "answer_wait_ms": 0,
+        "step": "send"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": true,
+        "pending": true,
+        "age_ms": 6000,
+        "answer_wait_ms": 0,
+        "step": "noted"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": false,
+        "age_ms": 6000,
+        "answer_wait_ms": 0,
+        "step": "gone"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 40000,
+        "answer_wait_ms": 0,
+        "step": "send"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 40500,
+        "answer_wait_ms": 0,
+        "step": "late"
+      },
+      {
+        "stage": "takeover",
+        "place": 1,
+        "noted": true,
+        "pending": false,
+        "age_ms": 50000,
+        "answer_wait_ms": 0,
+        "step": "noted"
+      },
+      {
+        "note": "the winner may be in its answer wait: no takeover at 5.5 s",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 5500,
+        "answer_wait_ms": 8000,
+        "step": "wait"
+      },
+      {
+        "note": "still inside answer wait + takeover",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 11999,
+        "answer_wait_ms": 8000,
+        "step": "wait"
+      },
+      {
+        "note": "answer wait and takeover over, no note",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 12000,
+        "answer_wait_ms": 8000,
+        "step": "send"
+      },
+      {
+        "note": "the winner's note after its answer wait",
+        "stage": "takeover",
+        "place": 1,
+        "noted": true,
+        "pending": true,
+        "age_ms": 9000,
+        "answer_wait_ms": 8000,
+        "step": "noted"
+      },
+      {
+        "note": "deleted during the answer wait (the tag answered)",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": false,
+        "age_ms": 6000,
+        "answer_wait_ms": 8000,
+        "step": "gone"
+      }
+    ]
+  }
 }

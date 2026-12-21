@@ -357,6 +357,9 @@ class FakePool:
     async def subscribe(self, sid, filters):
         self.subs[sid] = filters
 
+    async def query_eose(self, filters, timeout=6.0):
+        return [], True
+
 
 def make_bridge(now=T0 + 10, downlink=False, registry=None, radio=None, rng_seed=1):
     import random

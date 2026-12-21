@@ -139,6 +139,8 @@
     <string name="commands">Befehle</string>
     <string name="snack_confirmed">%1$s hat %2$s bestätigt</string>
     <string name="slip_cancel">Befehl abbrechen</string>
+    <string name="slip_send_again">Erneut senden</string>
+    <string name="slip_send_again_gone">Dieser Befehl kann nicht mehr erneut gesendet werden. Wähle ihn über die Schaltflächen oben aus.</string>
     <string name="note_view_only">Von %1$s mit dir geteilt · nur ansehen. Befehle sind aus.</string>
     <string name="lost_dialog_title">Modus Verloren für %1$s einschalten?</string>
     <string name="lost_dialog_text">Meldungen alle 10 Min. für 24 Std. Verbraucht etwa ein Drittel des Akkus.</string>
@@ -186,6 +188,7 @@
     <string name="home_list_order">%1$s · zuerst Alarme, dann nach Alter</string>
     <string name="fit_all">Alle zeigen</string>
     <string name="fit">Anpassen</string>
+    <string name="zoom_in">Heranzoomen</string>
     <string name="hide_map">Karte ausblenden</string>
     <string name="show_map">Karte anzeigen</string>
     <string name="all_tags">Alle Tracker</string>
@@ -193,6 +196,7 @@
     <string name="empty_title">Schließe einen Tracker per USB-C-Kabel an dieses Handy an, um ihn zu koppeln.</string>
     <string name="empty_sub">Beim Koppeln wird der Tracker an dieses Handy gebunden. Nichts läuft über ein Konto oder einen Server.</string>
     <string name="empty_scan_shared">Hat dir jemand einen Tracker geteilt? Code scannen</string>
+    <string name="empty_get_tag">Noch keinen Tracker? Hier bekommst du einen</string>
     <string name="banner_offline">Offline. Gespeicherte Meldungen werden angezeigt, das Alter läuft weiter.</string>
     <string name="banner_nostr">Nur Nostr. MeshCore Open ist nicht verbunden, Meldungen kommen über Brücken.</string>
     <string name="banner_no_repeaters">Lade die Repeater-Karte, um Gebiete ohne GPS zu schätzen.</string>

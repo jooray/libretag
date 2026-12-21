@@ -97,6 +97,12 @@ describe('LT3 report fields in the vectors', () => {
       expect(d.checkS).toBe(pt[40] === 255 ? null : pt[40]);
       expect([d.idleFloodsLeft, d.floodLvl]).toEqual([pt[42] & 15, (pt[42] >> 4) & 3]);
       expect([d.holdCfg, d.ackPatience]).toEqual([pt[43] & 15, (pt[43] >> 4) & 3]);
+      expect(d.cmdRefused).toBe(false);
+      // tag 0.12.0: byte 43 bit 6 says the command in cmdSeq/cmdFp was taken but not run
+      const pr = pt.slice(); pr[43] |= 0x40;
+      const dr = L.decodeReport(pr);
+      expect(dr.cmdRefused).toBe(true);
+      expect([dr.holdCfg, dr.ackPatience]).toEqual([d.holdCfg, d.ackPatience]);
       expect(d.quiet).toBe(!!(pt[1] & 0x10));
       if (d.quiet && !(pt[1] & 0x20) && pt[2] & 0x08) expect(d.quietReason).toBe('parked');
       expect(d.nextInS).toBe(L.nextInDecode(pt[31]));

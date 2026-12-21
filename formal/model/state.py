@@ -334,6 +334,7 @@ class TagState:
     last_cmd_seq: int = 0
     last_cmd_fp: int = 0
     cmd_ack_left: int = 0            # 0..3 reports carrying CMD_ACK
+    old_firmware: bool = False       # up to 0.11.x: one pair, no command order (PROTOCOL.md 3)
     boot_pending: bool = False       # the next transmitted report carries BOOT
     acked_near_this_window: bool = False
     acked_routed_this_window: bool = False
@@ -487,6 +488,7 @@ class PendingClientCmd:
     confirmed: bool = False
     confirmed_by_n: int | None = None
     confirmed_at_s: int | None = None
+    superseded_by_n: int | None = None   # 0.12.0: the tag showed the same or a newer cmd_seq with another pair
 
 
 @dataclass

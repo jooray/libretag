@@ -37,6 +37,38 @@ int lt_base64_decode(const char *in, size_t in_len, uint8_t *out, size_t cap);
  * Checks c = SHA-256("LT3-mbc" || pk || x || ct || mac)[0:4] against P[4..7] for a 61 B report. */
 bool lt_bridge_commit_check(const uint8_t pk[32], const uint8_t *P, size_t P_len);
 
+/* --- Mailbox key lock (PROTOCOL.md 4.2), the rule of lt2svc.py _lock and Bridge.kt lockReport ---
+ * The first hearing of report x locks every key that named x (an anchor, or an untimed entry) at least
+ * LT_ANCHOR_LEAD_S before x was first heard on this node and fits the report's commitment c. A key known later
+ * never locks: c is 32 bits, so a key ground against a report already on air must not buy a lock. Every
+ * hearing of x is checked the same way, so a variant of P with another c can add a key, never removes one and
+ * never refuses the genuine packet. At most LT_LOCK_KEYS keys per x on this node, the first ones stay.
+ * Times are this node's own clock in seconds (uptime): when the key's event arrived here, never its
+ * created_at. After a restart every key is new, so nothing locks for the first LT_ANCHOR_LEAD_S. */
+#define LT_ANCHOR_LEAD_S 60u
+#define LT_LOCK_KEYS 4
+#define LT_LOCK_ID_LEN 8              /* a locked key is kept as its first 8 bytes (RAM, as LT_CLAIM_ID_LEN); 2^64 to forge one */
+
+typedef struct {
+	uint8_t n;
+	uint8_t keys[LT_LOCK_KEYS][LT_LOCK_ID_LEN];
+} lt_lock_set_t;
+
+typedef struct {
+	const uint8_t *pk;  /* 32 B */
+	uint32_t known_s;   /* when its event first arrived on this node */
+} lt_lock_cand_t;
+
+/* May key pk, known here since known_s, lock report P (61 B) first heard here at first_s? */
+bool lt_bridge_lock_may(uint32_t known_s, uint32_t first_s, const uint8_t pk[32], const uint8_t *P, size_t P_len);
+/* Is pk (32 B) in the set? */
+bool lt_lock_has(const lt_lock_set_t *set, const uint8_t pk[32]);
+/* Add pk: 1 added, 0 already there, -1 the set is full (the first keys stay). */
+int lt_lock_add(lt_lock_set_t *set, const uint8_t pk[32]);
+/* One hearing of report P: every candidate that may lock joins the set. Returns the number of keys added. */
+int lt_bridge_lock_report(lt_lock_set_t *set, const uint8_t *P, size_t P_len, uint32_t first_s,
+			  const lt_lock_cand_t *cands, size_t n);
+
 /* --- Signed Nostr ["EVENT",{...}] builder ---
  * Computes pubkey from sk, NIP-01 id, BIP-340 signature, and writes ["EVENT",{...}] into out_json.
  * Returns JSON length (excluding NUL) or 0 on error. */
@@ -158,6 +190,112 @@ size_t lt_bridge_claim_place(const lt_claim_t *mine, const lt_claim_t *rivals, s
  * proof: an ACK can never cause a flood. */
 bool lt_bridge_ack_claim_counts(bool peer, bool announced, const uint8_t *id,
 				const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count);
+
+/* --- The command claim round (PROTOCOL.md 4.1; market.cmd_claim_counts and market.cmd_round_step in Python,
+ * vectors mailbox-v2.json "cmd_round"). A bridge claims an untimed command entry with a proof that it heard the
+ * report, waits LT_CMD_CLAIM_WAIT_MS and sends only when it won. The runner-up sends LT_CMD_TAKEOVER_MS later
+ * when no "command sent" note came and the report is at most LT_CMD_LATE_MAX_MS old. When this bridge knows a
+ * send of the entry's group for another report, the winner may be in its answer wait (LT_ANSWER_WAIT_MS, 4.3):
+ * then no takeover before the report is LT_ANSWER_WAIT_MS + LT_CMD_TAKEOVER_MS old. --- */
+#define LT_CMD_CLAIM_WAIT_MS 1500u
+#define LT_CMD_TAKEOVER_MS 4000u
+#define LT_CMD_LATE_MAX_MS 40000u
+
+/* proof = SHA-256(P || pubkey): only a bridge that heard report P can make it before P is on the relays */
+void lt_bridge_claim_proof(const uint8_t *p, size_t p_len, const uint8_t pk[32], uint8_t out[32]);
+/* proof (32 B) is the proof of key pk over P; false without either */
+bool lt_bridge_claim_proof_ok(const uint8_t *proof, const uint8_t *p, size_t p_len, const uint8_t pk[32]);
+/* A rival command claim counts from a configured peer, or, for an untimed entry, from an announced bridge (or
+ * one the entry names in p) whose proof matched the P this bridge heard (proof_ok). Timed: only peers. */
+bool lt_bridge_cmd_claim_counts(bool peer, bool announced, bool named, bool timed, bool proof_ok);
+
+typedef enum {
+	LT_CMD_STEP_SEND = 0, /* send now */
+	LT_CMD_STEP_TAKEOVER, /* the runner-up: wait LT_CMD_TAKEOVER_MS for the winner's note */
+	LT_CMD_STEP_LOST,     /* third place or below: never sends for this copy */
+	LT_CMD_STEP_NOTED,    /* the winner's "command sent" note came: the report counts as answered */
+	LT_CMD_STEP_GONE,     /* the entry was deleted or expired meanwhile */
+	LT_CMD_STEP_LATE,     /* the report is too old for a takeover */
+	LT_CMD_STEP_WAIT,     /* the winner may be in its answer wait: ask again once the report is
+			       * answer_wait_ms + LT_CMD_TAKEOVER_MS old, then with answer_wait_ms 0 */
+} lt_cmd_step_t;
+enum { LT_CMD_STAGE_ROUND = 0, LT_CMD_STAGE_TAKEOVER = 1 };
+/* stage ROUND: after the claim wait, by place among the counted claims (0 won). stage TAKEOVER: after the
+ * runner-up's wait; age_ms is the age of the report; noted: a counting "command sent" note names the entry, at
+ * any time (lt_note_ring); answer_wait_ms: LT_ANSWER_WAIT_MS when a send of the entry's group for another
+ * report is known here, else 0. */
+lt_cmd_step_t lt_bridge_cmd_round_step(int stage, size_t place, bool noted, bool pending, uint32_t age_ms,
+				       uint32_t answer_wait_ms);
+
+/* "Command sent" notes by entry (PROTOCOL.md 4.1), kept LT_NOTE_KEEP_MS also for entries this bridge does not
+ * hold yet: an entry that arrives after another bridge sent it (a late entry, a slow relay) is not sent again.
+ * Python lt2svc.cmd_notes, Bridge.kt cmdNotes. Times are uptime ms (wrapping). */
+#define LT_NOTE_RING 8
+#define LT_NOTE_KEEP_MS 120000u
+
+typedef struct {
+	uint8_t e8[8];               /* the first bytes of the entry id (["e"]) */
+	uint8_t y[4];                /* the report the send was for */
+	uint8_t id[LT_CLAIM_ID_LEN]; /* the first bytes of the note's key */
+	uint8_t flags;               /* LT_NOTE_F_* ; 0 = free */
+	uint32_t up_ms;
+} lt_cmd_note_t;
+enum { LT_NOTE_F_USED = 1, LT_NOTE_F_KNOWN = 2, LT_NOTE_F_FALLBACK = 4 };
+
+typedef struct {
+	lt_cmd_note_t e[LT_NOTE_RING];
+	uint8_t pos;
+} lt_note_ring_t;
+
+void lt_note_ring_add(lt_note_ring_t *r, const uint8_t e8[8], const uint8_t y[4], const uint8_t id[LT_CLAIM_ID_LEN],
+		      bool known, bool fallback, uint32_t up_ms);
+/* The newest note for entry e8 that counts for that entry (from a known bridge, or a key the entry names in p),
+ * at most LT_NOTE_KEEP_MS old; fallback < 0: either form, 0: only "1", 1: only "2". NULL when none. */
+const lt_cmd_note_t *lt_note_ring_find(const lt_note_ring_t *r, const uint8_t e8[8],
+				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, int fallback,
+				       uint32_t up_ms);
+
+/* Deletions that came before their entry (PROTOCOL.md 4, "Cancelling"). A deletion of an entry the bridge holds
+ * is a flag on that entry; one for an entry not seen yet goes into this small ring: the first 8 bytes of the event
+ * id and of the deletion's author. It drops the entry when it arrives only if the author prefixes match. A slot
+ * lives 48 h; writing over a live slot sets `overflowed` (a deletion was forgotten), which a bridge reports and
+ * answers by checking each command entry with the relays before it goes out. */
+#define LT_DEL_RING 16
+#define LT_DEL_ID_LEN 8
+#define LT_DEL_KEEP_S (48u * 3600u)
+
+typedef struct {
+	uint8_t id[LT_DEL_ID_LEN];
+	uint8_t pk[LT_DEL_ID_LEN];
+	uint32_t at; /* unix s, 0 = free */
+} lt_del_early_t;
+
+typedef struct {
+	lt_del_early_t e[LT_DEL_RING];
+	uint8_t pos;
+	bool overflowed;
+} lt_del_ring_t;
+
+void lt_del_ring_add(lt_del_ring_t *r, const uint8_t id[32], const uint8_t pk[32], uint32_t now);
+/* True when a deletion of event id by pk is remembered (and not older than 48 h). */
+bool lt_del_ring_has(const lt_del_ring_t *r, const uint8_t id[32], const uint8_t pk[32], uint32_t now);
+
+/* Closed command groups (PROTOCOL.md 4, "Command groups"; F11/B24). A group stays closed until its entries can
+ * no longer come back from a relay (`until`: the latest expiration of its entries known when it closed). When
+ * the ring is full the slot whose `until` comes first is reused, never a live one in a fixed order. */
+#define LT_DONE_RING 16
+
+typedef struct {
+	uint8_t g[8];
+	uint32_t until; /* unix s; 0 = free */
+} lt_done_t;
+
+typedef struct {
+	lt_done_t e[LT_DONE_RING];
+} lt_done_ring_t;
+
+void lt_done_ring_add(lt_done_ring_t *r, const uint8_t g[8], uint32_t until, uint32_t now);
+bool lt_done_ring_has(const lt_done_ring_t *r, const uint8_t g[8], uint32_t now);
 
 #ifdef __cplusplus
 }

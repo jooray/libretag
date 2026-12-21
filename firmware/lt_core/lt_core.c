@@ -278,11 +278,14 @@ void lt_report_encode(const lt_report_t *r, uint8_t pt[LT_REPORT_PT_LEN])
 	pt[36] = (uint8_t)(cfg >> 8);
 	pt[37] = r->cmd_seq;
 	pt[38] = r->cmd_fp;
+	pt[44] = r->cmd_fp_ext[0]; /* 0.12.0: cmd_fp bytes 2 and 3 (0, 0 up to 0.11.x) */
+	pt[45] = r->cmd_fp_ext[1];
 	pt[39] = r->hold_left_q;
 	pt[40] = r->check_s;
 	pt[41] = r->boot ? r->boot_info : 0;
 	pt[42] = (uint8_t)((r->idle_floods_left > 15 ? 15 : r->idle_floods_left) | ((r->flood_lvl & 0x03) << 4));
-	pt[43] = (uint8_t)((r->hold_cfg > 15 ? 15 : r->hold_cfg) | ((r->ack_patience & 0x03) << 4));
+	pt[43] = (uint8_t)((r->hold_cfg > 15 ? 15 : r->hold_cfg) | ((r->ack_patience & 0x03) << 4) |
+			   (r->cmd_refused ? 0x40 : 0));
 }
 
 void lt_report_tag(const uint8_t view_e[32], uint32_t n, uint8_t j, uint8_t tag[LT_TAG_LEN])
@@ -1060,13 +1063,35 @@ static void cmd_kd(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t kd[3
 	memcpy(tag, h, LT_TAG_LEN);
 }
 
-uint8_t lt_command_fp(const uint8_t pt[LT_CMD_PT_LEN])
+uint32_t lt_command_fp24(const uint8_t pt[LT_CMD_PT_LEN])
 {
 	uint8_t msg[7 + LT_CMD_PT_LEN], h[32];
 	memcpy(msg, "LT3-cfp", 7);
 	memcpy(msg + 7, pt, LT_CMD_PT_LEN);
 	lt_sha256(msg, sizeof(msg), h);
-	return h[0];
+	return (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16);
+}
+
+uint8_t lt_command_fp(const uint8_t pt[LT_CMD_PT_LEN])
+{
+	return (uint8_t)lt_command_fp24(pt);
+}
+
+static void command_fps(const uint8_t pt[LT_CMD_PT_LEN], lt_command_t *c)
+{
+	uint32_t f = lt_command_fp24(pt);
+
+	c->fp = (uint8_t)f;
+	c->fp_ext[0] = (uint8_t)(f >> 8);
+	c->fp_ext[1] = (uint8_t)(f >> 16);
+}
+
+bool lt_cmd_fp_same(uint32_t a, uint32_t b)
+{
+	if (!(a >> 8) || !(b >> 8)) {
+		return (uint8_t)a == (uint8_t)b; /* one side knows only byte 38 (firmware up to 0.11.x) */
+	}
+	return (a & 0xFFFFFFu) == (b & 0xFFFFFFu);
 }
 
 uint8_t lt_command_fp_of(const lt_command_t *c)
@@ -1077,6 +1102,22 @@ uint8_t lt_command_fp_of(const lt_command_t *c)
 	pt[2] = c->op;
 	memcpy(pt + 3, c->args, 14);
 	return lt_command_fp(pt);
+}
+
+lt_cmd_order_t lt_cmd_order(uint8_t last_seq, uint32_t last_fp, uint8_t seq, uint32_t fp)
+{
+	if (seq == 0) {
+		return LT_CMD_STALE; /* 0 is "no command yet", never a command's number */
+	}
+	if (last_seq == 0) {
+		return LT_CMD_NEW;
+	}
+	unsigned d = ((unsigned)seq + 255u - last_seq) % 255u;
+
+	if (d == 0) {
+		return lt_cmd_fp_same(fp, last_fp) ? LT_CMD_REPEAT : LT_CMD_STALE;
+	}
+	return d <= 127 ? LT_CMD_NEW : LT_CMD_STALE;
 }
 
 void lt_command_tag_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, uint8_t tag[LT_TAG_LEN])
@@ -1133,7 +1174,7 @@ bool lt_open_command_k(const uint8_t cmd_e[32], uint32_t n, uint16_t k, const ui
 	c->seq = pt[1];
 	c->op = pt[2];
 	memcpy(c->args, pt + 3, 14);
-	c->fp = lt_command_fp(pt);
+	command_fps(pt, c);
 	return true;
 }
 
@@ -1818,7 +1859,7 @@ static bool open_kd(const uint8_t kd[32], const uint8_t tag[LT_TAG_LEN], const u
 	c->seq = pt[1];
 	c->op = pt[2];
 	memcpy(c->args, pt + 3, 14);
-	c->fp = lt_command_fp(pt);
+	command_fps(pt, c);
 	return true;
 }
 
@@ -1902,14 +1943,19 @@ void lt_sched_on_flood_sent(lt_sched_t *s, uint32_t n, int64_t t_flood, bool has
 
 void lt_sched_on_window_ack(lt_sched_t *s, uint32_t n, int64_t t_first)
 {
-	if (!s->anchor.valid || s->anchor.n != n) {
-		s->anchor.valid = true;
-		s->anchor.n = n;
-		s->anchor.t0_ms = t_first;
-		s->anchor.early_s = 0;
+	if (s->anchor.valid && s->anchor.n == n) {
+		return; /* a flood of n moved it already: its previous grid keeps its slots */
 	}
-	memset(&s->prev, 0, sizeof(s->prev));
-	s->prev_slots_left = 0;
+	/* 0.12.0 (PROTOCOL.md 2.6): the previous grid lives 3 slots after any move. Another controller (a
+	 * control share, a second app) may not have this report although some app made the ACK. */
+	if (s->anchor.valid) {
+		s->prev = s->anchor;
+		s->prev_slots_left = LT_PREV_GRID_SLOTS;
+	}
+	s->anchor.valid = true;
+	s->anchor.n = n;
+	s->anchor.t0_ms = t_first;
+	s->anchor.early_s = 0;
 }
 
 void lt_sched_on_prev_slot(lt_sched_t *s)

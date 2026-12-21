@@ -101,6 +101,42 @@ bool lt_bridge_commit_check(const uint8_t pk[32], const uint8_t *P, size_t P_len
 	return memcmp(hash, P + LT_COMMIT_OFF, LT_COMMIT_LEN) == 0;
 }
 
+bool lt_bridge_lock_may(uint32_t known_s, uint32_t first_s, const uint8_t pk[32], const uint8_t *P, size_t P_len)
+{
+	if (first_s < LT_ANCHOR_LEAD_S || known_s > first_s - LT_ANCHOR_LEAD_S) return false;
+	return lt_bridge_commit_check(pk, P, P_len);
+}
+
+bool lt_lock_has(const lt_lock_set_t *set, const uint8_t pk[32])
+{
+	if (!set || !pk) return false;
+	for (uint8_t i = 0; i < set->n && i < LT_LOCK_KEYS; i++) {
+		if (memcmp(set->keys[i], pk, LT_LOCK_ID_LEN) == 0) return true;
+	}
+	return false;
+}
+
+int lt_lock_add(lt_lock_set_t *set, const uint8_t pk[32])
+{
+	if (!set || !pk) return -1;
+	if (lt_lock_has(set, pk)) return 0;
+	if (set->n >= LT_LOCK_KEYS) return -1;
+	memcpy(set->keys[set->n++], pk, LT_LOCK_ID_LEN);
+	return 1;
+}
+
+int lt_bridge_lock_report(lt_lock_set_t *set, const uint8_t *P, size_t P_len, uint32_t first_s,
+			  const lt_lock_cand_t *cands, size_t n)
+{
+	int added = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (!cands[i].pk || lt_lock_has(set, cands[i].pk)) continue;
+		if (!lt_bridge_lock_may(cands[i].known_s, first_s, cands[i].pk, P, P_len)) continue;
+		if (lt_lock_add(set, cands[i].pk) == 1) added++;
+	}
+	return added;
+}
+
 static size_t format_event_json(const uint8_t id[32], const uint8_t pk[32], uint32_t created_at,
 				uint16_t kind, const char *tags_json,
 				const char *content, size_t content_len,
@@ -393,4 +429,151 @@ bool lt_bridge_ack_claim_counts(bool peer, bool announced, const uint8_t *id,
 {
 	if (peer || announced) return true;
 	return p_count > 0 && lt_bridge_claim_index(id, p, p_count) < p_count;
+}
+
+void lt_bridge_claim_proof(const uint8_t *p, size_t p_len, const uint8_t pk[32], uint8_t out[32])
+{
+	uint8_t buf[LT_REPORT_P_LEN + 32];
+
+	if (p_len > LT_REPORT_P_LEN) p_len = LT_REPORT_P_LEN;
+	memcpy(buf, p, p_len);
+	memcpy(buf + p_len, pk, 32);
+	lt_sha256(buf, p_len + 32, out);
+}
+
+bool lt_bridge_claim_proof_ok(const uint8_t *proof, const uint8_t *p, size_t p_len, const uint8_t pk[32])
+{
+	uint8_t want[32];
+
+	if (!proof || !p || p_len == 0) return false;
+	lt_bridge_claim_proof(p, p_len, pk, want);
+	return memcmp(proof, want, 32) == 0;
+}
+
+bool lt_bridge_cmd_claim_counts(bool peer, bool announced, bool named, bool timed, bool proof_ok)
+{
+	if (peer) return true;
+	return !timed && (announced || named) && proof_ok;
+}
+
+lt_cmd_step_t lt_bridge_cmd_round_step(int stage, size_t place, bool noted, bool pending, uint32_t age_ms,
+				       uint32_t answer_wait_ms)
+{
+	if (stage == LT_CMD_STAGE_ROUND) {
+		return place == 0 ? LT_CMD_STEP_SEND : place == 1 ? LT_CMD_STEP_TAKEOVER : LT_CMD_STEP_LOST;
+	}
+	if (noted) return LT_CMD_STEP_NOTED;
+	if (!pending) return LT_CMD_STEP_GONE;
+	if (answer_wait_ms > 0 && age_ms < answer_wait_ms + LT_CMD_TAKEOVER_MS) return LT_CMD_STEP_WAIT;
+	return age_ms <= LT_CMD_LATE_MAX_MS ? LT_CMD_STEP_SEND : LT_CMD_STEP_LATE;
+}
+
+void lt_note_ring_add(lt_note_ring_t *r, const uint8_t e8[8], const uint8_t y[4], const uint8_t id[LT_CLAIM_ID_LEN],
+		      bool known, bool fallback, uint32_t up_ms)
+{
+	if (!r || !e8 || !y || !id) return;
+	size_t slot = LT_NOTE_RING;
+	for (size_t i = 0; i < LT_NOTE_RING && slot == LT_NOTE_RING; i++) {
+		const lt_cmd_note_t *n = &r->e[i];
+		if (!(n->flags & LT_NOTE_F_USED) || up_ms - n->up_ms > LT_NOTE_KEEP_MS) slot = i;
+	}
+	if (slot == LT_NOTE_RING) {
+		slot = r->pos % LT_NOTE_RING; /* all live: the oldest written goes */
+		r->pos = (uint8_t)((slot + 1) % LT_NOTE_RING);
+	}
+	lt_cmd_note_t *n = &r->e[slot];
+	memcpy(n->e8, e8, 8);
+	memcpy(n->y, y, 4);
+	memcpy(n->id, id, LT_CLAIM_ID_LEN);
+	n->flags = (uint8_t)(LT_NOTE_F_USED | (known ? LT_NOTE_F_KNOWN : 0) | (fallback ? LT_NOTE_F_FALLBACK : 0));
+	n->up_ms = up_ms;
+}
+
+const lt_cmd_note_t *lt_note_ring_find(const lt_note_ring_t *r, const uint8_t e8[8],
+				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, int fallback,
+				       uint32_t up_ms)
+{
+	const lt_cmd_note_t *best = NULL;
+	if (!r || !e8) return NULL;
+	for (size_t i = 0; i < LT_NOTE_RING; i++) {
+		const lt_cmd_note_t *n = &r->e[i];
+		if (!(n->flags & LT_NOTE_F_USED) || memcmp(n->e8, e8, 8) != 0) continue;
+		if (up_ms - n->up_ms > LT_NOTE_KEEP_MS) continue;
+		if (fallback >= 0 && ((n->flags & LT_NOTE_F_FALLBACK) != 0) != (fallback != 0)) continue;
+		if (!lt_bridge_ack_claim_counts(false, (n->flags & LT_NOTE_F_KNOWN) != 0, n->id, p, p_count)) continue;
+		if (!best || up_ms - n->up_ms < up_ms - best->up_ms) best = n;
+	}
+	return best;
+}
+
+static bool del_live(const lt_del_early_t *d, uint32_t now)
+{
+	return d->at != 0 && (now < d->at || now - d->at <= LT_DEL_KEEP_S);
+}
+
+void lt_del_ring_add(lt_del_ring_t *r, const uint8_t id[32], const uint8_t pk[32], uint32_t now)
+{
+	if (!r || !id || !pk) return;
+	if (lt_del_ring_has(r, id, pk, now)) return; /* the same deletion from a second relay */
+	size_t slot = LT_DEL_RING;
+	for (size_t i = 0; i < LT_DEL_RING && slot == LT_DEL_RING; i++) {
+		if (!del_live(&r->e[i], now)) slot = i;
+	}
+	if (slot == LT_DEL_RING) {
+		slot = r->pos % LT_DEL_RING;
+		r->pos = (uint8_t)((slot + 1) % LT_DEL_RING);
+		r->overflowed = true;
+	}
+	memcpy(r->e[slot].id, id, LT_DEL_ID_LEN);
+	memcpy(r->e[slot].pk, pk, LT_DEL_ID_LEN);
+	r->e[slot].at = now ? now : 1u;
+}
+
+bool lt_del_ring_has(const lt_del_ring_t *r, const uint8_t id[32], const uint8_t pk[32], uint32_t now)
+{
+	if (!r || !id || !pk) return false;
+	for (size_t i = 0; i < LT_DEL_RING; i++) {
+		const lt_del_early_t *d = &r->e[i];
+		if (del_live(d, now) && memcmp(d->id, id, LT_DEL_ID_LEN) == 0 && memcmp(d->pk, pk, LT_DEL_ID_LEN) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool done_live(const lt_done_t *d, uint32_t now)
+{
+	return d->until != 0 && (now == 0 || now <= d->until);
+}
+
+void lt_done_ring_add(lt_done_ring_t *r, const uint8_t g[8], uint32_t until, uint32_t now)
+{
+	if (!r || !g) return;
+	if (until == 0) until = 1;
+	lt_done_t *slot = NULL;
+	for (size_t i = 0; i < LT_DONE_RING; i++) {
+		lt_done_t *d = &r->e[i];
+		if (d->until != 0 && memcmp(d->g, g, 8) == 0) {
+			if (until > d->until) d->until = until; /* closed again: kept until its latest entry expired */
+			return;
+		}
+	}
+	for (size_t i = 0; i < LT_DONE_RING && !slot; i++) {
+		if (!done_live(&r->e[i], now)) slot = &r->e[i];
+	}
+	if (!slot) {
+		/* full of live groups: the one whose entries expire first goes (B24: never a fixed ring order) */
+		slot = &r->e[0];
+		for (size_t i = 1; i < LT_DONE_RING; i++)
+			if (r->e[i].until < slot->until) slot = &r->e[i];
+	}
+	memcpy(slot->g, g, 8);
+	slot->until = until;
+}
+
+bool lt_done_ring_has(const lt_done_ring_t *r, const uint8_t g[8], uint32_t now)
+{
+	if (!r || !g) return false;
+	for (size_t i = 0; i < LT_DONE_RING; i++)
+		if (done_live(&r->e[i], now) && memcmp(r->e[i].g, g, 8) == 0) return true;
+	return false;
 }

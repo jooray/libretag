@@ -58,6 +58,10 @@ bridge that won the claim round) waits `answer_wait_s` (8 s) after its report wa
 the tag executed the command, that report carries CMD_ACK and the owner's app deletes the group's remaining
 entries (NIP-09) within a few seconds, so nothing is sent. Without a deletion it goes as before. No timing
 guess about the report decides it (formal/lean, section 8).
+The runner-up of a command claim round holds back its takeover while such a known send puts the winner in its
+answer wait: it decides cmd_takeover_s after the wait ended. A "command sent" note counts whenever it came, also
+before the round or before the entry arrived here (kept per entry id), so an entry another bridge already sent
+is not sent again.
 
 Cancelling: NIP-09 deletions (kind 5) signed by the entry's own key drop an unsent entry.
 """
@@ -98,12 +102,13 @@ DELETION_KIND = 5        # NIP-09
 MAX_DELETE_IDS = 64      # e tags looked at per deletion
 GROUP_HEX = 8            # ["g", 16 lowercase hex]
 ACK_AFTER_VIA_S = 120.0  # a sibling copy (same entry as `via`) this soon after `via` is never its answer
-BRIDGE_VERSION = "0.8.3"  # announced in kind 38244 (0.8: LT3)
+BRIDGE_VERSION = "0.9.0"  # announced in kind 38244 (0.8: LT3)
 REJECTED_MAX = 4096     # mailbox events already turned down, remembered so a relay's resend is not counted again
 DATA_TYPE_RETRY = quietmesh.CHANNEL_DATA_TYPE_RETRY  # 0xFF6C: the fallback send of a command
 ACK_LEN = quietmesh.ACK_LEN
 ROUTED_ACK_LENS = range(15, ACK_LEN + 1 + quietmesh.ACK_PATH_MAX_HOPS * 3 + 1)  # 13 + 1 + (1 to 3) x hash size 1..3
 NOTE_ACK_NEAR, NOTE_ACK_ROUTED = "1", "2"
+NOTE_CMD_SENT, NOTE_CMD_FALLBACK = "1", "2"  # "command sent" note: ["cmd", ...] (PROTOCOL.md 4.1)
 LT_KEY = channel_key(frames.CHANNEL_LIBRETAG)
 
 
@@ -236,9 +241,16 @@ class LibreTagService:
         self.ack_inflight: dict[str, asyncio.Future] = {}  # report key (y, or via@at) -> ACK being sent
         self.ack_done: OrderedDict[str, float] = OrderedDict()  # report key -> when its ACK was done
         self.fallbacks: dict[str, dict] = {}         # entry id -> armed fallback
+        # entry id -> [(t, pubkey, y, form)] of "command sent" notes (kind 24244 ["cmd"], PROTOCOL.md 4.1), also
+        # for entries not held yet (2048 ids, 8 notes each)
+        self.cmd_notes: dict[str, list[tuple[float, str, str, str]]] = defaultdict(list)
+        self.cmd_busy: set[str] = set()              # entries in a claim round or on their way to the radio
         self.send_refs: dict[str, dict[str, float]] = defaultdict(dict)  # g -> {x a send was for: heard_at}
-        # g -> {x: heard_at} of reports a command of g went out for, by this bridge or the claim winner
+        # g -> {x: heard_at} of reports a command of g went out for: any send of this bridge (untimed, timed, fallback)
+        # or another bridge's "command sent" note (F10)
         self.cmd_refs: dict[str, dict[str, float]] = defaultdict(dict)
+        # F10: what went out before a restart is not known; an entry made before this moment waits like a sent group
+        self.started_at = bridge.clock()
         # g -> {x: heard_at} of live first hearings of the group's untimed y: a timed entry that falls due later
         # checks them against its own via (R34), also when nothing was there to answer at the hearing
         self.group_heard: dict[str, dict[str, float]] = defaultdict(dict)
@@ -246,6 +258,13 @@ class LibreTagService:
         self.timed_busy: set[str] = set()            # timed entries being delivered (not answered yet: R20)
         self.clock_samples: list[float] = []         # now - created_at of live ephemeral events (s)
         self.last_clock = 0.0
+        # PROTOCOL.md 4, "Cancelling": after a start, and once the deletion memory overflowed, no command entry goes
+        # out before the relays were asked for its deletions (EOSE). del_loaded: the 48 h of deletions were read.
+        self.del_loaded = False
+        self.del_load_started = False
+        self.del_evicted_seen = 0
+        self.del_overflow = False
+        self.del_checked: OrderedDict[str, float] = OrderedDict()  # entry id -> checked at
 
     # ------------------------------------------------------------ subscriptions
 
@@ -263,6 +282,14 @@ class LibreTagService:
                                   "since": int(now - market.ANNOUNCE_TTL_S - 86400)}]
             subs["nm-lt-del"] = [{"kinds": [DELETION_KIND], "#k": [str(NOSTR_COMMAND_KIND)],
                                   "since": int(now - self.cfg.mailbox_ttl_s)}]
+            if not self.del_load_started:
+                try:
+                    asyncio.get_running_loop()
+                except RuntimeError:  # no event loop (a synchronous caller): the per-entry check covers it
+                    pass
+                else:
+                    self.del_load_started = True
+                    self.b._spawn(self._load_deletions(now))
             if self.cfg.claim or self.cfg.acks:
                 subs["nm-lt-claim"] = [{"kinds": [NOSTR_CLAIM_KIND], "since": int(now) - 60}]
         return subs
@@ -643,6 +670,11 @@ class LibreTagService:
             self.relay_reports.move_to_end(y)
             while len(self.relay_reports) > 5000:
                 self.relay_reports.popitem(last=False)
+            # F5: a relay copy of the tag's answer cancels an armed fallback as a live hearing does
+            if self.fallbacks:
+                now = self.b.clock()
+                for g in self.b.ledger.groups_of_y(y):
+                    self._cancel_answered_fallbacks(g, y, now, "relay")
 
     @staticmethod
     def _fingerprint(ev: Event) -> str:
@@ -659,6 +691,8 @@ class LibreTagService:
             return  # turned down before and counted then
         before = dict(self.b.stats.c) if fieldlog.enabled() else None
         took = self._take_command_event(ev, now, url)
+        if took and ev.content and ledger.mailbox_pending(ev.id):
+            self._precheck_deletions(ev.id)
         moved = fieldlog.counters_moved(before, self.b.stats.c) if before is not None else []
         if before is not None and moved != ["lt_anchor_again"]:  # an anchor again: every relay reconnect resends them
             tags = [t for t in ev.tags if isinstance(t, list) and len(t) >= 2]
@@ -813,6 +847,10 @@ class LibreTagService:
                               vias=vias):
             stats.inc(("lt_ack_added_timed" if at is not None else "lt_ack_added") if is_ack else
                       ("lt_mailbox_added_timed" if at is not None else "lt_mailbox_added"))
+            if at is None and not is_ack:
+                entry = ledger.entry(ev.id)
+                if entry is not None:
+                    self._apply_cmd_notes(entry, now)
             if at is None:
                 for y in ys:
                     if is_ack:
@@ -834,6 +872,75 @@ class LibreTagService:
         last_use = max(rp.heard_at, rp.used_at or 0)
         return rp.heard_at - self.cfg.timed_max_late_s <= at <= last_use + self.cfg.timed_max_after_report_s
 
+    async def _load_deletions(self, now: float) -> None:
+        """At start: every deletion of a mailbox entry of the last 48 h, from every relay, until EOSE."""
+        query = getattr(self.b.pool, "query_eose", None)
+        if query is None:
+            return
+        evs, ok = await query([{"kinds": [DELETION_KIND], "#k": [str(NOSTR_COMMAND_KIND)],
+                                "since": int(now - self.cfg.mailbox_ttl_s)}], timeout=10.0)
+        for d in evs:
+            self._on_deletion_dict(d, self.b.clock())
+        self.del_loaded = ok
+        self.b.stats.inc("lt_deletions_loaded" if ok else "lt_deletions_load_incomplete")
+        log.info("LT2 deletions of the last 48 h %s: %d", "read" if ok else "read in part", len(evs))
+
+    def _on_deletion_dict(self, d: dict, now: float) -> None:
+        try:
+            ev = Event.from_dict(d)
+        except Exception:  # noqa: BLE001
+            return
+        if ev.kind == DELETION_KIND:
+            self._on_deletion(ev, now)
+
+    async def _deletions_checked(self, entry: MailboxEntry) -> bool:
+        """PROTOCOL.md 4: true when no stored deletion can be missing for this entry. After a start (before the 48 h
+        of deletions were read) and after the deletion memory overflowed, it asks the relays for deletions of this
+        very event and needs EOSE from each of them."""
+        if self.del_loaded and not self.del_overflow:
+            return True
+        if entry.event_id in self.del_checked:
+            return True
+        query = getattr(self.b.pool, "query_eose", None)
+        if query is None:
+            return False
+        now = self.b.clock()
+        evs, ok = await query([{"kinds": [DELETION_KIND], "#e": [entry.event_id],
+                                "since": int(now - self.cfg.mailbox_ttl_s)}], timeout=3.0)
+        for d in evs:
+            self._on_deletion_dict(d, self.b.clock())
+        if ok:
+            self.del_checked[entry.event_id] = now
+            while len(self.del_checked) > 4096:
+                self.del_checked.popitem(last=False)
+        self.b.stats.inc("lt_cmd_deletions_checked" if ok else "lt_cmd_deletions_unchecked")
+        return ok
+
+    async def _deletion_gate(self, entry: MailboxEntry, ref: str) -> bool:
+        """Before the claim round: the entry goes on only when its deletions are checked and it is still pending."""
+        if not await self._deletions_checked(entry):
+            fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="deletions_unchecked")
+            log.warning("LT2 command for %s not sent: its deletions could not be checked with the relays", ref)
+            return False
+        if not self.b.ledger.mailbox_pending(entry.event_id):
+            self.b.stats.inc("lt_cmd_cancelled_meanwhile")  # the check found a deletion
+            fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="cancelled")
+            return False
+        return True
+
+    def _precheck_deletions(self, event_id: str) -> None:
+        """A command entry arrived while the gate is on: check its deletions now, so the send does not wait."""
+        if (self.del_loaded and not self.del_overflow) or event_id in self.del_checked:
+            return
+        entry = self.b.ledger.entry(event_id)
+        if entry is None or entry.ack or not entry.payload:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self.b._spawn(self._deletions_checked(entry))
+
     def _on_deletion(self, ev: Event, now: float) -> None:
         """NIP-09 kind 5 for mailbox events: cancels an entry signed by the same key (PROTOCOL.md 4)."""
         stats = self.b.stats
@@ -849,17 +956,28 @@ class LibreTagService:
             return
         for eid in ids:
             res = self.b.ledger.mailbox_cancel(eid, ev.pubkey, now, self.cfg.mailbox_cap)
-            if res == "cancelled":
-                stats.inc("lt_mailbox_cancelled")
+            if res in ("cancelled", "sent"):
+                # F5: the owner withdrew it, or confirmed the command: an armed fallback flood has nothing to do
                 fb = self.fallbacks.pop(eid, None)
                 if fb is not None:
                     fb["cancelled"] = "deleted"
+                    stats.inc("lt_fallback_cancelled")
+                    fieldlog.ev("fallback", id=eid, xc=fb["xc"], state="cancelled", reason="deleted")
+            if res == "cancelled":
+                stats.inc("lt_mailbox_cancelled")
                 log.info("LT2 mailbox entry %s cancelled", eid[:12])
             elif res == "sent":
                 stats.inc("lt_mailbox_cancel_too_late")
                 log.info("LT2 mailbox entry %s cancelled, but it was already transmitted", eid[:12])
             elif res == "other_key":
                 stats.inc("lt_mailbox_cancel_bad_key")
+        if self.b.ledger.cancel_evicted > self.del_evicted_seen:
+            # a flood of deletions pushed real ones out: from now on every entry is checked before it goes out
+            self.del_evicted_seen = self.b.ledger.cancel_evicted
+            if not self.del_overflow:
+                stats.inc("lt_deletions_overflow")
+                log.warning("LT2 deletion memory overflowed: entries are checked with the relays before a send")
+            self.del_overflow = True
 
     def _on_claim(self, ev: Event, now: float) -> None:
         if ev.id in self.own_ids:
@@ -870,6 +988,9 @@ class LibreTagService:
             return
         if "miss" in t:
             return  # for the apps
+        if "cmd" in t:
+            self._on_cmd_note(ev, t, now)
+            return
         y = t.get("y")
         if not _y(y) or not isinstance(ev.created_at, int) or abs(now - ev.created_at) > CLAIM_MAX_AGE_S:
             return
@@ -892,11 +1013,66 @@ class LibreTagService:
                     known=self.known(ev.pubkey))
         self.b.stats.inc("lt_claim_seen")
 
+    def _on_cmd_note(self, ev: Event, t: dict, now: float) -> None:
+        """Another bridge's radio took a command frame for entry e (report y): the runner-up stays silent, the
+        report counts as answered for that key, and an own fallback of the same entry is not needed twice."""
+        e, y = t.get("e"), t.get("y")
+        if t.get("cmd") not in (NOTE_CMD_SENT, NOTE_CMD_FALLBACK) or not isinstance(e, str) or not is_lower_hex(e, 32) \
+                or not _y(y) or not isinstance(ev.created_at, int) or abs(now - ev.created_at) > CLAIM_MAX_AGE_S:
+            return
+        if not ev.verify():
+            return
+        # kept also for an entry this bridge does not hold yet (bounded): when the entry arrives later (a late
+        # entry, another relay), the note still says it went on air (_apply_cmd_notes)
+        if len(self.cmd_notes[e]) < 8:
+            self.cmd_notes[e].append((now, ev.pubkey, y, t["cmd"]))
+        while len(self.cmd_notes) > 2048:
+            self.cmd_notes.pop(next(iter(self.cmd_notes)))
+        fieldlog.ev("cmd_note", y=y, id=e, pubkey=ev.pubkey, form=t["cmd"])
+        entry = self.b.ledger.entry(e)
+        if entry is not None:
+            self._apply_cmd_note(entry, ev.pubkey, y, t["cmd"], now)
+
+    def _apply_cmd_note(self, entry: MailboxEntry, pubkey: str, y: str, form: str, now: float) -> None:
+        if not self._note_counts(entry, pubkey):
+            return
+        self.b.stats.inc("lt_cmd_note_seen")
+        e = entry.event_id
+        if entry.grp:
+            # the group's Pc went on air for report y (either form): a later report of the group may be the answer (F10)
+            rp = self.b.ledger.report_path(y, now - self.cfg.report_path_ttl_s)
+            self.cmd_refs[entry.grp].setdefault(y, rp.heard_at if rp is not None else now)
+        if form == NOTE_CMD_SENT:
+            for ey in self.b.ledger.entry_ys(e):
+                self.b.ledger.answer(f"{ey}:{entry.pubkey}", now)  # copy 10 of the report: not sent again
+        else:
+            fb = self.fallbacks.pop(e, None)  # another bridge flooded it already
+            if fb is not None:
+                fb["cancelled"] = "noted"
+                self.b.stats.inc("lt_fallback_cancelled")
+
+    def _apply_cmd_notes(self, entry: MailboxEntry, now: float) -> None:
+        """An entry that arrives after another bridge's "command sent" note for it: the note counts now."""
+        for _, pk, y, form in list(self.cmd_notes.get(entry.event_id, ())):
+            self._apply_cmd_note(entry, pk, y, form, now)
+
+    def _cmd_noted(self, entry: MailboxEntry) -> bool:
+        """A counting "command sent" note (either form) names this entry, whenever it came: before this bridge's
+        own round, or before the entry reached this bridge. The entry is for one report, so it went on air."""
+        return any(self._note_counts(entry, pk) for _, pk, _, _ in self.cmd_notes.get(entry.event_id, ()))
+
+    def _cmd_sent_note(self, entry: MailboxEntry, y: str, form: str, now: float) -> None:
+        """PROTOCOL.md 4.1: after the radio took a command frame, a "command sent" note names the entry."""
+        tags = [["y", y], ["cmd", form], ["e", entry.event_id]]
+        if entry.grp:
+            tags.append(["g", entry.grp])
+        self._note(tags, now)
+
     def _on_done_claim(self, ev: Event, t: dict, now: float) -> None:
         """Another bridge says the tracker answered group g with report x. Accepted only from a known
-        bridge, never using an anchor `via` as `x`, with this bridge's own evidence of report x; non-peer
-        announced bridges are accepted only when this bridge actually sent group g and x is a valid
-        post-send answer. Cancels any armed fallbacks for group g as well."""
+        bridge, never using an anchor `via` as `x`, with this bridge's own evidence of report x (PROTOCOL.md 4).
+        This bridge need not have sent g itself (F11): the claimant did; x must not be older than the group's
+        timed entries. An armed fallback of g ends when x answers its send (R34)."""
         stats, ledger = self.b.stats, self.b.ledger
         g, x = t.get("g"), t.get("done")
         if not self.cfg.group_ack or not _g(g) or not _y(x) or not isinstance(ev.created_at, int) \
@@ -921,27 +1097,12 @@ class LibreTagService:
             stats.inc("lt_group_done_claim_ignored")
             return
         latest_seen = max(s_ for s_ in seen if s_ <= now + 5)
-        is_peer = ev.pubkey in self.peers
-        refs = dict(self.send_refs.get(g, {}))
-        if refs:
-            containing = [ys for ys in ledger.group_untimed(g).values() if x in ys]
-            valid = any(
-                all(r != x and rh is not None and latest_seen - rh >= ACK_AFTER_VIA_S for r, rh in refs.items() if r in ys)
-                and all(rh is None or latest_seen >= rh - 5 for rh in refs.values())
-                for ys in containing)
-        elif is_peer:
-            min_created = min((e.created_at for e in timed), default=0)
-            valid = latest_seen >= min_created - 15
-        else:
-            valid = False
-        if not valid:
+        # F11: no send of g from here is needed, the claimant sent it. x only must not be older than the command.
+        min_created = min((e.created_at for e in timed), default=0)
+        if latest_seen < min_created - 15:
             stats.inc("lt_group_done_claim_ignored")
             return
-        for fid in armed:
-            fb = self.fallbacks.pop(fid, None)
-            if fb is not None:
-                fb["cancelled"] = x
-                stats.inc("lt_fallback_cancelled")
+        self._cancel_answered_fallbacks(g, x, now, "claim")  # an own fallback only when x answers its send (R34)
         n = ledger.group_close(g, now)
         stats.inc("lt_group_closed_by_claim")
         log.info("LT2 group %s answered (claim from another bridge): %d timed entries dropped", g, n)
@@ -956,18 +1117,7 @@ class LibreTagService:
         for g in ledger.groups_of_y(x):
             self.group_heard[g][x] = heard_at
             containing = [ys for ys in ledger.group_untimed(g).values() if x in ys]
-            for fid, fb in list(self.fallbacks.items()):
-                if fb["g"] == g and any(fb["ref"] not in ys for ys in containing):
-                    self.fallbacks.pop(fid, None)
-                    fb["cancelled"] = x
-                    ms = round((now - fb["t"]) * 1000)
-                    self.b.stats.inc("lt_fallback_cancelled")
-                    fieldlog.ev("fallback", id=fid, xc=fb["xc"], state="cancelled", x=x, ms=ms)
-                    fieldlog.ev("answer_seen", id=fid, xc=fb["xc"], x=x, ms=ms)
-                    if fb["how"] == "path":
-                        self.b.stats.inc("lt_path_cmd_confirmed")
-                        fieldlog.ev("path_use", x=fb["ref"], via=fb.get("via"), hops=fb.get("hops"), what="cmd",
-                                    confirmed=True)
+            self._cancel_answered_fallbacks(g, x, now, "radio")
             if not self.cfg.group_ack or ledger.group_done(g):
                 continue
             # P1.1 / R34: close a command group only after an actual send of g (send_refs), not
@@ -979,6 +1129,23 @@ class LibreTagService:
                 for ys in containing)
             if answer:
                 self._close_group(g, x, now, "next report")
+
+    def _cancel_answered_fallbacks(self, g: str, x: str, now: float, src: str) -> None:
+        """Report x answers group g's sends for other reports (x is a y of an untimed entry that is not the one a
+        fallback was armed for): those fallbacks are cancelled (R34; F5 adds the relay copy)."""
+        containing = [ys for ys in self.b.ledger.group_untimed(g).values() if x in ys]
+        for fid, fb in list(self.fallbacks.items()):
+            if fb["g"] == g and any(fb["ref"] not in ys for ys in containing):
+                self.fallbacks.pop(fid, None)
+                fb["cancelled"] = x
+                ms = round((now - fb["t"]) * 1000)
+                self.b.stats.inc("lt_fallback_cancelled")
+                fieldlog.ev("fallback", id=fid, xc=fb["xc"], state="cancelled", x=x, ms=ms, src=src)
+                fieldlog.ev("answer_seen", id=fid, xc=fb["xc"], x=x, ms=ms)
+                if fb["how"] == "path":
+                    self.b.stats.inc("lt_path_cmd_confirmed")
+                    fieldlog.ev("path_use", x=fb["ref"], via=fb.get("via"), hops=fb.get("hops"), what="cmd",
+                                confirmed=True)
 
     def _answered_before(self, entry: MailboxEntry, rp: ReportPath, now: float) -> str | None:
         """A report of the group heard after an actual send of g that answers it (P1.1 / R34).
@@ -1049,6 +1216,8 @@ class LibreTagService:
             if self._open_flood(entry, flood):
                 ledger.open_tx_add(self.b.clock())
             stats.inc("lt_fallback_sent")
+            self.cmd_refs[fb["g"]].setdefault(fb["ref"], fb["t"])  # F10 (normally there since the first send)
+            self._cmd_sent_note(entry, fb["ref"], NOTE_CMD_FALLBACK, self.b.clock())
             log.info("LT2 command for %s: no answer in %.0f s, fallback flood (0xFF6C)", entry.y,
                      self.cfg.fallback_after_s)
 
@@ -1189,8 +1358,10 @@ class LibreTagService:
             stats.inc("lt_cmd_unsigned")  # no key locked, or entries from strangers only: nothing goes out
             return
         for pk in dict.fromkeys(e.pubkey for e in signed):
-            # per locked key, the entry seen first whose route allows sending from here
-            mine = [e for e in signed if e.pubkey == pk]
+            # per locked key the newest entry (highest created_at, ties: seen first; PROTOCOL.md 4.2, F6): a lost
+            # deletion or a second controller leaves an older command next to its replacement, which must not
+            # go first. Among the newest, the one whose route allows sending from here.
+            mine = market.newest_of_key([e for e in signed if e.pubkey == pk])
             chosen = next(((e, pl) for e in mine for pl in [self._plan_heard("cmd", e, dg, p, now)] if pl is not None),
                           None)
             if chosen is None:
@@ -1199,20 +1370,25 @@ class LibreTagService:
                             reason="not_direct" if mine[0].route in ("near", "direct") else "no_path")
                 continue
             entry, plan = chosen
-            if not ledger.answer(f"{y}:{pk}", now):
+            # F9: the report counts as answered once the frame went out or a "command sent" note came, not before
+            if ledger.answered(f"{y}:{pk}") or entry.event_id in self.cmd_busy:
                 stats.inc("lt_cmd_already_answered")
                 continue
-            self.b._spawn(self._deliver(entry, plan, p if len(p) == REPORT_P_LEN else None, y, heard_at,
-                                        self._answer_wait(entry, y, heard_at, now)))
+            self._spawn_deliver(entry, plan, p if len(p) == REPORT_P_LEN else None, y, heard_at,
+                                self._answer_wait(entry, y, heard_at, now))
 
     def _answer_wait(self, entry: MailboxEntry, x: str, heard_at: float, now: float) -> float:
         """How long after report x was heard the entry waits for the owner's deletion: answer_wait_s when a
         command of its group already went out for another report (not a copy of x), else 0. The report may be
-        the tag's answer; the app deletes the group's entries once it sees CMD_ACK in it."""
+        the tag's answer; the app deletes the group's entries once it sees CMD_ACK in it. Every transmission of
+        the group counts (untimed, timed, fallback, another bridge's "command sent" note); an entry made before
+        this bridge started waits until a send of its group is known, since sends before a restart are not (F10)."""
         g = entry.grp
-        refs = self.cmd_refs.get(g) if g else None
-        if not refs or self.cfg.answer_wait_s <= 0:
+        if not g or self.cfg.answer_wait_s <= 0:
             return 0.0
+        refs = self.cmd_refs.get(g)
+        if not refs:
+            return self.cfg.answer_wait_s if entry.created_at < self.started_at else 0.0
         untimed = list(self.b.ledger.group_untimed(g).values())
         for r in refs:
             if r == x or any(x in ys and r in ys for ys in untimed):
@@ -1238,10 +1414,22 @@ class LibreTagService:
             stats.inc("lt_cmd_route_too_far")
             return
         entry, plan = chosen
-        if not ledger.answer(f"{y}:{pubkey}", now):
+        if ledger.answered(f"{y}:{pubkey}") or entry.event_id in self.cmd_busy:
             return  # this key already got its command out for this report
         stats.inc("lt_cmd_late")
-        self.b._spawn(self._deliver(entry, plan, p, y, rp.heard_at, self._answer_wait(entry, y, rp.heard_at, now)))
+        self._spawn_deliver(entry, plan, p, y, rp.heard_at, self._answer_wait(entry, y, rp.heard_at, now))
+
+    def _spawn_deliver(self, entry: MailboxEntry, plan: Plan, p: bytes | None, y: str, heard_at: float,
+                       answer_wait_s: float) -> None:
+        self.cmd_busy.add(entry.event_id)
+
+        async def run():
+            try:
+                await self._deliver(entry, plan, p, y, heard_at, answer_wait_s)
+            finally:
+                self.cmd_busy.discard(entry.event_id)
+
+        self.b._spawn(run())
 
     def _rank(self, entry: MailboxEntry, pubkey: str, hops: int, score: bytes) -> tuple:
         ps = entry.p
@@ -1253,15 +1441,10 @@ class LibreTagService:
         A command claim for an untimed entry also from an announced bridge (or one the entry names) that proves
         it heard the report. Timed command entries have no secret to prove hearing with, so only peers count
         there. An ignored claim costs at worst a second transmission (PROTOCOL.md 4.1, "Claims")."""
-        if pubkey in self.peers:
-            return True
         if entry.ack:
-            return pubkey in self.announced or pubkey in entry.p
-        if entry.at is not None or p is None or proof is None:
-            return False
-        if not (pubkey in self.announced or pubkey in entry.p):
-            return False
-        return proof == market.claim_proof(p, pubkey)
+            return pubkey in self.peers or pubkey in self.announced or pubkey in entry.p
+        return market.cmd_claim_counts(pubkey in self.peers, pubkey in self.announced, pubkey in entry.p,
+                                       entry.at is not None, proof, p, pubkey)
 
     def _note_counts(self, entry: MailboxEntry, pubkey: str) -> bool:
         """An "ack sent" note counts under the same rule as an ACK claim."""
@@ -1339,16 +1522,24 @@ class LibreTagService:
             stats.inc(why)
             fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason=self._reason(why))
             return
-        if self.cfg.claim and await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref) != 0:
+        if not await self._deletion_gate(entry, ref):
+            return
+        if self._cmd_noted(entry):
+            # another bridge already put this entry on air (its note came before our round, or before the entry
+            # reached us): the report is answered for this key
+            stats.inc("lt_cmd_noted_skip")
+            fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="noted")
+            return
+        place = await self._claim(entry, plan.hops, self.cfg.claim_wait_s, p, ref) if self.cfg.claim else 0
+        step = market.cmd_round_step("round", place, False, True, 0.0)
+        if step == "takeover" and await self._cmd_takeover(entry, heard_at, answer_wait_s):
+            stats.inc("lt_cmd_takeover")  # the winner sent no "command sent" note in time: the runner-up sends
+            fieldlog.ev("cmd_takeover", id=entry.event_id, y=ref, xc=entry.payload[:4])
+        elif step != "send":
+            # the winner's "command sent" note (_on_cmd_note) sets the group's ref and closes the report's copies;
+            # without it the next copy of the report gets another round
             stats.inc("lt_cmd_lost_claim")
-            fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="lost_claim")
-            if entry.grp:
-                self.cmd_refs[entry.grp][ref] = heard_at  # the winner sends it
-            # Close all sibling y tags of this report entry (e.g. copy 10 arriving 8 s later)
-            # so a bridge that lost the claim on copy 0 does not re-transmit on copy 10.
-            now_lost = self.b.clock()
-            for ey in self.b.ledger.entry_ys(entry.event_id):
-                self.b.ledger.answer(f"{ey}:{entry.pubkey}", now_lost)
+            fieldlog.ev("tx_skip", id=entry.event_id, y=ref, xc=entry.payload[:4], reason="lost_claim", place=place)
             return
         if answer_wait_s > 0:
             # after the claim round (the proof needs P still secret): the report may be the tag's answer, and
@@ -1362,10 +1553,31 @@ class LibreTagService:
         await self._after_ack(ref)
         ok, _ = await self._send(entry, plan)
         if ok:
+            now = self.b.clock()
+            for ey in self.b.ledger.entry_ys(entry.event_id):
+                self.b.ledger.answer(f"{ey}:{entry.pubkey}", now)  # F9: answered once the frame went out
             if entry.grp:
                 self.send_refs[entry.grp][ref] = heard_at
                 self.cmd_refs[entry.grp][ref] = heard_at
-            self._arm_fallback(entry, plan, ref, self.b.clock())
+            self._cmd_sent_note(entry, ref, NOTE_CMD_SENT, now)
+            self._arm_fallback(entry, plan, ref, now)
+
+    async def _cmd_takeover(self, entry: MailboxEntry, heard_at: float, answer_wait_s: float) -> bool:
+        """The runner-up of a lost command round: send when the winner's "command sent" note does not come within
+        cmd_takeover_s after the round and the report is still at most late_max_s old (PROTOCOL.md 4.1). When a
+        send of the entry's group is known (answer_wait_s > 0), the winner may be in its answer wait: no takeover
+        before cmd_takeover_s after that wait ended (PROTOCOL.md 4.3)."""
+        await asyncio.sleep(self.cfg.cmd_takeover_s)
+        aw = answer_wait_s
+        while True:
+            step = market.cmd_round_step("takeover", 1, self._cmd_noted(entry),
+                                         self.b.ledger.mailbox_pending(entry.event_id), self.b.clock() - heard_at,
+                                         self.cfg.late_max_s, aw, self.cfg.cmd_takeover_s)
+            if step != "wait":
+                return step == "send"
+            self.b.stats.inc("lt_cmd_takeover_waits")
+            await asyncio.sleep(max(0.0, heard_at + aw + self.cfg.cmd_takeover_s - self.b.clock()))
+            aw = 0.0
 
     def _timed_blocked(self, entry: MailboxEntry, now: float) -> str | None:
         """Why a timed command may not go out now (A3, A4, groups), or None. ACKs have their own budget."""
@@ -1719,6 +1931,8 @@ class LibreTagService:
                 self._miss_no_path(entry, now)
                 return
             why = self._timed_blocked(entry, now) or self._send_blocked(entry, plan, now)
+            if not why and not await self._deletion_gate(entry, entry.y):
+                return
             if why:
                 stats.inc(why)
                 if why == "lt_cmd_group_done":
@@ -1745,7 +1959,10 @@ class LibreTagService:
             if ok:
                 stats.inc("lt_cmd_timed_sent")
                 if entry.grp:
-                    self.send_refs[entry.grp][entry.via] = rp.heard_at if rp else self.b.clock()
+                    t_ref = rp.heard_at if rp else self.b.clock()
+                    self.send_refs[entry.grp][entry.via] = t_ref
+                    self.cmd_refs[entry.grp][entry.via] = t_ref  # F10: report via + 1 may be the answer
+                self._cmd_sent_note(entry, entry.via, NOTE_CMD_SENT, self.b.clock())
                 self._arm_fallback(entry, plan, entry.via, self.b.clock())
             elif why in ("radio", "blocked"):
                 self._miss(entry, why, self.b.clock())

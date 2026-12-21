@@ -146,6 +146,8 @@
     <string name="commands">Comandos</string>
     <string name="snack_confirmed">%1$s confirmó %2$s</string>
     <string name="slip_cancel">Cancelar comando</string>
+    <string name="slip_send_again">Enviar de nuevo</string>
+    <string name="slip_send_again_gone">Este comando ya no se puede enviar de nuevo. Elígelo en los botones de arriba.</string>
     <string name="note_view_only">Compartido contigo por %1$s · solo ver. Los comandos están desactivados.</string>
     <string name="lost_dialog_title">¿Activar el modo Perdido en %1$s?</string>
     <string name="lost_dialog_text">Informes cada 10 min durante 24 h. Gasta cerca de un tercio de la batería.</string>
@@ -196,6 +198,7 @@
     <string name="home_list_order">%1$s · primero las alarmas, luego por antigüedad</string>
     <string name="fit_all">Ver todos</string>
     <string name="fit">Ajustar</string>
+    <string name="zoom_in">Acercar</string>
     <string name="hide_map">Ocultar mapa</string>
     <string name="show_map">Mostrar mapa</string>
     <string name="all_tags">Todos los localizadores</string>
@@ -203,6 +206,7 @@
     <string name="empty_title">Conecta un localizador a este teléfono con un cable USB-C para emparejarlo.</string>
     <string name="empty_sub">Al emparejar, el localizador queda ligado a este teléfono. Nada pasa por una cuenta ni por un servidor.</string>
     <string name="empty_scan_shared">¿Te han compartido un localizador? Escanea su código</string>
+    <string name="empty_get_tag">¿Aún no tienes localizador? Mira dónde conseguirlo</string>
     <string name="banner_offline">Sin conexión. Se muestran los informes guardados y la antigüedad sigue contando.</string>
     <string name="banner_nostr">Solo Nostr. MeshCore Open no está conectado, así que los informes llegan por puentes.</string>
     <string name="banner_no_repeaters">Descarga el mapa de repetidores para estimar zonas sin GPS.</string>

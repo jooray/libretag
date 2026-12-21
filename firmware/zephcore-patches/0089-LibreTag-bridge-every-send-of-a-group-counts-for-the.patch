@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 19 Dec 2026 02:17:04 +0100
+Subject: [PATCH] LibreTag bridge: every send of a group counts for the answer
+ wait, restart wait, done claims without an own send, done groups kept until
+ their entries expire (F10, F11, B24)
+
+---
+ zephcore/app/BridgeMesh.cpp | 98 +++++++++++++++++--------------------
+ zephcore/app/BridgeMesh.h   | 17 ++-----
+ 2 files changed, 49 insertions(+), 66 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index 1f9f756..048bd30 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -67,7 +67,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	  _last_announce_ms(0), _announced_once(false),
+ 	  _dedup_pos(0), _onair_pos(0), _mb_seq(0),
+ 	  _known_bridge_count(0), _known_bridge_pos(0),
+-	  _sref_pos(0), _done_pos(0), _claim_pos(0), _ack_tx_pos(0), _ack_tx_n(0)
++	  _sref_pos(0), _claim_pos(0), _ack_tx_pos(0), _ack_tx_n(0)
+ {
+ 	memset(&_stats, 0, sizeof(_stats));
+ 	memset(_dedup_ids, 0, sizeof(_dedup_ids));
+@@ -78,7 +78,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	memset(_locks, 0, sizeof(_locks));
+ 	memset(_fb, 0, sizeof(_fb));
+ 	memset(_srefs, 0, sizeof(_srefs));
+-	memset(_done_groups, 0, sizeof(_done_groups));
++	memset(&_done, 0, sizeof(_done));
+ 	memset(_acktx, 0, sizeof(_acktx));
+ 	memset(_claims, 0, sizeof(_claims));
+ 	memset(_ack_tx_s, 0, sizeof(_ack_tx_s));
+@@ -509,27 +509,25 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 
+ bool BridgeMesh::isGroupDone(const uint8_t group[8]) const
+ {
+-	if (!group) return false;
+-	for (size_t i = 0; i < DONE_CAP; i++) {
+-		if (_done_groups[i].used && memcmp(_done_groups[i].group, group, 8) == 0) {
+-			return true;
+-		}
+-	}
+-	return false;
++	return group && lt_done_ring_has(&_done, group, nowUnix());
+ }
+ 
+-void BridgeMesh::markGroupDone(const uint8_t group[8])
++void BridgeMesh::markGroupDone(const uint8_t group[8], uint32_t now)
+ {
+-	if (!group || isGroupDone(group)) return;
+-	_done_groups[_done_pos].used = true;
+-	memcpy(_done_groups[_done_pos].group, group, 8);
+-	_done_pos = (_done_pos + 1) % DONE_CAP;
++	/* closed until the last of its entries a relay could send again expired (B24) */
++	if (!group) return;
++	uint32_t until = 0;
++	for (size_t i = 0; i < MB_CAP; i++)
++		if (_mb[i].used && _mb[i].has_group && memcmp(_mb[i].group, group, 8) == 0 && _mb[i].expires_ts > until)
++			until = _mb[i].expires_ts;
++	if (until == 0) until = (now ? now : nowUnix()) + 51u * 3600u;
++	lt_done_ring_add(&_done, group, until, now);
+ }
+ 
+ void BridgeMesh::cancelGroup(const uint8_t group[8])
+ {
+ 	if (!group) return;
+-	markGroupDone(group);
++	markGroupDone(group, nowUnix());
+ 	for (size_t i = 0; i < FB_CAP; i++) {
+ 		if (_fb[i].used && _fb[i].has_group && memcmp(_fb[i].group, group, 8) == 0) {
+ 			_fb[i].used = false;
+@@ -645,20 +643,25 @@ void BridgeMesh::onLiveReportAnswer(const uint8_t x[4], uint32_t now)
+ 	}
+ }
+ 
+-/* A command of e's group already went out from here for another report (not a copy of lk): report lk may be
+- * the tag's answer, so e waits LT_ANSWER_WAIT_MS for the owner's deletion (Python lt2svc._answer_wait). */
++/* A command of e's group already went out for another report (not a copy of lk): report lk may be the tag's
++ * answer, so e waits LT_ANSWER_WAIT_MS for the owner's deletion (Python lt2svc._answer_wait). Every send counts,
++ * a timed one too (F10). After a restart the sends before it are not known: an entry made before this start waits
++ * until a send of its group is known. */
+ bool BridgeMesh::groupSentBefore(const MailboxEntry &e, const PathLock &lk) const
+ {
+ 	if (e.is_ack || e.has_at || !e.has_group) return false;
+ 	const MailboxEntry *ex = findUntimedGroupY(e.group, lk.x);
++	bool any = false;
+ 	for (size_t i = 0; i < SREF_CAP; i++) {
+ 		const SendRef &sr = _srefs[i];
+-		if (!sr.used || !sr.untimed || memcmp(sr.group, e.group, 8) != 0) continue;
++		if (!sr.used || memcmp(sr.group, e.group, 8) != 0) continue;
++		any = true;
+ 		if (memcmp(sr.ref_x, lk.x, 4) == 0) continue;
+ 		if (ex != nullptr && findUntimedGroupY(e.group, sr.ref_x) == ex) continue; /* a copy of that report */
+ 		return true;
+ 	}
+-	return false;
++	uint32_t now = nowUnix();
++	return !any && now > 0 && e.created_at < now - uptimeS();
+ }
+ 
+ bool BridgeMesh::authorHasLock(const uint8_t pk[32]) const
+@@ -891,7 +894,6 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 			memcpy(sr.group, e.group, 8);
+ 			memcpy(sr.ref_x, lk.x, 4);
+ 			sr.sent_ts = now;
+-			sr.untimed = !e.has_at;
+ 			_sref_pos = (_sref_pos + 1) % SREF_CAP;
+ 		}
+ 
+@@ -1088,45 +1090,33 @@ void BridgeMesh::handleRelayClaim24244(const uint8_t pk[32], uint32_t created_at
+ 		return;
+ 	}
+ 
+-	/* P1.3 / R34: done claim cancels group fallback & remaining timed entries ONLY from a known
+-	 * bridge, ONLY for a group we actually sent (_srefs[]), ONLY with our own RF evidence of
+-	 * report x (_locks[]), where x is an untimed y of group g, NOT a via of g, and not the
+-	 * same ref_x we sent on (unless >= 120 s later). */
++	/* PROTOCOL.md 4: a done claim drops the group's remaining timed entries only from a known bridge, with our
++	 * own RF evidence of report x (_locks[]), where x is an untimed y of group g and NOT a via of g, and x not
++	 * older than the group's timed entries. We need not have sent g ourselves (F11): the claimant did. Our own
++	 * fallbacks that x answers already ended when we heard x (onLiveReportAnswer). */
+ 	const char *dg = strstr(tags_json, "[\"done\",\"");
+ 	const char *gp = strstr(tags_json, "[\"g\",\"");
+ 	if (dg && gp && isKnownBridge(pk)) {
+ 		uint8_t dx[4], g_bytes[8];
+-		if (lt_hex_decode(dg + 9, dx, 4) && lt_hex_decode(gp + 6, g_bytes, 8)) {
+-			const MailboxEntry *ex = findUntimedGroupY(g_bytes, dx);
+-			if (ex && !isGroupTimedVia(g_bytes, dx)) {
+-				uint32_t dx_heard = 0;
+-				bool heard = false;
+-				for (size_t i = 0; i < LOCK_CAP; i++) {
+-					if (_locks[i].used && memcmp(_locks[i].x, dx, 4) == 0 &&
+-					    (now == 0 || _locks[i].heard_ts <= now + 5u)) {
+-						heard = true;
+-						dx_heard = _locks[i].heard_ts;
+-						break;
+-					}
+-				}
+-				bool valid_after_send = false;
+-				if (heard) {
+-					for (size_t i = 0; i < SREF_CAP; i++) {
+-						if (!_srefs[i].used || memcmp(_srefs[i].group, g_bytes, 8) != 0) continue;
+-						const MailboxEntry *er = findUntimedGroupY(g_bytes, _srefs[i].ref_x);
+-						bool same_entry = (er != nullptr && er == ex);
+-						if (same_entry && (memcmp(dx, _srefs[i].ref_x, 4) == 0 ||
+-								   (dx_heard > 0 && _srefs[i].sent_ts > 0 && dx_heard < _srefs[i].sent_ts + 120u))) {
+-							continue;
+-						}
+-						if (dx_heard > 0 && _srefs[i].sent_ts > 0 && dx_heard < _srefs[i].sent_ts) continue;
+-						valid_after_send = true;
+-						break;
+-					}
+-				}
+-				if (valid_after_send) {
+-					cancelGroup(g_bytes);
++		if (lt_hex_decode(dg + 9, dx, 4) && lt_hex_decode(gp + 6, g_bytes, 8) &&
++		    findUntimedGroupY(g_bytes, dx) && !isGroupTimedVia(g_bytes, dx)) {
++			const PathLock *lk = findLock(dx);
++			uint32_t min_created = UINT32_MAX;
++			for (size_t i = 0; i < MB_CAP; i++) {
++				const MailboxEntry &m = _mb[i];
++				if (m.used && !m.sent && m.has_at && m.has_group && memcmp(m.group, g_bytes, 8) == 0 &&
++				    m.created_at < min_created)
++					min_created = m.created_at;
++			}
++			if (lk && min_created != UINT32_MAX && (now == 0 || lk->heard_ts <= now + 5u) &&
++			    lk->heard_ts + 15u >= min_created) {
++				markGroupDone(g_bytes, now);
++				for (size_t i = 0; i < MB_CAP; i++) {
++					MailboxEntry &m = _mb[i];
++					if (m.used && !m.sent && m.has_at && m.has_group && memcmp(m.group, g_bytes, 8) == 0)
++						m.sent = true;
+ 				}
++				bridge_diag("grp done by claim");
+ 			}
+ 		}
+ 	}
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index b047285..b742b30 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -170,32 +170,25 @@ class BridgeMesh : public Dispatcher {
+ #ifdef CONFIG_ESP_SPIRAM
+ 	static constexpr size_t FB_CAP = 16;
+ 	static constexpr size_t SREF_CAP = 16;
+-	static constexpr size_t DONE_CAP = 16;
+ #else
+ 	static constexpr size_t FB_CAP = 8;
+ 	static constexpr size_t SREF_CAP = 8;
+-	static constexpr size_t DONE_CAP = 8;
+ #endif
+ 	FallbackEntry _fb[FB_CAP];
+ 
+-	/* Sent command group references (P1.1 / P2.8): only actual sends can be answered */
++	/* Command group sends (P1.1 / P2.8): a report after one may be the tag's answer. Every transmission of the
++	 * group counts for the answer wait (F10): untimed or timed, sent for report ref_x (a timed one: its via) */
+ 	struct SendRef {
+ 		bool used;
+ 		uint8_t group[8];
+ 		uint8_t ref_x[4];
+ 		uint32_t sent_ts;
+-		bool untimed;       /* an untimed entry, sent for report ref_x (sits in the padding) */
+ 	};
+ 	SendRef _srefs[SREF_CAP];
+ 	size_t _sref_pos;
+ 
+-	/* Closed command groups ring */
+-	struct DoneGroup {
+-		bool used;
+-		uint8_t group[8];
+-	};
+-	DoneGroup _done_groups[DONE_CAP];
+-	size_t _done_pos;
++	/* Closed command groups, each kept until its entries expired (B24) */
++	lt_done_ring_t _done;
+ 
+ 	/* ACKs in flight (PROTOCOL.md 4.3; review 2026-12-10 #5): each holds one slot of the hourly ACK budget
+ 	 * from before its claim round until it went on air (logTx), failed (onTxAbandoned) or its window ended.
+@@ -260,7 +253,7 @@ class BridgeMesh : public Dispatcher {
+ 	void onairAdd(const uint8_t *data, size_t len);
+ 	uint32_t nowUnix() const;
+ 	bool isGroupDone(const uint8_t group[8]) const;
+-	void markGroupDone(const uint8_t group[8]);
++	void markGroupDone(const uint8_t group[8], uint32_t now);
+ 	void cancelGroup(const uint8_t group[8]);
+ 	bool isGroupTimedVia(const uint8_t group[8], const uint8_t x[4]) const;
+ 	bool isKnownBridge(const uint8_t pk[32]) const;

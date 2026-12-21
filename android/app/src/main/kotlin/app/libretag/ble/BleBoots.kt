@@ -24,7 +24,7 @@ object BleBoots {
         val p = t.pending
         if (p != null && p.kind == "BLE_CONSOLE" && (p.queuedAt == 0L || now - p.queuedAt < 24 * 3600_000L)) return true
         val l = t.lastCommand ?: return false
-        return l.kind == "BLE_CONSOLE" && now - l.confirmedAt in 0..OWN_WINDOW_MS
+        return l.kind == "BLE_CONSOLE" && !l.refused && now - l.confirmedAt in 0..OWN_WINDOW_MS
     }
 
     /** [kind] "console" or "here"; [saltHex] the advert's salt; [asked]: the phone's wake advert asked for this window. The same tracker when nothing changes. */

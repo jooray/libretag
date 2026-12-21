@@ -172,38 +172,116 @@ class QuietPlanTest {
 
     // ---------------------------------------------------------------- hygiene (P12)
 
-    /** R5: an old report with a matching number does not confirm. */
+    /** PROTOCOL.md 3: the report it was queued after does not confirm; any later one with the pair does, flag or not. */
     @Test fun oldReportDoesNotConfirm() {
         val body = app.libretag.proto.Command.buzz(0x35, 5)
         val p = PendingCommand(0x35, "beep", LibreTag.bytesToHex(body.encode()), kind = "BEEP", queuedAtN = 40)
-        val fp = body.fp()
-        assertFalse(QuietPlan.confirms(p, 40, newest = true, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))   // queued after it
-        assertFalse(QuietPlan.confirms(p, 39, newest = false, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))  // late copy
-        assertTrue(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x35, cmdFp = fp))
-        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = false, cmdSeq = 0x35, cmdFp = fp))
-        // LT3: all 8 bits of cmd_seq count (the low nibble alone no longer confirms)
-        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x05, cmdFp = fp))
-        assertFalse(QuietPlan.confirms(p, 41, newest = true, cmdAck = true, cmdSeq = 0x36, cmdFp = fp))
-        // P1.6: delayed report whose radio time precedes queuedAt by more than 15 s must not confirm
-        val timed = p.copy(queuedAt = 1_000_000L)
-        assertFalse(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 980_000L))
-        assertTrue(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 990_000L))
-        assertTrue(QuietPlan.confirms(timed, 41, true, true, 0x35, fp, receivedAtMs = 1_005_000L))
+        val fp = body.fp24()
+        assertFalse(QuietPlan.confirms(p, 40, cmdSeq = 0x35, cmdFp = fp))   // queued after it
+        assertFalse(QuietPlan.confirms(p, 39, cmdSeq = 0x35, cmdFp = fp))   // older still
+        assertTrue(QuietPlan.confirms(p, 41, cmdSeq = 0x35, cmdFp = fp))
+        assertTrue(QuietPlan.confirms(p, 41, cmdSeq = 0x35, cmdFp = fp and 0xFF)) // a tag on 0.11.x: byte 38 only
+        assertFalse(QuietPlan.confirms(p, 41, cmdSeq = 0x05, cmdFp = fp))
+        assertFalse(QuietPlan.confirms(p, 41, cmdSeq = 0x36, cmdFp = fp))
+        assertFalse(QuietPlan.confirms(p, 41, cmdSeq = 0x35, cmdFp = fp xor 0x10000)) // bytes 44, 45 differ
     }
 
-    /** LT3 cmd_fp: two clients that picked the same cmd_seq for different commands; only the fingerprint tells them apart. */
+    /** docs/vectors/command-order-v1.json: next_seq, the app decisions and the fingerprints. */
+    @Test fun commandOrderVectors() {
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(java.io.File("../../docs/vectors/command-order-v1.json").readText())
+            as kotlinx.serialization.json.JsonObject
+        fun kotlinx.serialization.json.JsonElement.o() = this as kotlinx.serialization.json.JsonObject
+        fun kotlinx.serialization.json.JsonElement.a() = this as kotlinx.serialization.json.JsonArray
+        fun kotlinx.serialization.json.JsonElement.i(): Int? = (this as kotlinx.serialization.json.JsonPrimitive).content.toIntOrNull()
+        fun kotlinx.serialization.json.JsonElement.str() = (this as kotlinx.serialization.json.JsonPrimitive).content
+        for (c in v["next_seq"]!!.a()) {
+            val o = c.o()
+            assertEquals(o["name"]!!.str(), o["seq"]!!.i(), QuietPlan.pickSeq(o["tag_seq"]!!.i(), o["own_seq"]!!.i()!!))
+        }
+        for (c in v["fingerprints"]!!.a()) {
+            val o = c.o()
+            assertEquals(o["fp"]!!.i(), LibreTag.commandFp24(LibreTag.hexToBytes(o["pt"]!!.str())!!))
+        }
+        // the vectors give fingerprints, not plaintexts: the rule is checked through decideFp
+        for (c in v["app"]!!.a()) {
+            val o = c.o()
+            val p = o["pending"]!!.o()
+            val r = o["report"]!!.o()
+            val ext = r["cmd_fp_ext"]!!.a()
+            val fp = r["cmd_fp"]!!.i()!! or (ext[0].i()!! shl 8) or (ext[1].i()!! shl 16)
+            val want = QuietPlan.Decision.valueOf(o["result"]!!.str().uppercase())
+            assertEquals(o["name"]!!.str(), want, QuietPlan.decideFp(p["seq"]!!.i()!!, p["fp"]!!.i()!!, p["queued_at_n"]!!.i()!!.toLong(),
+                r["n"]!!.i()!!.toLong(), r["newest"]!!.str().toBoolean(), r["cmd_seq"]!!.i()!!, fp))
+        }
+        // a tag on 0.11.x may run an older command after a newer one: replacements wait for the deletions
+        for (c in v["old_order"]!!.a()) {
+            val o = c.o()
+            val fw = (o["firmware"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            assertEquals(o["name"]!!.str(), o["result"]!!.str().toBoolean(), QuietPlan.mayRunOlder(fw, o["cmd_seq"]!!.i()!!, o["cmd_fp"]!!.i()!!))
+        }
+        // a superseded command is queued again by itself only when no report since it was queued is missing
+        for (c in v["superseded"]!!.a()) {
+            val o = c.o()
+            val q = o["queued_at_n"]!!.i()!!.toLong()
+            val seen = o["seen"]!!.a().map { it.i()!!.toLong() }
+            val want = QuietPlan.SupersededAction.valueOf(o["result"]!!.str().uppercase())
+            assertEquals(o["name"]!!.str(), want, QuietPlan.supersededAction(q, seen, o["n"]!!.i()!!.toLong(), o["requeued"]!!.str().toBoolean()))
+            // the same through the pending command's own record of the counters it saw
+            var p = PendingCommand(1, "beep", "", kind = "BEEP", queuedAtN = q, requeued = o["requeued"]!!.str().toBoolean())
+            for (n in seen) p = QuietPlan.seen(p, n)
+            assertEquals(o["name"]!!.str(), want, QuietPlan.supersededAction(q, p.seenNs, o["n"]!!.i()!!.toLong(), p.requeued))
+        }
+    }
+
+    /** A tag on firmware 0.11.x runs any pair other than its last, and reports byte 38 only: the new app still confirms. */
+    @Test fun newAppAgainstOldFirmwareTag() {
+        var tagSeq = 200; var tagFp = 7 // an old app's random number
+        var own = 0
+        repeat(300) { i ->
+            val seq = QuietPlan.pickSeq(tagSeq, own)
+            own = seq
+            assertNotEquals(tagSeq, seq)  // so the old tag executes it
+            val body = app.libretag.proto.Command.buzz(seq, 1 + i % 9)
+            val p = PendingCommand(seq, "beep", LibreTag.bytesToHex(body.encode()), kind = "BEEP", queuedAtN = 10L + i)
+            // the old tag ran it and reports (seq, byte 38), without CMD_ACK when another controller ACKed
+            tagSeq = seq; tagFp = body.fp()
+            assertEquals(QuietPlan.Decision.CONFIRMED, QuietPlan.decide(p, 11L + i, true, tagSeq, tagFp))
+        }
+    }
+
+    /** F7: a command the app ended is remembered 48 h; a later report with its pair shows it ran anyway, no CMD_ACK needed. */
+    @Test fun endedCommandThatRanIsFound() {
+        val body = app.libretag.proto.Command.setMode(0x52, app.libretag.proto.Mode.LOST)
+        val p = PendingCommand(0x52, "lost", LibreTag.bytesToHex(body.encode()), kind = "LOST", queuedAtN = 40)
+        val ended = QuietPlan.endCommand(emptyList(), p, "cancelled", now)
+        assertEquals(listOf(EndedCommand(0x52, body.fp24(), "LOST", p.body, "cancelled", now, 40)), ended)
+        assertNull(QuietPlan.ranAfterEnd(ended, 40, 0x52, body.fp(), now))          // the report it was queued after
+        assertNull(QuietPlan.ranAfterEnd(ended, 41, 0x52, body.fp() xor 1, now))    // another cmd_fp
+        assertNull(QuietPlan.ranAfterEnd(ended, 41, 0x53, body.fp(), now))          // another cmd_seq
+        assertEquals("cancelled", QuietPlan.ranAfterEnd(ended, 41, 0x52, body.fp(), now + 1000)?.why)
+        assertNull(QuietPlan.ranAfterEnd(ended, 41, 0x52, body.fp(), now + QuietPlan.ENDED_KEEP_MS)) // forgotten
+        // nothing to remember without a pending command; old ones drop out, at most 8 kept
+        assertEquals(ended, QuietPlan.endCommand(ended, null, "cancelled", now))
+        var many = ended
+        for (i in 1..12) many = QuietPlan.endCommand(many, p.copy(seq = i), "replaced", now + i)
+        assertEquals(8, many.size)
+        assertEquals(1, QuietPlan.endCommand(many, p, "expired", now + QuietPlan.ENDED_KEEP_MS + 20).size)
+    }
+
+    /** LT3 cmd_fp: two clients that picked the same cmd_seq; the fingerprint tells them apart, and the loser is superseded. */
     @Test fun cmdFpTellsSameSeqApart() {
         val lost = app.libretag.proto.Command.setMode(0x45, app.libretag.proto.Mode.LOST)
         val track = app.libretag.proto.Command.setMode(0x45, app.libretag.proto.Mode.TRACK, 120, 60)
         assertNotEquals(lost.fp(), track.fp())
         val clientBLost = PendingCommand(0x45, "lost", LibreTag.bytesToHex(lost.encode()), kind = "LOST", queuedAt = 1_000_000L, queuedAtN = 40)
-        assertEquals(lost.fp(), QuietPlan.pendingFp(clientBLost))
-        // the tag ran client A's TRACK: same seq, other fingerprint, not confirmed
-        assertFalse(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x45, cmdFp = track.fp(), receivedAtMs = 1_005_000L))
-        assertTrue(QuietPlan.confirms(clientBLost, 41, newest = true, cmdAck = true, cmdSeq = 0x45, cmdFp = lost.fp(), receivedAtMs = 1_005_000L))
+        assertEquals(lost.fp24(), QuietPlan.pendingFp(clientBLost))
+        // the tag ran client A's TRACK: same seq, other fingerprint
+        assertFalse(QuietPlan.confirms(clientBLost, 41, cmdSeq = 0x45, cmdFp = track.fp24()))
+        assertEquals(QuietPlan.Decision.SUPERSEDED, QuietPlan.decide(clientBLost, 41, true, 0x45, track.fp24()))
+        assertTrue(QuietPlan.confirms(clientBLost, 41, cmdSeq = 0x45, cmdFp = lost.fp24()))
         // a pending command without a readable body never confirms
         assertNull(QuietPlan.pendingFp(clientBLost.copy(body = "")))
-        assertFalse(QuietPlan.confirms(clientBLost.copy(body = ""), 41, true, true, 0x45, lost.fp(), 1_005_000L))
+        assertFalse(QuietPlan.confirms(clientBLost.copy(body = ""), 41, 0x45, lost.fp24()))
         // the fingerprint is SHA-256("LT3-cfp" || pt)[0] (lt2.json `commands`)
         val v = kotlinx.serialization.json.Json.parseToJsonElement(java.io.File("../../host/tests/vectors/lt2.json").readText())
         for (c in (v as kotlinx.serialization.json.JsonObject)["commands"]!!.let { it as kotlinx.serialization.json.JsonArray }) {
@@ -213,22 +291,12 @@ class QuietPlanTest {
         }
     }
 
-    /** R6: a restored device does not reuse the tag's last cmd_seq (nor its own previous one). */
+    /** PROTOCOL.md 3: the next number is newer than the tag's and our own, so a restored device never reuses the tag's. */
     @Test fun restoredDeviceDoesNotReuseTheTagsSeq() {
-        val r = java.util.Random(7)
-        repeat(500) {
-            // a restored phone counts from 0; the tag's newest report says it last ran seq 0x31
-            val s = QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = 0) { r.nextInt(it) }
-            assertTrue(s in 1..255)
-            assertNotEquals(0x31, s)
-            val s2 = QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = s) { r.nextInt(it) }
-            assertNotEquals(s, s2)
-            assertNotEquals(0x31, s2)
-        }
-        // LT3: only the full 8 bits are avoided, so a seq with the same low nibble is fine
-        assertEquals(0x11, QuietPlan.pickSeq(0x01, 0) { 0x10 })
-        // a degenerate random source still ends with a valid choice
-        assertNotEquals(1, QuietPlan.pickSeq(1, 0) { 0 })
+        assertEquals(0x32, QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = 0))
+        assertEquals(0x33, QuietPlan.pickSeq(tagSeq = 0x31, prevSeq = 0x32))
+        assertEquals(1, QuietPlan.pickSeq(255, 0))
+        assertEquals(1, QuietPlan.pickSeq(null, 0))
     }
 
     /** R7: an expired Beep posts one notice: expiry is a lifetime check, the notice latch is the command's seq. */
@@ -448,6 +516,46 @@ class QuietPlanTest {
         assertNull(QuietPlan.applyAckNote(sent, "zz", 10, false, now + 500, "2", 1, "cccc3333", "C").route)
     }
 
+    @Test fun nearAndRoutedNotesForOneReport() {
+        // F15: a near note first, then a routed one over 1 hop with its via: NEAR shown, the pair still taken
+        val sent = AckRec(10, now, 4, "both", "nostr", eventId = "e1", entryIds = listOf("e1"))
+        val near = QuietPlan.applyAckNote(sent, "e1", 10, false, now + 400, "1", 0, null, "N")
+        assertNull(near.route)
+        val routed = QuietPlan.applyAckNote(near.ack, "e1", 10, false, now + 600, "2", 1, "aaaa1111", "A")
+        assertEquals("A" to "aaaa1111", routed.route)
+        assertEquals(0, routed.ack!!.noteHops)
+        val t = tag(pos(10, 0, j = 0), ack = routed.ack).copy(routedVia = "aaaa1111", routedBridge = "A")
+        assertEquals(QuietPlan.Link.NEAR_BRIDGE, QuietPlan.link(t))
+        assertTrue(QuietPlan.nearAndRouted(t))
+        // the next report's own link bits decide: the notes of report 10 no longer count
+        val next = tag(pos(10, 600_000, j = 0), pos(11, 0, j = 0).copy(link = LibreTag.LINK_FAR), ack = routed.ack)
+            .copy(routedVia = "aaaa1111", routedBridge = "A")
+        assertFalse(QuietPlan.nearAndRouted(next))
+        assertEquals(QuietPlan.Link.FAR, QuietPlan.link(next))
+        // only a near note: nothing to escalate
+        assertFalse(QuietPlan.nearAndRouted(tag(pos(10, 0, j = 0), ack = near.ack)))
+        // a routed note over 3 hops left no path: no pair, no escalation
+        val far = QuietPlan.applyAckNote(near.ack, "e1", 10, false, now + 600, "2", 3, "aaaa1111", "A")
+        assertNull(far.route)
+        assertFalse(QuietPlan.nearAndRouted(tag(pos(10, 0, j = 0), ack = far.ack).copy(routedVia = "aaaa1111")))
+    }
+
+    @Test fun twoBridgesRoutedOnTheSameVia() {
+        // F15: one flood copy, routed notes from two bridges naming the same via: both go into p of the next routed entries
+        val sent = AckRec(10, now, 4, "both", "nostr", eventId = "e1", entryIds = listOf("e1"))
+        val a = QuietPlan.applyAckNote(sent, "e1", 10, false, now + 500, "2", 1, "aaaa1111", "A")
+        assertEquals("A" to "aaaa1111", a.route)
+        val b = QuietPlan.applyAckNote(a.ack, "e1", 10, false, now + 700, "2", 1, "aaaa1111", "B")
+        assertNull(b.route)
+        assertEquals("B", b.also)
+        // another via: never combined
+        assertNull(QuietPlan.applyAckNote(a.ack, "e1", 10, false, now + 700, "2", 2, "bbbb2222", "C").also)
+        // fewer hops on another via: a new pair
+        val c = QuietPlan.applyAckNote(b.ack, "e1", 10, false, now + 900, "2", 1, "cccc3333", "C")
+        assertNull(c.route) // equal hops: the first pair stays
+        assertNull(c.also)
+    }
+
     @Test fun siblingAcks() {
         // finding 1: copy 0 ACKed live (x0), then copy 10 arrives with another x: a second entry
         val x0 = "00000000"; val x10 = "10101010"
@@ -483,6 +591,35 @@ class QuietPlanTest {
         assertTrue(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("hops", "2"), listOf("a", "1"))))
         assertFalse(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("hops", "2"))))
         assertFalse(QuietPlan.isAckClaim(listOf(listOf("y", "aabbccdd"), listOf("a"))))
+    }
+
+    @Test fun foreignAckAheadHidesTheSchedule() {
+        val s = AnchorState(a = CheckPlan(4, 1_000_000L, 60, listOf(1200L)), lastN = 5, known = true)
+        assertFalse(QuietPlan.onForeignAckAhead(s, 6).known)
+        assertSame("the newest report or older: nothing", s, QuietPlan.onForeignAckAhead(s, 5))
+        assertEquals(4L, QuietPlan.onForeignAckAhead(s, 6).a?.n)
+    }
+
+    @Test fun commandSentNoteMakesItSentForItsReport() {
+        assertEquals("1", QuietPlan.cmdNote(listOf(listOf("y", "aabbccdd"), listOf("cmd", "1"), listOf("e", "ab"))))
+        assertEquals("2", QuietPlan.cmdNote(listOf(listOf("cmd", "2"))))
+        assertNull("a claim is no note", QuietPlan.cmdNote(listOf(listOf("y", "aabbccdd"), listOf("hops", "2"))))
+        assertNull(QuietPlan.cmdNote(listOf(listOf("cmd", "3"))))
+        val p = PendingCommand(0x35, "beep", "00", kind = "BEEP", queuedAtN = 40, claimedAt = 1_000L)
+        val untimed = QuietPlan.noteSent(p, AnchorState(), 41, null, 2_000L)
+        assertEquals(2_000L, untimed.sentAt)
+        assertEquals(41L, untimed.sentForN)
+        assertNull(untimed.sentForCheck)
+        assertSame("a second note for the same report", untimed, QuietPlan.noteSent(untimed, AnchorState(), 41, null, 3_000L))
+        // not confirmed after report 42, then sent again for 42: "sent" again
+        val retry = QuietPlan.noteSent(untimed.copy(notConfirmed = true), AnchorState(), 42, null, 9_000L)
+        assertFalse(retry.notConfirmed)
+        assertEquals(9_000L, retry.sentAt)
+        // a timed entry at slot 2 of grid 41
+        val g = CheckPlan(41, 100_000L, 60, listOf(1200L, 4800L))
+        val timed = QuietPlan.noteSent(p, AnchorState(a = g), 41, 100L + 4800L, 5_000L)
+        assertEquals(2, timed.sentForCheck)
+        assertEquals(1, QuietPlan.noteSent(p, AnchorState(), 41, 4900L, 5_000L).sentForCheck)
     }
 
     @Test fun nearTagWaitsForHold() {

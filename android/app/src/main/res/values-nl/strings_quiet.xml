@@ -33,6 +33,14 @@
     <string name="notif_not_delivered_sent">Het is verstuurd, maar de tracker heeft het nooit bevestigd.</string>
     <!-- %1$s is de naam van de tracker -->
     <string name="notif_not_delivered_unheard">%1$s werd niet gehoord terwijl het commando wachtte.</string>
+    <string name="notif_ended_ran_title">%2$s heeft %1$s toch uitgevoerd</string>
+    <string name="notif_ended_ran_cancelled">Je had het geannuleerd, maar een brug had het al verstuurd en de tracker heeft het uitgevoerd.</string>
+    <string name="notif_ended_ran_replaced">Je had het vervangen door een nieuwer commando, maar een brug had het al verstuurd en de tracker heeft het uitgevoerd.</string>
+    <string name="notif_ended_ran_superseded">Het commando van een ander apparaat had de tracker eerst bereikt, maar de tracker heeft dit commando later alsnog uitgevoerd.</string>
+    <string name="notif_superseded_unknown_title">%1$s voor %2$s: niet zeker of het is uitgevoerd</string>
+    <string name="notif_superseded_unknown_text">Het commando van een ander apparaat bereikte de tracker eerst, en een rapport ertussen ontbreekt, dus dit commando is mogelijk uitgevoerd. Verstuur het opnieuw als je het nog nodig hebt.</string>
+    <string name="notif_superseded_text">Het commando van een ander apparaat bereikte de tracker eerst, twee keer achter elkaar. Verstuur het opnieuw als je het nog nodig hebt.</string>
+    <string name="notif_ended_ran_expired">De app wachtte niet meer, maar de tracker heeft het uitgevoerd.</string>
 
     <string name="notif_no_answers_title">%1$s wordt gehoord, maar krijgt de antwoorden niet</string>
 

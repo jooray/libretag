@@ -191,7 +191,8 @@ class EphemeralLocalTest {
         assertEquals(1, sent.size)
         assertEquals(Route.ZeroHop, sent.single().route)
         assertTrue(g.clock() >= at * 1000)
-        assertTrue(g.r.ofKind(Lt2.KIND_CLAIM).isEmpty())
+        // no claim; only the "command sent" note after the radio took the frame
+        assertTrue(g.r.ofKind(Lt2.KIND_CLAIM).all { c -> c.tags.any { it[0] == "cmd" } })
         assertTrue(g.tx.single().startsWith(e.id))
     }
 

@@ -1084,7 +1084,11 @@ class LibreTagApp : Application() {
         var ackedSeq: Int? = null
         var ackedPending: PendingCommand? = null
         var lostReport = false
-        var notConfirmedLog: Int? = null
+        var supersededLog: Int? = null
+        var requeue: PendingCommand? = null
+        var supersededPending: PendingCommand? = null
+        var supersededUnknown = false
+        var ranEnded: app.libretag.data.EndedCommand? = null
         store.updateTracker(t.id) { cur ->
             var pending = cur.pending
             var lastCommand = cur.lastCommand
@@ -1095,8 +1099,19 @@ class LibreTagApp : Application() {
             var reportAtOnce = cur.reportAtOnce
             var checkS = cur.checkS
             var anchor = cur.anchor
-            if (pending != null && app.libretag.data.QuietPlan.confirms(pending, n, isNew, r.cmdAck, r.cmdSeq, r.cmdFp, receivedAtMs)) {
-                // R5: CMD_ACK with the command's cmd_seq and cmd_fp in a report newer than the one it was queued after
+            var ended = cur.ended
+            // the counters seen while it is pending: a superseded command is queued again only without a gap
+            pending = pending?.let { app.libretag.data.QuietPlan.seen(it, n) }
+            val decision = pending?.let { app.libretag.data.QuietPlan.decide(it, n, isNew, r.cmdSeq, r.cmdFp) }
+            if (pending != null && decision == app.libretag.data.QuietPlan.Decision.CONFIRMED && r.cmdRefused) {
+                // tag 0.12.0: it took the command but does not know its opcode (byte 43 bit 6). Nothing changed on the
+                // tag; the entries are deleted as after a confirmation and the owner is told it is not supported.
+                lastCommand = CommandResult(pending.kind, pending.seq, receivedAtMs, pending.sentAt, refused = true)
+                ackedSeq = pending.seq
+                ackedPending = pending
+                pending = null
+            } else if (pending != null && decision == app.libretag.data.QuietPlan.Decision.CONFIRMED) {
+                // PROTOCOL.md 3: the command's cmd_seq and cmd_fp in a report newer than the one it was queued after
                 val kind = CommandKind.of(pending.kind)
                 confirmedKind = kind
                 lastCommand = CommandResult(pending.kind, pending.seq, receivedAtMs, pending.sentAt)
@@ -1120,10 +1135,40 @@ class LibreTagApp : Application() {
                 ackedSeq = q.seq
                 ackedPending = q
                 pending = null
-            } else if (pending != null && isNew && r.cmdAck && pending.seq == r.cmdSeq) {
-                notConfirmedLog = pending.seq // the seq matches but the cmd_fp, the counter or the time does not (R5)
+            } else if (pending != null && decision == app.libretag.data.QuietPlan.Decision.SUPERSEDED) {
+                // another device's command reached the tag first: this one can no longer run (PROTOCOL.md 3). It
+                // goes out once more with the next number when the app saw every report since it was queued (else
+                // its answer may have been lost and it may have run: the owner decides); the second time the owner
+                // is told it was not carried out.
+                supersededLog = pending.seq
+                ended = app.libretag.data.QuietPlan.endCommand(ended, pending, "superseded", receivedAtMs)
+                when (app.libretag.data.QuietPlan.supersededAction(pending.queuedAtN, pending.seenNs, n, pending.requeued)) {
+                    app.libretag.data.QuietPlan.SupersededAction.REQUEUE -> requeue = pending
+                    app.libretag.data.QuietPlan.SupersededAction.TOLD ->
+                        lastCommand = CommandResult(pending.kind, pending.seq, receivedAtMs, pending.sentAt, superseded = true)
+                    app.libretag.data.QuietPlan.SupersededAction.UNKNOWN -> {
+                        supersededUnknown = true
+                        lastCommand = CommandResult(pending.kind, pending.seq, receivedAtMs, pending.sentAt, superseded = true, unknown = true)
+                    }
+                }
+                supersededPending = pending
+                pending = null
             } else if (pending != null && isNew && n > (pending.sentForN ?: Long.MAX_VALUE)) {
                 pending = pending.copy(notConfirmed = true) // retried with this report
+            }
+            // a command this app ended (cancelled, replaced, expired) that the tag carried out anyway: a bridge sent it
+            // before the deletion reached it. The owner is told, and the mode it set counts from this report.
+            if (confirmedKind == null && supersededPending == null && ackedPending == null && !r.cmdRefused) app.libretag.data.QuietPlan.ranAfterEnd(ended, n, r.cmdSeq, r.cmdFp, System.currentTimeMillis())?.let { e ->
+                ranEnded = e
+                ended = ended - e
+                lastCommand = CommandResult(e.kind, e.seq, approxUntilMs ?: receivedAtMs, ended = e.why)
+                val body = LibreTag.hexToBytes(e.body)?.let { Command.decode(it) }
+                if (isNew && e.kind == CommandKind.LOST.name && r.mode == Mode.LOST) {
+                    modeUntil = receivedAtMs + CommandKind.LOST_MIN * 60_000L; modeIntervalS = Status.LOST_INTERVAL_S
+                } else if (isNew && e.kind == CommandKind.TRACK.name && r.mode == Mode.TRACK) {
+                    modeUntil = receivedAtMs + (body?.let { Command.modeDurationMin(it) } ?: CommandKind.TRACK_MIN) * 60_000L
+                    modeIntervalS = body?.let { Command.modeIntervalS(it) } ?: Status.TRACK_INTERVAL_S
+                }
             }
             if (r.mode == Mode.IDLE && isNew && confirmedKind == null) { modeUntil = null; modeIntervalS = null }
             // LT3: the report states the tag's IDLE config (sched_cfg, check_s, ack_patience); take it unless a change
@@ -1224,6 +1269,7 @@ class LibreTagApp : Application() {
                 lastN = maxOf(cur.lastN, n),
                 pending = pending,
                 lastCommand = lastCommand,
+                ended = ended,
                 modeUntil = modeUntil,
                 modeIntervalS = modeIntervalS,
                 intervalMin = intervalMin,
@@ -1236,6 +1282,7 @@ class LibreTagApp : Application() {
                 // a copy that is not 11 means the tag dropped its path (or never had one)
                 routedVia = if (isNew && j >= 0 && j != app.libretag.proto.QuietMesh.J_ROUTED && !(pos.flood && standing)) null else cur.routedVia,
                 routedBridge = if (isNew && j >= 0 && j != app.libretag.proto.QuietMesh.J_ROUTED && !(pos.flood && standing)) null else cur.routedBridge,
+                routedAlso = if (isNew && j >= 0 && j != app.libretag.proto.QuietMesh.J_ROUTED && !(pos.flood && standing)) emptyList() else cur.routedAlso,
                 lowBattNotified = if (low || crit.notify) true else if (recovered) false else cur.lowBattNotified,
                 lowBattDmSent = if (sendLowDm) true else if (recovered) false else cur.lowBattDmSent,
                 guardAlerted = cur.guardAlerted || guardAlarm,
@@ -1256,7 +1303,19 @@ class LibreTagApp : Application() {
                 positions = app.libretag.data.ReportMerge.merge(cur.positions, pos, TrackerStore.MAX_HISTORY),
             )
         }
-        notConfirmedLog?.let { DiagLog.ev("cmd_not_confirmed", "tag" to t.id, "seq" to it, "n" to n, "mode" to r.mode.name) }
+        supersededLog?.let { DiagLog.ev("cmd_ended", "tag" to t.id, "seq" to it, "why" to "superseded", "n" to n,
+            "tag_seq" to r.cmdSeq, "requeued" to (requeue != null), "unknown" to supersededUnknown) }
+        supersededPending?.let { old -> launchDeletion(t.id, old.seq) }
+        requeue?.let { old -> requeueCommand(t.id, old) }
+        if (requeue == null) supersededPending?.let { old ->
+            CommandKind.of(old.kind)?.let { k ->
+                val name = app.libretag.ui.TagText.cmdName(this, k)
+                if (supersededUnknown) notify(t.id, KIND_NOT_DELIVERED, getString(R.string.notif_superseded_unknown_title, name, t.name),
+                    getString(R.string.notif_superseded_unknown_text), alarm = false)
+                else notify(t.id, KIND_NOT_DELIVERED, getString(R.string.notif_not_delivered_title, name, t.name),
+                    getString(R.string.notif_superseded_text), alarm = false)
+            }
+        }
         val now = store.get(t.id) ?: return
         val name = now.name
         // 0.9: per tag (Tag settings), no global switches; Android's channels are the global control
@@ -1282,9 +1341,22 @@ class LibreTagApp : Application() {
                 if (ns.isNotEmpty()) getString(R.string.notif_lost_text, ps, ns) else ps, channel = CH_LOST, onlyOnce = true)
         }
         confirmedKind?.let { _confirmed.tryEmit(t.id to it) }
+        ranEnded?.let { e ->
+            DiagLog.ev("cmd_ran_after_end", "tag" to t.id, "kind" to e.kind, "seq" to e.seq, "why" to e.why, "n" to n, "via" to via)
+            CommandKind.of(e.kind)?.let { k ->
+                val text = when (e.why) {
+                    "replaced" -> R.string.notif_ended_ran_replaced
+                    "expired" -> R.string.notif_ended_ran_expired
+                    "superseded" -> R.string.notif_ended_ran_superseded
+                    else -> R.string.notif_ended_ran_cancelled
+                }
+                notify(t.id, KIND_NOT_DELIVERED, getString(R.string.notif_ended_ran_title, app.libretag.ui.TagText.cmdName(this, k), name),
+                    getString(text), alarm = false)
+            }
+        }
         ackedPending?.let { q ->
             DiagLog.ev("cmd_confirmed", "tag" to t.id, "kind" to q.kind, "seq" to q.seq, "n" to n, "via" to via, "rx_ms" to receivedAtMs,
-                "since_queued_ms" to receivedAtMs - q.queuedAt, "since_send_ms" to q.sentAt?.let { receivedAtMs - it }, "tries" to q.tries)
+                "since_queued_ms" to receivedAtMs - q.queuedAt, "since_send_ms" to q.sentAt?.let { receivedAtMs - it }, "tries" to q.tries, "refused" to r.cmdRefused)
         }
         // acknowledged: the rest of its mailbox entries would only repeat it on air (at the next
         // reports and at their check times), so they are deleted, not just forgotten
@@ -1310,7 +1382,8 @@ class LibreTagApp : Application() {
         val p = now.pending?.let { q -> if (isNew) mailboxFallback(now, q, receivedAtMs) else q }
         // entries sealed for an older report can no longer reach the tag (its counter moved on,
         // also by a reboot): delete them before a bridge floods them at their time
-        if (p != null && isNew) mailboxKeys.obsolete(t.id, p.seq, n).takeIf { it.isNotEmpty() }?.let { old ->
+        val gridNs = now.anchor.grids.flatMap { listOf(it.n, it.signingN) }.toSet()
+        if (p != null && isNew) mailboxKeys.obsolete(t.id, p.seq, n, gridNs).takeIf { it.isNotEmpty() }?.let { old ->
             scope.launch {
                 val done = publishDeletions(old)
                 DiagLog.i(TAG, "${now.name}: report n=$n, ${done.size}/${old.size} older mailbox entries deleted")
@@ -1488,14 +1561,16 @@ class LibreTagApp : Application() {
                         var old: PendingCommand? = null
                         store.updateTracker(id) { cur ->
                             old = cur.pending
-                            val seq = app.libretag.data.QuietPlan.pickSeq(cur.last?.cmdSeq, cur.cmdSeq) { random.nextInt(it) }
-                            val result = CommandResult(kind.name.lowercase(), seq, now, now)
+                            // a console command has no number: the tag's (cmd_seq, cmd_fp) and our own last number stay
+                            val result = CommandResult(kind.name.lowercase(), 0, now, now)
+                            // a command that still waited is replaced: remembered, in case a bridge had sent it already
+                            val ended = app.libretag.data.QuietPlan.endCommand(cur.ended, cur.pending, "replaced", now)
                             when (kind) {
-                                CommandKind.TRACK -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result,
+                                CommandKind.TRACK -> cur.copy(pending = null, lastCommand = result, ended = ended,
                                     modeUntil = now + durMin * 60_000L, modeIntervalS = ivS)
-                                CommandKind.NORMAL -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result,
+                                CommandKind.NORMAL -> cur.copy(pending = null, lastCommand = result, ended = ended,
                                     modeUntil = null, modeIntervalS = null)
-                                else -> cur.copy(cmdSeq = seq, pending = null, lastCommand = result)
+                                else -> cur.copy(pending = null, lastCommand = result, ended = ended)
                             }
                         }
                         old?.let { deleteMailbox(id, it.seq) }
@@ -1512,30 +1587,64 @@ class LibreTagApp : Application() {
     }
 
     private fun queueCommandOverMesh(id: String, kind: CommandKind, arg: Int = 0, checkS: Int = 0, reportEvery: Int = 0, durationMin: Int = 0,
-                                     ackPatience: Int = 0, blind: Boolean = false) {
+                                     ackPatience: Int = 0, blind: Boolean = false) =
+        queueBuilt(id, kind, blind) { seq -> kind.build(seq, arg, checkS, reportEvery, durationMin, ackPatience) }
+
+    /**
+     * Another device's command reached the tag before [old] (PROTOCOL.md 3): [old] can no longer run, so it is
+     * queued once more with the next number (the same plaintext otherwise), and the slip says why.
+     */
+    private fun requeueCommand(id: String, old: PendingCommand) {
+        val kind = CommandKind.of(old.kind) ?: return
+        val body = LibreTag.hexToBytes(old.body)?.let { Command.decode(it) } ?: return
+        queueBuilt(id, kind, blind = false, requeued = true) { seq -> body.copy(seq = seq) }
+    }
+
+    /**
+     * "Send again" on a command that may or may not have run ([CommandResult.unknown]): the owner decided, so it goes
+     * out with the next number, the same plaintext otherwise. False when its body is no longer known.
+     */
+    fun sendAgain(id: String): Boolean {
+        val t = store.get(id) ?: return false
+        val lc = t.lastCommand?.takeIf { it.unknown } ?: return false
+        val e = t.ended.lastOrNull { it.seq == (lc.seq and 0xFF) && it.why == "superseded" } ?: return false
+        val kind = CommandKind.of(e.kind) ?: return false
+        val body = LibreTag.hexToBytes(e.body)?.let { Command.decode(it) } ?: return false
+        queueBuilt(id, kind, blind = false) { seq -> body.copy(seq = seq) }
+        return true
+    }
+
+    private fun queueBuilt(id: String, kind: CommandKind, blind: Boolean, requeued: Boolean = false, build: (Int) -> Command) {
         var queued: PendingCommand? = null
         var replaced: PendingCommand? = null
         val now = System.currentTimeMillis()
         store.updateTracker(id) { t ->
             replaced = t.pending
-            // R6: random, its low bits unlike the tag's last executed command and our own previous one
-            val seq = app.libretag.data.QuietPlan.pickSeq(t.last?.cmdSeq, t.cmdSeq) { random.nextInt(it) }
+            // PROTOCOL.md 3: one after the newer of the tag's last number and our own, so the tag (0.12.0) runs it
+            // and a replacement is always newer than what it replaces
+            val seq = app.libretag.data.QuietPlan.pickSeq(t.last?.cmdSeq, t.cmdSeq)
             val route = commandRoute(t, kind, now)
-            val p = PendingCommand(seq, kind.name.lowercase(), LibreTag.bytesToHex(kind.build(seq, arg, checkS, reportEvery, durationMin, ackPatience).encode()),
+            val p = PendingCommand(seq, kind.name.lowercase(), LibreTag.bytesToHex(build(seq).encode()),
                 kind = kind.name, queuedAt = now, group = app.libretag.nostr.MailboxPlan.newGroup(random),
                 mailbox = route.mailbox, via = if (app.libretag.mesh.CommandRoute.quietLocally(kind)) route.via.name else "",
-                expectAt = route.at ?: 0L, queuedAtN = t.lastN, expiresAt = now + kind.mailboxTtlS * 1000)
+                expectAt = route.at ?: 0L, queuedAtN = t.lastN, expiresAt = now + kind.mailboxTtlS * 1000, requeued = requeued)
             queued = p
-            t.copy(cmdSeq = seq, pending = p)
+            t.copy(cmdSeq = seq, pending = p, ended = app.libretag.data.QuietPlan.endCommand(t.ended, t.pending, "replaced", now))
         }
         val p = queued ?: return
         DiagLog.ev("cmd_queued", "tag" to id, "kind" to p.kind, "seq" to p.seq, "queued_at_n" to p.queuedAtN, "lifetime_s" to kind.mailboxTtlS,
-            "mailbox" to p.mailbox, "local_via" to p.via, "expect_at" to p.expectAt.takeIf { it > 0 }, "replaced" to replaced?.seq, "blind" to blind)
+            "mailbox" to p.mailbox, "local_via" to p.via, "expect_at" to p.expectAt.takeIf { it > 0 }, "replaced" to replaced?.seq, "blind" to blind,
+            "requeued" to requeued)
         replaced?.let { old -> DiagLog.ev("cmd_ended", "tag" to id, "seq" to old.seq, "why" to "replaced", "tries" to old.tries) }
         // the new command replaces the old one: bridges must not deliver the old one any more
-        replaced?.let { old -> scope.launch { deleteMailbox(id, old.seq) } }
+        replaced?.let { old -> launchDeletion(id, old.seq) }
         val t = store.get(id) ?: return
-        scope.launch { publishMailbox(t, p, blind = blind); maintainAnchors(t); timedAcksWithMore(id) }
+        scope.launch {
+            // a tag on 0.11.x runs an older command after a newer one: the replaced command's deletions go to the
+            // relays first, so a bridge that gets the new entries from a relay has the deletions already
+            if (app.libretag.data.QuietPlan.mayRunOlder(t)) awaitDeletions(id)
+            publishMailbox(t, p, blind = blind); maintainAnchors(t); timedAcksWithMore(id)
+        }
         checksChanged.trySend(Unit)
     }
 
@@ -1548,13 +1657,31 @@ class LibreTagApp : Application() {
         var old: PendingCommand? = null
         store.updateTracker(id) {
             old = it.pending
-            it.copy(pending = null, hereAskAt = if (it.pending?.kind == CommandKind.BLE_CONSOLE.name) null else it.hereAskAt)
+            it.copy(pending = null, hereAskAt = if (it.pending?.kind == CommandKind.BLE_CONSOLE.name) null else it.hereAskAt,
+                ended = app.libretag.data.QuietPlan.endCommand(it.ended, it.pending, "cancelled", System.currentTimeMillis()))
         }
         old?.let { p ->
             if (p.kind == CommandKind.BLE_CONSOLE.name) bleWake.cancel(id)
             DiagLog.ev("cmd_ended", "tag" to id, "seq" to p.seq, "why" to "cancelled", "tries" to p.tries)
-            scope.launch { deleteMailbox(id, p.seq) }
+            launchDeletion(id, p.seq)
         }
+    }
+
+    /** The deletions under way per tag (cancel, replace, superseded): a tag on 0.11.x waits for them ([awaitDeletions]). */
+    private val deletionJobs = java.util.concurrent.ConcurrentHashMap<String, MutableList<kotlinx.coroutines.Job>>()
+
+    private fun launchDeletion(id: String, seq: Int) {
+        val j = scope.launch { deleteMailbox(id, seq) }
+        deletionJobs.compute(id) { _, l -> (l.orEmpty().filter { it.isActive } + j).toMutableList() }
+    }
+
+    /** Wait (at most 15 s) until the relays answered the tag's deletions under way. */
+    private suspend fun awaitDeletions(id: String) {
+        val jobs = deletionJobs[id]?.toList().orEmpty()
+        if (jobs.isEmpty()) return
+        val t0 = System.currentTimeMillis()
+        val done = kotlinx.coroutines.withTimeoutOrNull(OLD_TAG_DELETION_WAIT_MS) { jobs.forEach { it.join() }; true } == true
+        DiagLog.ev("cmd_old_tag_wait", "tag" to id, "ms" to System.currentTimeMillis() - t0, "done" to done)
     }
 
     /**
@@ -1590,7 +1717,8 @@ class LibreTagApp : Application() {
 
     /** R7: the command's lifetime is over: delete its entries and tell the owner once. */
     private suspend fun expireCommand(t: Tracker, p: PendingCommand) {
-        store.updateTracker(t.id) { cur -> if (cur.pending?.seq == p.seq) cur.copy(pending = null, expiredNotified = p.seq) else cur }
+        store.updateTracker(t.id) { cur -> if (cur.pending?.seq == p.seq) cur.copy(pending = null, expiredNotified = p.seq,
+            ended = app.libretag.data.QuietPlan.endCommand(cur.ended, cur.pending, "expired", System.currentTimeMillis())) else cur }
         DiagLog.ev("cmd_ended", "tag" to t.id, "seq" to p.seq, "why" to "expired", "tries" to p.tries, "sent" to (p.sentAt != null))
         deleteMailbox(t.id, p.seq)
         val k = CommandKind.of(p.kind) ?: return
@@ -1655,7 +1783,8 @@ class LibreTagApp : Application() {
 
     private fun keepKey(t: Tracker, seq: Int, ev: NostrEvent, exp: Long, nowS: Long, n: Long) {
         val ys = ev.tags.filter { it.size >= 2 && it[0] == "y" }.map { it[1] }
-        mailboxKeys.add(app.libretag.nostr.MailboxKey(t.id, seq, ev.id, exp, ys = ys, n = n), nowS)
+        val at = ev.tags.firstOrNull { it.size >= 2 && it[0] == "at" }?.get(1)?.toLongOrNull()
+        mailboxKeys.add(app.libretag.nostr.MailboxKey(t.id, seq, ev.id, exp, ys = ys, n = n, at = at), nowS)
         subscribeClaims()
     }
 
@@ -1773,6 +1902,7 @@ class LibreTagApp : Application() {
         if (kotlin.math.abs(nowS - ev.createdAt) > CLAIM_MAX_AGE_S) return
         fun tag(k: String) = ev.tags.firstOrNull { it.size >= 2 && it[0] == k }?.get(1)
         tag("miss")?.let { why -> onMissNote(ev, why); return }
+        if (app.libretag.data.QuietPlan.cmdNote(ev.tags) != null) { onCmdNote(ev, tag("e"), nowS); return }
         val y = tag("y") ?: return
         val ackForm = tag("ack")
         val report = if (ackForm != null) reportYs[y] else null
@@ -1799,16 +1929,46 @@ class LibreTagApp : Application() {
         scope.launch { if (bridges.isBridge(ev.pubkey)) markClaimed(id, seq, ev, nowS) }
     }
 
+    /**
+     * A claim means a bridge is about to send (PROTOCOL.md 4.1): the slip says "a bridge is sending it". Only its
+     * "command sent" note ([onCmdNote]) or this phone's node makes it "sent"; bridges older than the note show the
+     * softer state until the tag's report confirms the command.
+     */
     private fun markClaimed(id: String, seq: Int, ev: NostrEvent, nowS: Long) {
         var marked = false
         store.updateTracker(id) { t ->
             val p = t.pending
-            if (p == null || p.seq != seq || p.sentAt != null) t
-            else { marked = true; t.copy(pending = p.copy(sentAt = minOf(ev.createdAt, nowS) * 1000, tries = p.tries + 1)) }
+            if (p == null || p.seq != seq || (p.sentAt != null && !p.notConfirmed)) t
+            else { marked = true; t.copy(pending = p.copy(claimedAt = minOf(ev.createdAt, nowS) * 1000)) }
         }
-        if (marked) DiagLog.i(TAG, "bridge claim for seq=$seq: shown as sent")
+        if (marked) DiagLog.i(TAG, "bridge claim for seq=$seq: a bridge is sending it")
         DiagLog.ev("claim_seen", "tag" to id, "seq" to seq, "id" to ev.id, "pubkey" to ev.pubkey, "created_at" to ev.createdAt,
             "hops" to ev.tags.firstOrNull { it.size >= 2 && it[0] == "hops" }?.get(1), "first" to marked)
+    }
+
+    /**
+     * "Command sent" (PROTOCOL.md 4.1): a bridge's radio took the frame of entry [e]. It counts when [e] is an entry of
+     * the pending command and the author is a bridge (announcement or a live receipt key); then the slip says "sent",
+     * and the note's entry gives the report it went for ("not confirmed" after a later report without the answer).
+     */
+    private fun onCmdNote(ev: NostrEvent, e: String?, nowS: Long) {
+        val key = e?.let { mailboxKeys.byId(it) } ?: return
+        if (key.seq == ACK_SEQ || !ev.verify()) return
+        scope.launch {
+            if (!bridges.isBridge(ev.pubkey)) return@launch
+            var marked = false
+            store.updateTracker(key.tracker) { t ->
+                val p = t.pending
+                if (p == null || p.seq != key.seq) t
+                else {
+                    val q = app.libretag.data.QuietPlan.noteSent(p, t.anchor, key.n, key.at, minOf(ev.createdAt, nowS) * 1000)
+                    marked = q !== p
+                    if (marked) t.copy(pending = q) else t
+                }
+            }
+            DiagLog.ev("cmd_note", "tag" to key.tracker, "seq" to key.seq, "e" to e, "n" to key.n, "at" to key.at,
+                "form" to ev.tags.firstOrNull { it.size >= 2 && it[0] == "cmd" }?.get(1), "pubkey" to ev.pubkey, "marked" to marked)
+        }
     }
 
     /**
@@ -1819,7 +1979,11 @@ class LibreTagApp : Application() {
     private fun onForeignAckNote(id: String, n: Long, y: String, ev: NostrEvent) {
         var early = false
         store.updateTracker(id) { cur ->
-            if (n > cur.anchor.lastN) { early = true; return@updateTracker cur }
+            if (n > cur.anchor.lastN) {
+                // F14: a report this app does not have was ACKed: no exact schedule until it arrives
+                early = true
+                return@updateTracker cur.copy(anchor = app.libretag.data.QuietPlan.onForeignAckAhead(cur.anchor, n))
+            }
             val after = app.libretag.data.QuietPlan.onForeignAck(cur.anchor, n, y) { gn, gt -> gridFor(cur, gn, gt) }
             if (after !== cur.anchor) logAnchor(cur.id, after, 0, "foreign_ack")
             cur.copy(anchor = after)
@@ -1854,7 +2018,13 @@ class LibreTagApp : Application() {
             route = r.route
             if (!r.matched) t
             else t.copy(lastAck = r.ack, acksNoNote = 0,
-                routedVia = r.route?.second ?: t.routedVia, routedBridge = r.route?.first ?: t.routedBridge)
+                routedVia = r.route?.second ?: t.routedVia, routedBridge = r.route?.first ?: t.routedBridge,
+                // F15: a new pair starts the list over; another bridge on the same via joins it (p names both)
+                routedAlso = when {
+                    r.route != null -> emptyList()
+                    r.also != null && r.also != t.routedBridge && r.also !in t.routedAlso -> (t.routedAlso + r.also).take(2)
+                    else -> t.routedAlso
+                })
         }
         DiagLog.ev("ack_note", "tag" to id, "y" to y, "ack" to form, "e" to e, "via" to via, "hops" to hops, "pubkey" to ev.pubkey,
             "at" to ev.tags.firstOrNull { it.size >= 2 && it[0] == "at" }?.get(1), "matched" to matched, "route" to (route != null),
@@ -1996,7 +2166,9 @@ class LibreTagApp : Application() {
         val ttl = maxExpS - System.currentTimeMillis() / 1000
         if (ttl <= 0) return
         val entries = mutableListOf<MailboxEntry>()
-        val routed = t.routedVia?.takeIf { app.libretag.data.QuietPlan.link(t) == app.libretag.data.QuietPlan.Link.ROUTED }
+        // F15: a report answered both near and routed shows NEAR, but its commands carry the routed via and go `both`
+        val nearRouted = app.libretag.data.QuietPlan.nearAndRouted(t)
+        val routed = t.routedVia?.takeIf { nearRouted || app.libretag.data.QuietPlan.link(t) == app.libretag.data.QuietPlan.Link.ROUTED }
         val last = t.last
         fun ysOf(n: Long): List<List<String>>? {
             val ve = chain.view(LibreTag.epoch(n)) ?: return null
@@ -2011,7 +2183,7 @@ class LibreTagApp : Application() {
             val n = t.lastN
             val ce = chain.cmd(LibreTag.epoch(n))
             val ys = ysOf(n)
-            if (ce != null && ys != null) entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(quick, routeOf(kind)) +
+            if (ce != null && ys != null) entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(quick, routeOf(kind, later = nearRouted)) +
                 listOfNotNull(routed?.let { listOf("via", it) }), LibreTag.sealCommand(ce, n, cmd), null, ttl, quick, late = true)
         }
         if (entries.isNotEmpty()) publishEntries(t, p.seq, entries.toList(), localOnly, maxExpS)
@@ -2024,7 +2196,7 @@ class LibreTagApp : Application() {
             if (n < 0) continue
             val ce = chain.cmd(LibreTag.epoch(n)) ?: continue
             val ys = ysOf(n) ?: continue
-            entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(untimed, routeOf(kind)) +
+            entries += MailboxEntry(n, ys + app.libretag.nostr.BridgeTargets.entryTags(untimed, routeOf(kind, later = nearRouted)) +
                 listOfNotNull(routed?.let { listOf("via", it) }), LibreTag.sealCommand(ce, n, cmd), null, ttl, untimed)
         }
         entries += timedEntries(t, chain, cmd, kind, view, System.currentTimeMillis() / 1000, maxExpS, blind && !localOnly)
@@ -2136,6 +2308,8 @@ class LibreTagApp : Application() {
                 if (en.atS != null && en.atS <= nowS + 5) continue // its slot has come
                 // a newer report came meanwhile (the command was queued just before it arrived)
                 if (!en.grid && app.libretag.nostr.MailboxPlan.stale(en.n, en.atS != null, store.get(t.id)?.lastN ?: -1, en.late)) continue
+                // a relay took this entry already (same y, still alive): no second copy (PROTOCOL.md 4)
+                if (!localOnly && mailboxKeys.isOut(t.id, seq, en.tags.filter { it.size >= 2 && it[0] == "y" }.map { it[1] }, nowS)) continue
                 val ce = chain.cmd(LibreTag.epoch(en.n)) ?: continue
                 val tags = app.libretag.nostr.MailboxPlan.tags(en.tags, exp, group)
                 val ev = NostrEvent.sign(LibreTag.mailboxSk(ce, en.n), nowS, LibreTag.NOSTR_COMMAND_KIND, tags,
@@ -2145,6 +2319,7 @@ class LibreTagApp : Application() {
                 if (localCmds.size > 2_000) localCmds.clear()
                 // publishing hands it to this phone's node first (RelayPool.beforePublish)
                 val ok = if (localOnly) { toOwnNode(ev.toJson()); 0 } else relays.publishCount(ev.toJson())
+                if (ok > 0) mailboxKeys.markOut(ev.id)
                 accepted = maxOf(accepted, ok)
                 fun tg(k: String) = en.tags.firstOrNull { it.size >= 2 && it[0] == k }?.get(1)
                 plan += mapOf("n" to en.n, "k" to en.k, "at" to en.atS, "route" to tg("route"), "fb" to (tg("fb") ?: "1"), "late" to en.late)
@@ -2323,7 +2498,7 @@ class LibreTagApp : Application() {
         val nowS = System.currentTimeMillis() / 1000
         val routedForm = form == app.libretag.proto.QuietMesh.Form.ROUTED
         // copy 10 goes out only after copy 0 got no answer: no bridge heard it zero-hop, so no receipt to wait for (0.11.2)
-        val p = if (routedForm) listOfNotNull(t.routedBridge) else if (j == 10) emptyList() else bridges.receiptAuthors(x, RECEIPT_WAIT_MS).take(1)
+        val p = if (routedForm) listOfNotNull(t.routedBridge) + t.routedAlso else if (j == 10) emptyList() else bridges.receiptAuthors(x, RECEIPT_WAIT_MS).take(1)
         val tags = listOf(listOf("v", "3"), listOf("a", "1"), listOf("y", x), listOf("route", app.libretag.proto.QuietMesh.ackRoute(form))) +
             listOfNotNull(t.routedVia?.takeIf { routedForm }?.let { listOf("via", it) }) + p.map { listOf("p", it) } +
             listOf(listOf("expiration", (nowS + app.libretag.proto.QuietMesh.ACK_LIVE_TTL_S).toString()))
@@ -2791,6 +2966,8 @@ class LibreTagApp : Application() {
         const val BRIDGE_GRACE_MS = 15 * 60_000L
         /** the own node's near ACK goes after 100 to 600 ms; past this the app falls back to timed entries */
         const val NODE_ACK_WAIT_MS = 4_000L
+        /** a replacement for a tag on 0.11.x waits this long at most for the old command's deletions (PROTOCOL.md 3) */
+        const val OLD_TAG_DELETION_WAIT_MS = 15_000L
         const val CH_ALERT = "alerts"
         const val CH_LOST = "lost"
         /** 0.9: a tag left or arrived at a place (per-place choice, Tracker.notifies) */

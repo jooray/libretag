@@ -285,6 +285,77 @@ class LimitsTest {
             assertEquals(listOf(pcN(1), pcN(2)).map { it.hex() }, answerRun(deleted = false, afterMs = after).cmds())
     }
 
+    // ------------------------------------------------------------------ F10, F11
+
+    /** F10: a timed command went out at its slot for report n; n + 1 waits for the owner's deletion as after an
+     *  untimed send, and a deletion inside the wait means no second transmission. */
+    @Test
+    fun timedSendMakesTheNextReportWait() = runTest {
+        for (deleted in listOf(true, false)) {
+            val g = rig()
+            val pn = reportP(0); val pn1 = reportP(1)
+            g.b.hear(pn, RxMeta(hops = 2, path = "aabb".unhex(), pathHashSize = 1))
+            advanceUntilIdle()
+            val n = g.nowS()
+            g.b.onRelayEvent(timed(60, n, y(0), n + 900L, Lt2.tag(pn), pcN(0), grp).toJson())
+            val e1 = plain(70, n, listOf(Lt2.tag(pn1)), pcN(9), grp)
+            g.b.onRelayEvent(e1.toJson())
+            fireAt(g, n + 900)
+            advanceTimeBy(60_000)
+            g.b.hear(pn1, RxMeta(hops = 2, path = "aabb".unhex(), pathHashSize = 1))
+            advanceTimeBy(4_000)
+            assertEquals("nothing before the wait ends", listOf(pcN(0).hex()), g.cmds())
+            if (deleted) g.b.onRelayEvent(NostrEvent.sign(Owner.sk(Owner.nOf(Lt2.tag(pn1))!!), n, Lt2.KIND_DELETION,
+                listOf(listOf("e", e1.id), listOf("k", "4244")), "").toJson())
+            advanceUntilIdle()
+            assertEquals(if (deleted) listOf(pcN(0).hex()) else listOf(pcN(0), pcN(9)).map { it.hex() }, g.cmds())
+        }
+    }
+
+    /** F10: an entry made before the bridge started may have gone out before; it waits like a sent group. One
+     *  made while the bridge runs does not. */
+    @Test
+    fun entryMadeBeforeTheStartWaits() = runTest {
+        for ((before, deleted) in listOf(true to true, true to false, false to false)) {
+            val g = rig()
+            val pn = reportP(0)
+            val n = g.nowS()
+            val created = if (before) n - 600 else n
+            val e = plain(71, created, listOf(Lt2.tag(pn)), pcN(1), grp)
+            g.b.onRelayEvent(e.toJson())
+            advanceTimeBy(1_000)
+            g.b.hear(pn, direct0)
+            advanceTimeBy(4_000)
+            assertEquals("before=$before", if (before) emptyList() else listOf(pcN(1).hex()), g.cmds())
+            if (deleted) g.b.onRelayEvent(NostrEvent.sign(Owner.sk(Owner.nOf(Lt2.tag(pn))!!), n, Lt2.KIND_DELETION,
+                listOf(listOf("e", e.id), listOf("k", "4244")), "").toJson())
+            advanceUntilIdle()
+            assertEquals("before=$before deleted=$deleted", if (deleted) emptyList() else listOf(pcN(1).hex()), g.cmds())
+        }
+    }
+
+    /** F11: two bridges, only the other one sent, both heard n + 1: its done claim closes the group here too. */
+    @Test
+    fun doneClaimClosesAGroupThisBridgeNeverSent() = runTest {
+        val otherSk = testKey(94)
+        for (heardAnswer in listOf(true, false)) {
+            val r = rig()
+            val pn = reportP(0); val pn1 = reportP(1)
+            r.b.hear(pn)
+            advanceUntilIdle()
+            val n = r.nowS()
+            r.b.onRelayEvent(NostrEvent.sign(otherSk, n, app.nostrmesh.libretag.Market.ANNOUNCE_KIND,
+                app.nostrmesh.libretag.Market.announceTags("", n), "{}").toJson(), "wss://b")
+            (0 until 2).forEach { i -> r.b.onRelayEvent(timed(80 + i, n, y(i), n + 900L * (i + 1), Lt2.tag(pn), pcN(i), grp).toJson()) }
+            r.b.onRelayEvent(plain(90, n, listOf(Lt2.tag(pn1)), pcN(9), grp).toJson())
+            if (heardAnswer) r.b.hear(pn1)
+            advanceUntilIdle()
+            val claim = NostrEvent.sign(otherSk, r.nowS(), Lt2.KIND_CLAIM, listOf(listOf("g", grp), listOf("done", Lt2.tag(pn1))), "")
+            r.b.onRelayEvent(claim.toJson(), "wss://b")
+            assertEquals("heard n + 1: $heardAnswer", heardAnswer, r.b.mailbox.groupDone(grp))
+        }
+    }
+
     @Test
     fun doneClaimNeedsOwnEvidence() = runTest {
         val peerSk = testKey(92)

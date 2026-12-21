@@ -352,7 +352,8 @@ class Grid:
 @dataclass
 class TagSchedule:
     """The tag's anchor (PROTOCOL.md 2.1): moves on a flood copy sent and on an ACK in the listen window
-    of its own report, nothing else. After a flood the previous grid stays for 3 slots."""
+    of its own report, nothing else. After every move the previous grid stays for 3 slots (2.6; for an ACK
+    since firmware 0.12.0)."""
     anchor: Grid | None = None
     prev: Grid | None = None
     prev_slots_left: int = 0
@@ -376,10 +377,13 @@ class TagSchedule:
         self.anchor = Grid(n, t_flood, early)
 
     def on_window_ack(self, n: int, t_first: int) -> None:
-        """An ACK for (n, 0) in the listen window of report n: the app has n, so nothing old is kept."""
-        if self.anchor is None or self.anchor.n != n:
-            self.anchor = Grid(n, t_first, 0)
-        self.prev, self.prev_slots_left = None, 0
+        """An ACK for (n, 0) in the listen window of report n. The app that made it has n, another controller
+        may not: the old grid stays 3 slots, as after a flood. An ACK of the n a flood moved to changes nothing."""
+        if self.anchor is not None and self.anchor.n == n:
+            return
+        if self.anchor is not None:
+            self.prev, self.prev_slots_left = self.anchor, PREV_GRID_SLOTS
+        self.anchor = Grid(n, t_first, 0)
 
     def on_prev_slot(self) -> None:
         """A slot of the previous grid passed (listened or skipped)."""
@@ -455,6 +459,13 @@ class AppAnchor:
         if not self.known or self.a is None or self.cands:
             return False
         return now <= last_t + (next_in_s + interval_s // 2) * 1000
+
+    def on_foreign_ack_ahead(self, n: int) -> None:
+        """Another controller's "ack sent" note for a report n above the newest one the app has: the tag moved its
+        anchor to a report this app has not seen (and keeps the old grid only 3 slots, PROTOCOL.md 2.6). No exact
+        schedule until that report or a later one arrives; the grids stay for sends."""
+        if n > self.last_n:
+            self.known = False
 
     def on_command_confirmed(self, n_grid: int) -> None:
         """A confirmed command settles the grids: the send it answered was on grid n_grid."""
@@ -873,8 +884,11 @@ def vector_tag_schedule() -> list[dict]:
     run("flood moves the anchor, previous grid kept 3 slots",
         [("flood", 100, 0), ("sync", 101), ("flood", 101, 3 * H), ("prev_slot",), ("prev_slot",), ("prev_slot",),
          ("sync", 102)])
-    run("hello ACKed in its window moves the anchor and drops the previous grid",
-        [("flood", 100, 0), ("flood", 101, 3 * H), ("ack", 102, 6 * H), ("sync", 103), ("sync", 104)])
+    run("hello ACKed in its window moves the anchor and keeps the previous grid 3 slots",
+        [("flood", 100, 0), ("flood", 101, 3 * H), ("ack", 102, 6 * H), ("sync", 103), ("prev_slot",),
+         ("prev_slot",), ("prev_slot",), ("sync", 104)])
+    run("an ACK of the report a flood moved the anchor to keeps the flood's previous grid",
+        [("flood", 100, 0), ("flood", 101, 3 * H), ("ack", 101, 3 * H - 12_000), ("prev_slot",), ("sync", 102)])
     run("hello unACKed: nothing; hello then flood 12 s later opens 12 s early",
         [("ack", 100, 0), ("sync", 101), ("flood", 101, 3 * H + 12_040, 3 * H), ("sync", 102)])
     run("routed copy then flood after 14 s; late ACK in the window keeps the flood's origin",

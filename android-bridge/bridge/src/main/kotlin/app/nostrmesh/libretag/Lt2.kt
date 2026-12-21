@@ -343,6 +343,10 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     private val inFlight = LinkedHashMap<String, Command>()
     private val sent = LinkedHashMap<String, StoredSent>()
     private val cancelled = LinkedHashMap<String, Long>()
+    /** Deletions pushed out by the cap since start (a flood of deletions): the bridge then checks each entry. */
+    var cancelEvicted = 0L
+        @Synchronized get
+        private set
     private val sentPayloads = LinkedHashMap<String, Long>()
     private val timedTx = ArrayDeque<StoredTimedTx>()
     private val doneGroups = LinkedHashMap<String, Long>()
@@ -535,20 +539,25 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
 
     /**
      * Per key in [keys] (the keys report [y] locked), the command for tag [y] heard at [heardAtMs], known
-     * before then and one that [allowed] (its route) lets this bridge send; of several the one seen first.
+     * before then and one that [allowed] (its route) lets this bridge send; of several commands the newest (created_at),
+     * then the one seen first.
      * A key already answered for [y] gets nothing. Timed entries never match.
      */
     @Synchronized
     fun match(
         y: String, heardAtMs: Long, now: Long, keys: Set<String>, ack: Boolean = false, allowed: (Command) -> Boolean = { true },
-    ): List<Command> =
-        byY[y].orEmpty()
-            .filter {
-                !it.timed && it.ack == ack && it.pubkey in keys && it.doneKey(y) !in done &&
-                    (ack || it.knownAtMs < heardAtMs) && it.expiresAtMs > now && allowed(it)
-            }
+    ): List<Command> {
+        val live = byY[y].orEmpty().filter {
+            !it.timed && it.ack == ack && it.pubkey in keys && it.doneKey(y) !in done &&
+                (ack || it.knownAtMs < heardAtMs) && it.expiresAtMs > now
+        }
+        // per key only its newest entries (highest created_at; PROTOCOL.md 4.2, F6): an older command left next to
+        // its replacement (a lost deletion, a second phone) never goes first. ACK entries keep the first seen.
+        val newest = live.groupBy { it.pubkey }.mapValues { (_, l) -> l.maxOf { it.createdAt } }
+        return live.filter { (ack || it.createdAt == newest[it.pubkey]) && allowed(it) }
             .sortedWith(compareBy<Command>({ it.knownAtMs }, { it.id }))
             .distinctBy { it.pubkey }
+    }
 
     /** An untimed entry waits under tag [y]. */
     @Synchronized
@@ -594,6 +603,10 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         while (inFlight.size > 1024) inFlight.remove(inFlight.keys.first())
     }
 
+    /** A held or in-flight entry by id. */
+    @Synchronized
+    fun command(id: String): Command? = byId[id] ?: inFlight[id]
+
     /** Still waiting to be transmitted (not cancelled, not sent, not given up). */
     @Synchronized
     fun pending(id: String) = inFlight.containsKey(id) || byId.containsKey(id)
@@ -638,7 +651,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         val author = c?.pubkey ?: sent[id]?.pubkey
         if (author != null && author != pubkey) return Cancel.OTHER_KEY
         cancelled["$id/$pubkey"] = now
-        while (cancelled.size > cap) cancelled.remove(cancelled.keys.first())
+        while (cancelled.size > cap) { cancelled.remove(cancelled.keys.first()); cancelEvicted++ }
         return when {
             sent.containsKey(id) -> Cancel.SENT
             c == null -> Cancel.UNKNOWN
@@ -663,7 +676,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         val it = done.entries.iterator()
         while (it.hasNext()) if (now - it.next().value > Lt2.COMMAND_MAX_TTL_MS) it.remove()
         sent.entries.removeAll { now - it.value.atMs > Lt2.COMMAND_MAX_TTL_MS }
-        cancelled.entries.removeAll { now - it.value > KEEP_CANCELLED_MS }
+        cancelled.entries.removeAll { now - it.value > KEEP_DELETION_MS }
         sentPayloads.entries.removeAll { now - it.value > KEEP_CANCELLED_MS }
         doneGroups.entries.removeAll { now - it.value > KEEP_CANCELLED_MS }
         while (timedTx.isNotEmpty() && now - timedTx.first().atMs > 2 * 3600_000L) timedTx.removeFirst()
@@ -707,7 +720,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         s.sentPayloads.filter { now - it.value <= KEEP_CANCELLED_MS }.forEach { (k, t) -> sentPayloads[k] = t }
         s.doneGroups.filter { now - it.value <= KEEP_CANCELLED_MS }.forEach { (k, t) -> doneGroups[k] = t }
         s.timedTx.filter { now - it.atMs <= 2 * 3600_000L }.sortedBy { it.atMs }.forEach { timedTx.addLast(it) }
-        s.cancelled.filter { now - it.value <= KEEP_CANCELLED_MS }.forEach { (k, t) -> cancelled[k] = t }
+        s.cancelled.filter { now - it.value <= KEEP_DELETION_MS }.forEach { (k, t) -> cancelled[k] = t }
         s.sent.filter { now - it.value.atMs <= Lt2.COMMAND_MAX_TTL_MS }.forEach { (k, v) -> sent[k] = v }
         s.done.filter { now - it.value <= Lt2.COMMAND_MAX_TTL_MS }.forEach { (y, t) -> done[y] = t }
         for (c in s.commands) {
@@ -722,7 +735,9 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         /** Tags in all (PROTOCOL.md 4.1 "Mailbox size"; was 10,000). */
         const val DEFAULT_CAP = 200_000
         const val MAX_TAGS_PER_EVENT = 16
-        /** Deletions are remembered as long as the events they cancel can still arrive. */
+        /** A deletion is remembered as long as the entry it cancels can live (48 h), then dropped (PROTOCOL.md 4). */
+        const val KEEP_DELETION_MS = 50L * 3600_000
+        /** Payloads sent and groups done are remembered this long. */
         const val KEEP_CANCELLED_MS = 30L * 86400_000
         /** Locks are kept two days (the longest timed entry is 25 h after its report). */
         const val LOCK_TTL_MS = 2L * 86400_000

@@ -55,7 +55,16 @@
     <string name="slip2_out_heard">%1$s · wordt verstuurd zodra hij weer van zich laat horen</string>
     <string name="slip2_out_first">%1$s · wordt met de eerste melding verstuurd</string>
     <string name="slip2_sent">%1$s · verstuurd %2$s, wacht op de tracker</string>
+    <string name="slip2_claimed">%1$s · een brug verstuurt het</string>
     <string name="slip2_confirmed">%1$s · bevestigd %2$s</string>
+    <string name="slip2_ran_cancelled">%1$s · uitgevoerd %2$s. Je had het geannuleerd, maar een brug had het al verstuurd.</string>
+    <string name="slip2_ran_replaced">%1$s · uitgevoerd %2$s. Je had het vervangen, maar een brug had het al verstuurd.</string>
+    <string name="slip2_ran_superseded">%1$s · uitgevoerd %2$s, na het commando van een ander apparaat.</string>
+    <string name="slip2_requeued">%1$s · het commando van een ander apparaat bereikte de tracker eerst. Het jouwe wordt opnieuw verstuurd.</string>
+    <string name="slip2_refused">%1$s · niet uitgevoerd. Deze tracker ondersteunt het commando niet (%2$s).</string>
+    <string name="slip2_superseded_unknown">%1$s · niet zeker of het is uitgevoerd. Het commando van een ander apparaat bereikte de tracker eerst, en een rapport ertussen ontbreekt (%2$s).</string>
+    <string name="slip2_superseded">%1$s · niet uitgevoerd. Het commando van een ander apparaat bereikte de tracker eerst (%2$s).</string>
+    <string name="slip2_ran_expired">%1$s · uitgevoerd %2$s, nadat de app al niet meer wachtte.</string>
     <string name="slip2_retry">%1$s · geen antwoord, volgende poging ~%2$s</string>
     <string name="slip2_retry_later">%1$s · nog geen antwoord, nieuwe poging volgt</string>
     <!-- the list row: command and time only, "Beep · ~1:13" -->

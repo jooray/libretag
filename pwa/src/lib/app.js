@@ -6,13 +6,15 @@ import { b64decode, bytesToHex, hexToBytes } from './bytes.js';
 import { backupFilter, buildBackupEvent, derive, deriveFromS, restore } from './backup.js';
 import { buildBackupBEvent, buildDeletionB, findBackupB, ownerRelays, randomLocator } from './backupB.js';
 import { makeTag, tagsFromBackup } from './keys.js';
-import { FIRST_SYNC, J_ON_AIR, NOSTR_REPORT_KIND, ReportWindow, WINDOW_AHEAD, commandFp, epoch, isReportLen, reportTag } from './lt2.js';
+import { FIRST_SYNC, J_ON_AIR, NOSTR_REPORT_KIND, ReportWindow, WINDOW_AHEAD, commandFp24, epoch, isReportLen, reportTag } from './lt2.js';
+import { addSeen, decide, mayRunOlder, supersededAction } from './cmdorder.js';
 import { fetchAllReports, findBeyondWindow } from './sync.js';
 import { CHECK_S_DEFAULT } from './status.js';
-import { ackEntries, ackIds, ackNoteSettles, ackPlan, foreignAckNote, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, siblingAckPlan } from './acks.js';
-import { SEEN_KEEP, anchorOnConfirmed, anchorOnForeignAck, anchorOnReport, emptyAnchor } from './quietmesh.js';
+import { ackEntries, ackIds, ackNoteSettles, ackPlan, cmdNoteEntry, foreignAckNote, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, siblingAckPlan } from './acks.js';
+import { SEEN_KEEP, anchorOnConfirmed, anchorOnForeignAck, anchorOnForeignAckAhead, anchorOnReport, emptyAnchor } from './quietmesh.js';
 import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut,
   pruneAnchors, sentOf, signEntry } from './mailbox.js';
+import { endCommand, gridNsOf, obsoleteSent, pendingExpired, ranAfterEnd } from './ended.js';
 import { mergePayloads, plaintextOf } from './merge.js';
 import { checkMnemonic, normalizeMnemonic } from './mnemonic.js';
 import { lazySigner, restoreSession } from './signer.js';
@@ -48,8 +50,8 @@ function withSeen(t, n) {
   return { ...a, seen };
 }
 
-/** cmd_fp of the pending command's 17 B plaintext (PROTOCOL.md 3). */
-const pendingFp = (pend) => (pend?.body ? commandFp(hexToBytes(pend.body)) : null);
+/** The 24-bit cmd_fp of the pending command's 17 B plaintext (PROTOCOL.md 3: report bytes 38, 44, 45). */
+const pendingFp = (pend) => (pend?.body ? commandFp24(hexToBytes(pend.body)) : null);
 
 /** A kind 38244 bridge announcement for this wire format: it must carry ["v", "3"]. */
 export const isLt3Bridge = (ev) => (ev?.tags ?? []).some((x) => x[0] === 'v' && x[1] === '3');
@@ -603,7 +605,7 @@ export class App {
       const { chain, tag } = makeTag(parsed, [], s.name);
       const positions = s.positions ?? [];
       this.tags.push({ ...tag, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions, lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
-        pending: s.pending, lastCommand: s.lastCommand, modeUntil: s.modeUntil,
+        pending: s.pending, lastCommand: s.lastCommand, ended: s.ended ?? [], endedRan: s.endedRan ?? null, lastExpired: s.lastExpired ?? null, modeUntil: s.modeUntil,
         modeIntervalS: s.modeIntervalS, intervalMin: s.intervalMin ?? null, updated: s.updated ?? 0, imported: !!s.imported,
         extra: s.extra ?? {}, zones: s.zones ?? [], alarm: s.alarm ?? null, inZone: s.inZone ?? null, syncedTo: s.syncedTo ?? null,
         mbAnchors: s.mbAnchors ?? {}, anchor: s.anchor ?? null, lastAck: s.lastAck ?? null, leftPlace: s.leftPlace ?? null, leftAt: s.leftAt ?? null, guardAlerted: !!s.guardAlerted,
@@ -907,11 +909,26 @@ export class App {
       t.guardAlerted = true;
     }
     let confirmed = false;
+    let refused = false;
+    let superseded = null;
     const pend = t.pending;
-    // LT3: CMD_ACK with the command's full cmd_seq and its cmd_fp, in a newer report than the one the command was
-    // queued after and not older than queuedAt (15 s skew)
-    const timeOk = !pend || heardBy + 15_000 >= pend.queuedAt;
-    if (pend && isNew && r.cmdAck && pend.seq === r.cmdSeq && pendingFp(pend) === r.cmdFp && timeOk && n > pend.queuedAtN) {
+    let supAction = null;
+    // the counters seen while it is pending: a superseded command is queued again only without a gap
+    addSeen(pend, n);
+    // PROTOCOL.md 3: any report above the one the command was queued after that shows its (cmd_seq, cmd_fp) confirms
+    // it, CMD_ACK or not; the newest one with the same or a newer cmd_seq and another pair supersedes it
+    const decision = decide(pend, pendingFp(pend), n, isNew, r.cmdSeq, r.cmdFp);
+    if (decision === 'confirmed' && r.cmdRefused) {
+      // tag 0.12.0: it took the command but does not know its opcode (byte 43 bit 6). Nothing changed on the tag;
+      // the rest of the entries are deleted as after a confirmation and the slip says it is not supported.
+      refused = true;
+      t.lastExpired = { kind: pend.kind, at: receivedAt, why: 'refused' };
+      const rest = cancelEvents(pend.sent, t.chain);
+      t.pending = null;
+      this._stopQueue(t.id);
+      if (rest.length) this.publish(rest).catch(() => {});
+      this._watchClaims();
+    } else if (decision === 'confirmed') {
       confirmed = true;
       t.lastCommand = { kind: pend.kind, confirmedAt: receivedAt };
       if (pend.kind === 'LOST') { t.modeUntil = receivedAt + LOST_MIN * 60_000; t.modeIntervalS = 600; }
@@ -929,9 +946,32 @@ export class App {
       this._stopQueue(t.id);
       if (rest.length) this.publish(rest).catch(() => {});
       this._watchClaims();
+    } else if (decision === 'superseded') {
+      // another device's command reached the tag first: this one can no longer run. It goes out once more with the
+      // next number when every report since it was queued was seen (else its answer may have been lost and it may
+      // have run: the owner decides, "Send again"); the second time the owner is told it was not carried out.
+      superseded = pend;
+      supAction = supersededAction(pend.queuedAtN, pend.seenNs, n, !!pend.requeued);
+      const dels = this._endPending(t, 'superseded');
+      if (dels.length) this._publishDeletions(t, dels);
+      if (supAction === 'told') t.lastExpired = { kind: pend.kind, at: receivedAt, why: 'superseded' };
+      else if (supAction === 'unknown') {
+        t.lastExpired = { kind: pend.kind, at: receivedAt, why: 'superseded_unknown',
+          again: { kind: pend.kind, intervalS: pend.intervalS, durationMin: pend.durationMin, wakeMin: pend.wakeMin, every: pend.every, checkS: pend.checkS } };
+      }
     } else if (pend && isNew && heardBy > pend.queuedAt) {
       pend.reportsSince = (pend.reportsSince ?? 0) + 1;
       if (pend.reportsSince >= 2) { pend.notConfirmed = true; pend.sentAt = null; }
+    }
+    // a command this app ended (cancelled, replaced, expired) that the tag carried out anyway: a bridge sent it
+    // before the deletion reached it. The owner is told, and the mode it set counts from this report.
+    const ran = confirmed || refused || superseded || r.cmdRefused ? { hit: null } : ranAfterEnd(t.ended, n, r.cmdSeq, r.cmdFp);
+    if (ran.hit) {
+      const e = ran.hit;
+      t.ended = ran.rest;
+      t.endedRan = { kind: e.kind, why: e.why, at: heardBy, n };
+      if (isNew && e.kind === 'LOST' && r.mode === 'LOST') { t.modeUntil = receivedAt + LOST_MIN * 60_000; t.modeIntervalS = 600; }
+      else if (isNew && e.kind === 'TRACK' && r.mode === 'TRACK') { t.modeUntil = receivedAt + (e.durationMin ?? TRACK_MIN) * 60_000; t.modeIntervalS = e.intervalS ?? 300; }
     }
     if (r.mode === 'IDLE' && isNew && !confirmed) { t.modeUntil = null; t.modeIntervalS = null; }
     // Settle the anchor (anchor_delta, flood) and vias on the new report FIRST, then decide KEEP_ANCHOR against
@@ -961,6 +1001,17 @@ export class App {
     }
     // another controller's ACK for n whose "ack sent" note came before the report itself
     if (approxUntil == null && (isNew || upgrade) && this._earlyAckNotes.delete(`${t.id}:${n}`)) this._applyForeignAck(t, n);
+    // entries sealed for an earlier report, or timed for a grid the app no longer holds, can no longer reach the
+    // tag: delete them before a bridge floods them at their time (PROTOCOL.md 4). After the first sync only: while
+    // it reads old reports, the anchor is not the current one yet.
+    if (isNew && t.pending?.sent?.length && this.firstSyncDone.has(t.id)) {
+      const old = obsoleteSent(t.pending.sent, n, gridNsOf(t.anchor));
+      if (old.length) {
+        t.pending.sent = t.pending.sent.filter((x) => !old.includes(x));
+        const dels = cancelEvents(old, t.chain);
+        if (dels.length) this.publish(dels).catch(() => {});
+      }
+    }
     this.persist();
     this.emit();
     if (ack) this.publishAck(t, ack).catch(() => {});
@@ -969,6 +1020,7 @@ export class App {
     if (t.pending && (isNew || upgrade) && this.firstSyncDone.has(t.id)) this.publishPending(t).catch(() => {});
     // and the anchors for the next reports (PROTOCOL.md 4.2), whether a command waits or not
     if (isNew && this.firstSyncDone.has(t.id)) this.publishAnchors(t).catch(() => {});
+    if (superseded && supAction === 'requeue') this.requeueCommand(t, superseded).catch(() => {});
   }
 
   /**
@@ -1038,14 +1090,90 @@ export class App {
     const seq = nextSeq(t);
     t.cmdSeq = seq;
     this._stopQueue(t.id);
+    // the new command replaces the old one: bridges must not deliver the old one any more (PROTOCOL.md 4)
+    const dels = this._endPending(t, 'replaced');
     t.pending = { seq, kind, queuedAtN: t.lastN, body: [...buildCommand(kind, seq, arg, durationMin, opts)].map((b) => b.toString(16).padStart(2, '0')).join(''),
-      g: newGroup(), queuedAt: Date.now(), notConfirmed: false, reportsSince: 0,
+      g: newGroup(), queuedAt: Date.now(), notConfirmed: false, reportsSince: 0, ...(opts.requeued ? { requeued: true } : {}),
       ...(kind === 'TRACK' ? { intervalS: arg > 0 ? arg : 300, durationMin: durationMin > 0 ? durationMin : TRACK_MIN } : {}),
       ...(kind === 'INTERVAL' ? { wakeMin: arg, every: opts.every ?? 1, checkS: opts.checkS ?? CHECK_S_DEFAULT } : {}) };
     this.persist(); this.emit();
+    if (dels.length) this._publishDeletions(t, dels);
     this.publishAnchors(t).catch(() => {});
     this.timedAcksWithMore(t).catch(() => {});
+    // a tag on 0.11.x runs an older command after a newer one: the replaced command's deletions go to the relays
+    // first, so a bridge that gets the new entries from a relay has the deletions already
+    const last = t.positions?.length ? t.positions[t.positions.length - 1] : null;
+    if (mayRunOlder(t.firmware, last?.cmdSeq ?? 0, last?.cmdFp ?? 0)) await this._awaitDeletions(t);
     return this.publishPending(t);
+  }
+
+  /** Deletions of an ended command, remembered per tag until the relays answered (a 0.11.x tag waits for them). */
+  _publishDeletions(t, dels) {
+    const p = this.publish(dels).catch(() => 0);
+    const m = (this._delWaits ??= new Map());
+    const all = [...(m.get(t.id) ?? []), p];
+    m.set(t.id, all);
+    p.finally(() => { const l = (m.get(t.id) ?? []).filter((x) => x !== p); if (l.length) m.set(t.id, l); else m.delete(t.id); });
+    return p;
+  }
+
+  /** Wait (at most 15 s) until the relays answered the tag's deletions under way. */
+  async _awaitDeletions(t, maxMs = 15_000) {
+    const l = this._delWaits?.get(t.id);
+    if (!l?.length) return;
+    let timer;
+    await Promise.race([Promise.all(l), new Promise((r) => { timer = setTimeout(r, maxMs); })]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * Another device's command reached the tag before `old` (PROTOCOL.md 3): queue it once more with the next number,
+   * the same command otherwise; the slip says why.
+   */
+  async requeueCommand(t, old, requeued = true) {
+    if (t.pending) return { ok: 0, events: 0 };
+    const opts = old.kind === 'INTERVAL' ? { every: old.every, checkS: old.checkS } : {};
+    const arg = old.kind === 'TRACK' ? old.intervalS : old.kind === 'INTERVAL' ? old.wakeMin : 0;
+    return this.queueCommand(t.id, old.kind, arg ?? 0, old.durationMin ?? 0, { ...opts, ...(requeued ? { requeued: true } : {}) });
+  }
+
+  /** "Send again" on a command that may or may not have run (superseded with a report missing): the owner decided. */
+  async sendAgain(id) {
+    const t = this.tags.find((x) => x.id === id);
+    const again = t?.lastExpired?.why === 'superseded_unknown' ? t.lastExpired.again : null;
+    if (!t || !again || t.pending) return { ok: 0, events: 0 };
+    t.lastExpired = null;
+    return this.requeueCommand(t, again, false);
+  }
+
+  /**
+   * End the pending command without a confirmation (why: cancelled, replaced, expired): remember it for 48 h (a
+   * bridge may have sent it before the deletion arrived, see ranAfterEnd) and return the NIP-09 deletions of its
+   * entries, for the caller to publish.
+   */
+  _endPending(t, why, now = Date.now()) {
+    const old = t.pending;
+    if (!old) return [];
+    t.ended = endCommand(t.ended, old, pendingFp(old), why, now);
+    t.lastExpired = why === 'expired' ? { kind: old.kind, at: now } : null;
+    const dels = cancelEvents(old.sent, t.chain);
+    t.pending = null;
+    this._stopQueue(t.id);
+    return dels;
+  }
+
+  /** A command whose lifetime ran out ends (PROTOCOL.md 4): its entries are deleted, the slip says it was not delivered. */
+  expireCommands(now = Date.now()) {
+    let n = 0;
+    for (const t of this.tags) {
+      // after the first sync: a confirmation may be among the reports it reads
+      if (!t.pending || !pendingExpired(t.pending, now) || !this.firstSyncDone.has(t.id)) continue;
+      const dels = this._endPending(t, 'expired', now);
+      if (dels.length) this._publishDeletions(t, dels);
+      n++;
+    }
+    if (n) { this.persist(); this.emit(); this._watchClaims(); }
+    return n;
   }
 
   /**
@@ -1112,6 +1240,10 @@ export class App {
     if (pk) this._knownBridges.add(pk);
   }
 
+  /**
+   * The keys that count as a bridge: an LT3 announcement (38244), or a receipt (4245) for a report of one of our
+   * tags (a bridge that heard it directly; its key may be one the announcement does not show).
+   */
   _ensureBridgeSub() {
     if (this._bridgeSub || !this.relays.length) return;
     this._bridgeSub = this.pool.subscribeMany(this.relays, { kinds: [38244], since: nowS() - 4 * 3600, limit: 32 }, {
@@ -1127,7 +1259,8 @@ export class App {
    * the tag. Resubscribes only when the set of y changes.
    */
   _watchClaims() {
-    const cmdYs = this.tags.filter((t) => t.pending && !t.pending.sentAt).flatMap((t) => t.pending.ys ?? []);
+    // every pending command, also one shown as sent: a later send (after "not confirmed") has its own note
+    const cmdYs = this.tags.filter((t) => t.pending).flatMap((t) => t.pending.ys ?? []);
     const reportYs = new Map();
     for (const t of this.tags) {
       if (!(t.lastN >= 0) || !t.chain?.view) continue;
@@ -1140,6 +1273,7 @@ export class App {
     }
     this._reportYs = reportYs;
     if (reportYs.size) this._ensureBridgeSub();
+    // the entries of a pending command: its "command sent" notes (by e) come under these y or its group's x
     // the command claims last: they are kept when the filter is cut
     const ys = [...new Set([...reportYs.keys(), ...cmdYs])].slice(-250);
     // 'all' mode (audit 3.1): the report tags of every tag in one filter would tell a relay which tags are whose,
@@ -1150,9 +1284,21 @@ export class App {
     this._claimSub?.close(); this._claimSub = null;
     this._claimKey = key;
     if (!ys.length) return;
-    this._claimSub = this.pool.subscribeMany(this.relays, all ? { kinds: [24244], since: nowS() - 60 } : { kinds: [24244], '#y': ys, since: nowS() - 60 }, {
-      onevent: (ev) => { if (this.markSentFromClaim(ev)) this._watchClaims(); },
+    const filters = all ? [{ kinds: [24244], since: nowS() - 60 }, { kinds: [4245], since: nowS() - 600 }]
+      : [{ kinds: [24244], '#y': ys, since: nowS() - 60 },
+        ...(reportYs.size ? [{ kinds: [4245], '#y': [...reportYs.keys()].slice(-250), since: nowS() - 3600 }] : [])];
+    this._claimSub = this.pool.subscribeMany(this.relays, filters, {
+      onevent: (ev) => {
+        if (ev?.kind === 4245) { this.onReceipt(ev); return; }
+        if (this.markSentFromClaim(ev)) this._watchClaims();
+      },
     });
+  }
+
+  /** A receipt (kind 4245) for a copy of one of our tags' reports: its author is a bridge (PROTOCOL.md 4.1). */
+  onReceipt(ev) {
+    const y = ev?.tags?.find((x) => x[0] === 'y')?.[1];
+    if (ev?.pubkey && y && this._reportYs?.has(y)) this.recordKnownBridge(ev.pubkey);
   }
 
   /** Another controller's ACK for report n of tag t (its "ack sent" note): n becomes the candidate (anchorOnForeignAck). */
@@ -1195,34 +1341,57 @@ export class App {
         const now = Date.now();
         for (const [k, at] of this._earlyAckNotes) if (now - at > 300_000) this._earlyAckNotes.delete(k);
         this._earlyAckNotes.set(`${t.id}:${hit.n}`, now);
+        // F14: a report this app does not have was ACKed: no exact schedule until it (or a later one) arrives
+        const hidden = anchorOnForeignAckAhead(t.anchor ?? emptyAnchor(), hit.n);
+        if (hidden === t.anchor || !t.anchor) return null;
+        t.anchor = hidden;
+        this.persist(); this.emit();
         return null;
       }
       if (!this._applyForeignAck(t, hit.n)) return null;
       this.persist(); this.emit();
       return t.id;
     }
+    // only a known bridge counts (announcement or receipt, PROTOCOL.md 4.1): random keys are anyone's
+    if (!ev.pubkey || !this._knownBridges.has(ev.pubkey)) return null;
+    // "command sent" (PROTOCOL.md 4.1): a bridge's radio took the frame of one of our entries, named by its e
+    const e = cmdNoteEntry(ev);
+    if (e) {
+      const t = this.tags.find((x) => x.pending && (x.pending.sent ?? []).some((s) => s.id === e));
+      if (!t) return null;
+      const p = t.pending;
+      const hit = p.sent.find((s) => s.id === e);
+      const at = Math.max(ev.created_at * 1000, p.queuedAt);
+      // a send after "not confirmed" (a later report) is a new send
+      if (p.sentAt && !p.notConfirmed && (p.sentNoteN == null || hit.n == null || hit.n <= p.sentNoteN)) return null;
+      p.sentAt = at;
+      if (p.notConfirmed) { p.notConfirmed = false; p.reportsSince = 0; }
+      if (hit.n != null) p.sentNoteN = hit.n;
+      if (hit.at != null) p.sentForGrid = hit.n;
+      this.persist(); this.emit();
+      return t.id;
+    }
     // miss and done notes share kind 24244 and the y: not a command claim; nor is a routed ACK's claim (["a", "1"])
     if (ev.tags.some((x) => ['miss', 'done'].includes(x[0])) || isAckClaim(ev)) return null;
+    // a claim: a bridge is about to send it (softer than "sent"; bridges older than the note never say more)
     const claimed = ev.tags.filter((x) => x[0] === 'y').map((x) => x[1]);
     const t = this.tags.find((x) => x.pending && !x.pending.sentAt && (x.pending.ys ?? []).some((y) => claimed.includes(y)));
     if (!t) return null;
-    t.pending.sentAt = Math.max(ev.created_at * 1000, t.pending.queuedAt);
-    const hit = (t.pending.sent ?? []).find((s) => s.at != null && (s.ys ?? []).some((y) => claimed.includes(y)));
-    if (hit) t.pending.sentForGrid = hit.n;
+    t.pending.claimedAt = Math.max(ev.created_at * 1000, t.pending.queuedAt);
     this.persist(); this.emit();
     return t.id;
   }
 
-  /** Cancel (only while it waits): a NIP-09 kind 5 per mailbox event, signed with that event's key (sk_n), to the same relays. */
+  /**
+   * Cancel: a NIP-09 kind 5 per mailbox event, signed with that event's key (sk_n), to the same relays. Also after a
+   * bridge claimed it (the UI asks first): it may still run, and if a report shows it did, the owner is told.
+   */
   async cancelCommand(id) {
     const t = this.tag(id);
     if (!t?.pending) return 0;
-    if (t.pending.sentAt) return 0; // already on its way
-    const dels = cancelEvents(t.pending.sent, t.chain);
-    t.pending = null;
-    this._stopQueue(id);
+    const dels = this._endPending(t, 'cancelled');
     this.persist(); this.emit(); this._watchClaims();
-    return dels.length ? this.publish(dels) : 0;
+    return dels.length ? this._publishDeletions(t, dels) : 0;
   }
 
   statusOf(t, now = Date.now()) { return statusOf(t, now); }

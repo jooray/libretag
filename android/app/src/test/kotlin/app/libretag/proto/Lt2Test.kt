@@ -183,6 +183,13 @@ class Lt2Test {
         assertEquals(30, parked.checkS)
         assertEquals(7 to 1, parked.idleFloodsLeft to parked.floodLvl)
         assertEquals(4 to 1, parked.holdCfg to parked.ackPatience)
+        assertFalse(parked.cmdRefused)
+        // tag 0.12.0: byte 43 bit 6, the command in cmd_seq/cmd_fp was taken but not run
+        val refusedPt = h(all.first { it["n"]!!.jsonPrimitive.int == 204 }, "pt").copyOf().also { it[43] = (it[43].toInt() or 0x40).toByte() }
+        val refused = Report.decode(refusedPt)!!
+        assertTrue(refused.cmdRefused)
+        assertEquals(4 to 2, refused.holdCfg to refused.ackPatience)
+        assertEquals(173, refused.cmdSeq)
         assertFalse(parked.mustFlood || parked.prevActive || parked.schedMismatch || parked.cmdAck)
         assertEquals(9, parked.haccM)
         val owner = byN(204)

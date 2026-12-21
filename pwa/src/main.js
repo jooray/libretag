@@ -12,7 +12,7 @@ import { nip19 } from 'nostr-tools';
 import { ageShort, agoLong, agoAt, at, clock, coord, day, distance, duration, every, getUnits, npubShort, setUnits, time } from './lib/format.js';
 import {
   CRITICAL_BATTERY_PCT, LOW_BATTERY_PCT, GUARD_M, cmdName, checkPlan, effectText, guardOf, intervalMinOf, inferIntervalMin, IDLE_CHOICES_MIN, lastPos, levelOf, mapTarget, modeNow, positionText, reportEveryOf, reportPeriodMin,
-  queuedText, quietTimes, sharedLabel, zoneName, slip as slipOf, statusOf, statusSub, statusText, stationText, timelineDays,
+  queuedText, quietTimes, sharedLabel, zoneName, slip as slipOf, endedRanNote, statusOf, statusSub, statusText, stationText, timelineDays,
 } from './lib/status.js';
 import { COMMAND_KINDS, TRACK_DURATIONS_MIN, TRACK_INTERVALS_S, TRACK_MAX_MIN, splitForPeriod, trackCapAfterMin, trackReports } from './lib/mailbox.js';
 import { actionsOf, band, cardText, causeText, checkText, checklist, diagnose, findingText, findings, missedCard, shown as causeShown } from './lib/diagnosis.js';
@@ -372,7 +372,7 @@ function paintList(now) {
 function paintMap(now) {
   const wrap = $('#mapwrap');
   wrap.classList.toggle('collapsed', hideMap);
-  $('#mapbtns').innerHTML = '<button class="chip hide-map" data-a="togglemap">' + ic('map', 'sm') + t(hideMap ? 'map.show' : 'map.hide') + '</button><button class="chip" data-a="fit">' + t('map.fit') + '</button>';
+  $('#mapbtns').innerHTML = '<button class="chip hide-map" data-a="togglemap">' + ic('map', 'sm') + t(hideMap ? 'map.show' : 'map.hide') + '</button>' + (route.id ? '<button class="chip" data-a="zoomin">' + t('map.zoom_in') + '</button>' : '') + '<button class="chip" data-a="fit">' + t('map.fit') + '</button>';
   if (hideMap) return;
   const n = mapCtl.update({ tags: app.tags, selectedId: route.id, focusN, now });
   $('#mapempty').hidden = n > 0;
@@ -448,7 +448,9 @@ function paintDetail(now) {
     + '</div>'
     + '<div class="cmds" style="margin-top:22px">' + cmdKinds.map(keyed).join('') + '</div>'
     + '<p class="eff">' + ic('clock') + '<span>' + esc(can ? effectText(tag, s, now) : t('keys.view_only')) + '</span></p>'
-    + (sp ? '<div class="dslip"><span class="slip ' + sp.state + '">' + esc(sp.text) + '</span>' + (tag.pending && can ? ' <button class="btn text" data-a="cancelcmd">' + t('slip.cancel') + '</button>' : '') + '</div>' : '')
+    + (sp ? '<div class="dslip"><span class="slip ' + sp.state + '">' + esc(sp.text) + '</span>' + (tag.pending && can ? ' <button class="btn text" data-a="cancelcmd">' + t('slip.cancel') + '</button>'
+      : !tag.pending && can && tag.lastExpired?.why === 'superseded_unknown' && sp.state === 'fail' ? ' <button class="btn text" data-a="sendagain">' + t('slip.send_again') + '</button>' : '') + '</div>' : '')
+    + (endedRanNote(tag, now) ? '<p class="eff">' + esc(endedRanNote(tag, now)) + '</p>' : '')
     + supportStrip(tag, s, now)
     + (can ? '<div class="setting"><label for="iv">' + t('interval.label') + '</label><select id="iv"><option value="">' + esc(det ? t('interval.auto', { every: every(det * 60) }) : t('interval.unknown')) + '</option>'
       + [...new Set([...IDLE_CHOICES_MIN, ...(tag.intervalMin ? [reportPeriodMin(tag)] : [])])].sort((x, y) => x - y).map((m) => '<option value="' + m + '"' + (tag.intervalMin != null && reportPeriodMin(tag) === m ? ' selected' : '') + '>' + esc(every(m * 60)) + '</option>').join('') + '</select>'
@@ -568,12 +570,14 @@ function onClick(e) {
     case 'step': { const tags = app.sorted(); const i = tags.findIndex((x) => x.id === route.id) + Number(v); if (tags[i]) location.hash = '#/t/' + tags[i].id; break; }
     case 'togglemap': hideMap = !hideMap; paint(); setTimeout(() => mapCtl.invalidate(), 50); break;
     case 'fit': mapCtl.fit(); focusN = null; paintMap(Date.now()); break;
+    case 'zoomin': mapCtl.fit(); paintMap(Date.now()); break;
     case 'focus': focusN = Number(v); paint(); break;
     case 'add': keysScreen({ overlay: true }); break;
     case 'menu': menu(); break;
     case 'relays': relaysDialog(); break;
     case 'cmd': if (tag) sendCommand(tag, v); break;
     case 'cancelcmd': if (tag) confirmCancelCommand(tag); break;
+    case 'sendagain': if (tag) app.sendAgain(tag.id).then((r) => { if (r.ok) toast(t('snack.sent_again')); }); break;
     case 'guard': if (tag) app.guardHere(tag.id).then((r) => toast(r === false ? t('guard.no_fix') : t('guard.on'))); break;
     case 'guardoff': if (tag) app.guardOff(tag.id); break;
     case 'dgchecks': if (tag) { checksOpen = checksOpen === tag.id ? null : tag.id; paint(); } break;
@@ -621,7 +625,7 @@ function supportStrip(tag, s, now) {
 
 function confirmCancelCommand(tag) {
   const go = () => app.cancelCommand(tag.id).then(() => toast(t('snack.cancelled')));
-  if (!tag.pending?.sentAt) { go(); return; }
+  if (!tag.pending?.sentAt && !tag.pending?.claimedAt) { go(); return; } // claimed: a bridge may be sending it
   const s = sheet('<h2>' + esc(t('slip.cancel_sent_title')) + '</h2><p>' + esc(t('slip.cancel_sent_text')) + '</p><div class="row-btns"><button class="btn filled" id="yes">' + esc(t('slip.cancel')) + '</button><button class="btn text" id="no" autofocus>' + esc(t('cancel')) + '</button></div>');
   $('#no', s.el).addEventListener('click', s.close);
   $('#yes', s.el).addEventListener('click', () => { s.close(); go(); });
@@ -995,7 +999,7 @@ window.addEventListener('hashchange', () => {
 support.launch();
 if (await app.restoreStay() || app.takeStash()) { renderApp(); if (incomingShare) sharedDialog(incomingShare); }
 else keysScreen({ prefill: incomingShare });
-const wake = () => { app.retryPending(); app.autoCheckBackup(); app.catchUp(); };
+const wake = () => { app.expireCommands(); app.retryPending(); app.autoCheckBackup(); app.catchUp(); };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 window.addEventListener('online', wake);
 setInterval(() => { if (document.visibilityState === 'visible') wake(); }, 60_000);

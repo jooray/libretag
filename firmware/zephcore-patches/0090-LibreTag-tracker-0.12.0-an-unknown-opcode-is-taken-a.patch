@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 19 Dec 2026 02:40:50 +0100
+Subject: [PATCH] LibreTag tracker 0.12.0: an unknown opcode is taken and
+ acknowledged with CMD_REFUSED (report byte 43 bit 6)
+
+---
+ zephcore/src/main_tracker.cpp | 24 ++++++++++++++++++------
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 5930567..9df7387 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -324,7 +324,8 @@ struct persisted {
+ 	uint8_t prev_preset;      /* lt_presets index + 1, 0 = none */
+ 	uint8_t prev_country;     /* lt_countries index */
+ 	uint8_t prev_path_hash_size;
+-	uint8_t pad9;
++	uint8_t refused_seq;      /* 0.12.0: cmd_seq of the last command taken but not run (unknown opcode), 0 none;
++				   * it counts only while it equals last_cmd_seq (was padding, 0 up to 0.11.x) */
+ 	char prev_scope[30];      /* region, "" = unscoped */
+ 	uint8_t pad9b[2];
+ 	/* 0.10.0 (ext magic "LT10"): the quiet mesh (SPEC 3.2). t_ack is not kept (no clock survives a
+@@ -390,6 +391,7 @@ static int64_t mode_until_ms;
+ static uint8_t last_cmd_seq;
+ static uint8_t last_cmd_fp; /* LT3: report byte 38 */
+ static uint8_t last_cmd_fp_ext[2]; /* 0.12.0: report bytes 44, 45 */
++static bool last_cmd_refused;      /* 0.12.0: report byte 43 bit 6, the pair's command was not run */
+ static bool pending_ack;
+ static bool ping_requested;
+ static bool mesh_scanning; /* meshscan: keep the radio in RX while asleep */
+@@ -1257,6 +1259,7 @@ static void load_cfg(void)
+ 	last_cmd_seq = cfg.last_cmd_seq;
+ 	last_cmd_fp = cfg.last_cmd_fp;
+ 	memcpy(last_cmd_fp_ext, cfg.last_cmd_fp_ext, 2);
++	last_cmd_refused = last_cmd_seq != 0 && cfg.refused_seq == last_cmd_seq;
+ 	if (cfg.mode != LT_MODE_IDLE && cfg.mode <= LT_MODE_LOST && cfg.mode_left_min) {
+ 		mode = (lt_mode_t)cfg.mode;
+ 		mode_until_ms = k_uptime_get() + (int64_t)cfg.mode_left_min * 60000;
+@@ -1334,8 +1337,9 @@ static void save_mode(void)
+ 
+ 		left = ms > 0 ? (uint16_t)MIN(ms / 60000 + 1, 65535) : 0;
+ 	}
++	uint8_t refused_seq = last_cmd_refused ? last_cmd_seq : 0;
+ 	bool changed = cfg.mode != (uint8_t)mode || cfg.last_cmd_seq != last_cmd_seq || cfg.last_cmd_fp != last_cmd_fp ||
+-		       memcmp(cfg.last_cmd_fp_ext, last_cmd_fp_ext, 2) ||
++		       memcmp(cfg.last_cmd_fp_ext, last_cmd_fp_ext, 2) || cfg.refused_seq != refused_seq ||
+ 		       cfg.track_interval_s != track_interval_s ||
+ 		       (left > cfg.mode_left_min ? left - cfg.mode_left_min : cfg.mode_left_min - left) > 10;
+ 
+@@ -1345,6 +1349,7 @@ static void save_mode(void)
+ 		cfg.last_cmd_seq = last_cmd_seq;
+ 		cfg.last_cmd_fp = last_cmd_fp;
+ 		memcpy(cfg.last_cmd_fp_ext, last_cmd_fp_ext, 2);
++		cfg.refused_seq = refused_seq;
+ 		cfg.track_interval_s = (uint16_t)MIN(track_interval_s, 65535U);
+ 		save_cfg();
+ 	}
+@@ -2831,6 +2836,7 @@ static void report_lt3_fields(lt_report_t *r, uint32_t n)
+ 	r->cmd_seq = last_cmd_seq;
+ 	r->cmd_fp = last_cmd_fp;
+ 	memcpy(r->cmd_fp_ext, last_cmd_fp_ext, 2);
++	r->cmd_refused = last_cmd_refused;
+ 	r->link = lk.link;
+ 	r->prev_active = sched.prev.valid && sched.prev_slots_left > 0;
+ 	r->sched_mismatch = sched_mismatch();
+@@ -3979,16 +3985,20 @@ static void apply_command(const lt_command_t *c, bool repeat)
+ 		cmd_ack_left = 3;
+ 		return;
+ 	}
+-	if (!exec_command(c)) {
+-		return;
+-	}
++	/* 0.12.0: an opcode this build does not know (a newer app, or a Bluetooth command on a build without
++	 * Bluetooth) is taken all the same: the pair is recorded and acknowledged with the refused bit (report
++	 * byte 43 bit 6), so the bridges stop sending it and the app can tell the owner. Before, it was never
++	 * answered and went out at every report until its entries expired. */
++	bool ran = exec_command(c);
++
+ 	last_cmd_seq = c->seq;
+ 	last_cmd_fp = c->fp;
+ 	memcpy(last_cmd_fp_ext, c->fp_ext, 2);
++	last_cmd_refused = !ran;
+ 	pending_ack = true;
+ 	cmd_ack_left = 3; /* R4 */
+ 	save_mode();
+-	LOG_INF("command op=%u seq=%u applied", c->op, c->seq);
++	LOG_INF("command op=%u seq=%u %s", c->op, c->seq, ran ? "applied" : "refused: unknown opcode");
+ }
+ 
+ static void mesh_scan_record(const uint8_t *b, size_t n, int16_t rssi, int8_t snr);
+@@ -8572,6 +8582,8 @@ static void cli_exec(char *l)
+ 		last_cmd_fp = 0;
+ 		memset(cfg.last_cmd_fp_ext, 0, 2);
+ 		memset(last_cmd_fp_ext, 0, 2);
++		cfg.refused_seq = 0;
++		last_cmd_refused = false;
+ 		save_cfg();
+ 		usb_session = false;
+ 		print_status();

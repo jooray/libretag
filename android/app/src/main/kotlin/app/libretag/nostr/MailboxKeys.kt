@@ -30,6 +30,10 @@ data class MailboxKey(
      * (timed). -1: unknown, never treated as obsolete.
      */
     val n: Long = -1,
+    /** a timed entry's `at` (unix s); null for an untimed one */
+    val at: Long? = null,
+    /** a relay accepted it: the entry is out and is not published again while it lives */
+    val out: Boolean = false,
 )
 
 class MailboxKeys(private val file: File?) {
@@ -68,19 +72,23 @@ class MailboxKeys(private val file: File?) {
 
     /**
      * Report [lastN] came in while command (tracker, seq) still waits: mark the entries that can no
-     * longer reach the tag as cancelled and return them, so their deletions go out. Those are the
-     * entries sealed for an older report: an untimed one waits for a report that is past (a reboot
-     * or a long quiet stretch makes the counter jump), and a timed one targets the checks after an
-     * older report, while the tag listens only at the checks after its newest one. A bridge would
-     * still flood them at their time. The entries for [lastN] itself stay: a bridge may be sending
-     * one in this report's window right now, and a deletion arriving during its claim would stop it.
+     * longer reach the tag as cancelled and return them, so their deletions go out. An untimed entry
+     * sealed for an older report waits for a report that is past (a reboot or a long quiet stretch
+     * makes the counter jump). A timed entry targets a slot of the grid of the report that signs it
+     * (PROTOCOL.md 2.6), which is older than the newest report as long as the tag keeps its anchor:
+     * it is obsolete only when the app no longer holds that grid ([grids]: anchor counters and the
+     * counters that sign their timed entries). [grids] null: every entry for an older report goes
+     * (timed ACKs, which answer one report). The entries for [lastN] itself stay: a bridge may be
+     * sending one in this report's window right now, and a deletion arriving during its claim would
+     * stop it.
      */
     @Synchronized
-    fun obsolete(tracker: String, seq: Int, lastN: Long): List<MailboxKey> {
+    fun obsolete(tracker: String, seq: Int, lastN: Long, grids: Set<Long>? = null): List<MailboxKey> {
         val out = mutableListOf<MailboxKey>()
         for (i in list.indices) {
             val k = list[i]
-            if (k.tracker == tracker && k.seq == seq && !k.cancelled && k.n in 0 until lastN) {
+            val old = if (grids != null && k.at != null) k.n >= 0 && k.n !in grids else k.n in 0 until lastN
+            if (k.tracker == tracker && k.seq == seq && !k.cancelled && old) {
                 list[i] = k.copy(cancelled = true)
                 out += list[i]
             }
@@ -103,6 +111,21 @@ class MailboxKeys(private val file: File?) {
         if (out.isNotEmpty()) save()
         return out
     }
+
+    /** A relay took event [id]. */
+    @Synchronized
+    fun markOut(id: String) {
+        val i = list.indexOfFirst { it.id == id }
+        if (i >= 0 && !list[i].out) { list[i] = list[i].copy(out = true); save() }
+    }
+
+    /**
+     * An entry of command (tracker, seq) with all of [ys] is out already (a relay took it, not cancelled, alive
+     * for at least another minute): publishing it again would only pile up copies (PROTOCOL.md 4).
+     */
+    @Synchronized
+    fun isOut(tracker: String, seq: Int, ys: Collection<String>, nowS: Long): Boolean = ys.isNotEmpty() &&
+        list.any { it.tracker == tracker && it.seq == seq && it.out && !it.cancelled && it.exp > nowS + 60 && it.ys.containsAll(ys) }
 
     /** Cancelled keys whose deletion has not reached a relay yet and whose event has not expired. */
     @Synchronized

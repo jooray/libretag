@@ -112,6 +112,8 @@ class LibreTagCfg:
     # quiet mesh (PROTOCOL.md 4.3)
     acks: bool = True                 # send ACK entries (["a", "1"]): near form zero-hop, routed form along a path
     acks_per_hour: int = 120          # ACK transmissions per rolling hour (apart from the command budget)
+    cmd_takeover_s: float = 4.0       # after a lost command claim round: the runner-up sends when no "command sent"
+                                      # note came (PROTOCOL.md 4.1) and the report is at most late_max_s old
     ack_takeover_s: float = 3.0       # after a lost ACK claim round: the runner-up sends when no "ack sent"
     ack_live_window_s: float = 20.0   # note came this long after the round, while the copy is this young
     ack_jitter_min_s: float = 0.1     # a near ACK waits this random time and is skipped if the same Pa was

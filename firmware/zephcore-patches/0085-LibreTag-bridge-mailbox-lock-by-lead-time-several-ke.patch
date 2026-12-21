@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Fri, 18 Dec 2026 20:20:21 +0100
+Subject: [PATCH] LibreTag bridge: mailbox lock by lead time, several keys per
+ report, variants never refuse the genuine packet
+
+The lock rule of PROTOCOL.md 4.2, as lt2svc.py and Bridge.kt apply it, now
+decided in lt_bridge_core.c (lt_bridge_lock_report, host-tested):
+- A key locks only when its anchor (or untimed entry) arrived on this node
+  at least anchor_lead_s (60 s) before report x was first heard here. Times
+  are the node's uptime, never created_at; after a restart nothing locks for
+  the first minute.
+- Every fitting key locks, up to 4 per x (the first stay), kept as 8-byte
+  prefixes; anchors and locks keep 16-bit 4-second stamps (DRAM).
+- A copy of P with another c can add a key, never removes one, and is never
+  dropped: before, a stranger's variant heard first locked his key and the
+  owner's genuine packet was refused.
+- An untimed entry's key is stored as an anchor (an untimed entry is an anchor
+  too), so it can lock in the same pass.
+---
+ zephcore/app/BridgeMesh.cpp | 193 ++++++++++++++++++++----------------
+ zephcore/app/BridgeMesh.h   |   8 +-
+ 2 files changed, 111 insertions(+), 90 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index d53c9a4..ee478ad 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -21,6 +21,19 @@ LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ /* Diagnostic ring for the console command `diag` (this build has no log backend) */
+ #define BR_DIAG_LINES 10  /* 11 until 0.11.4: DRAM is 99.9 % used */
+ #define BR_DIAG_LEN   64
++/* this node's clock for the lock lead time (PROTOCOL.md 4.2): uptime seconds, never a relay's created_at */
++static inline uint32_t uptimeS(void) { return (uint32_t)(k_uptime_get() / 1000); }
++/* the same in 4 s steps, 16 bits (wraps after 72 h; anchors live at most 50 h): RAM is tight on the V3 */
++static inline uint16_t uptimeQ(void) { return (uint16_t)(uptimeS() >> 2); }
++/* a 16-bit stamp back on the uptimeS() scale, at the start of its 4 s step (plus `up` s: 3 rounds a key's arrival
++ * up, so a quantised time never makes a key look older than it is) */
++static uint32_t fromQ(uint16_t q, uint32_t up)
++{
++	uint32_t now_s = uptimeS();
++	uint32_t age = (uint32_t)(uint16_t)((uint16_t)(now_s >> 2) - q) * 4u + (now_s & 3u);
++	return (age <= now_s ? now_s - age : 0u) + up;
++}
++
+ static char s_diag[BR_DIAG_LINES][BR_DIAG_LEN];
+ static uint32_t s_diag_n;
+ 
+@@ -318,18 +331,17 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	/* Path locks only for reports (61 B): a Wi-Fi or BLE packet never takes a lock slot */
+ 	PathLock *lk = nullptr;
+ 	if (inner_len == LT_REPORT_P_LEN) {
+-		bool keep_locked = false;
+-		uint8_t kept_pk[32];
++		/* A known x keeps its locked keys and the time of its first hearing: a variant of P with another c (a
++		 * stranger's re-send) can add a key but never removes one, and is never a reason to drop the packet,
++		 * so the genuine report heard after it still delivers (PROTOCOL.md 4.2) */
++		bool keep = false;
++		lt_lock_set_t kept_keys;
++		uint16_t kept_first = 0;
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+ 			if (_locks[i].used && memcmp(_locks[i].x, inner, 4) == 0) {
+-				/* Never let a spoofed frame reusing x wipe an already-locked owner PathLock */
+-				if (_locks[i].pk_locked) {
+-					if (!lt_bridge_commit_check(_locks[i].pk, inner, inner_len)) {
+-						return;
+-					}
+-					keep_locked = true;
+-					memcpy(kept_pk, _locks[i].pk, 32);
+-				}
++				keep = true;
++				kept_keys = _locks[i].keys;
++				kept_first = _locks[i].first_q;
+ 				lk = &_locks[i];
+ 				break;
+ 			}
+@@ -347,7 +359,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 				uint32_t ts_i = _locks[i].used_ts > _locks[i].heard_ts ? _locks[i].used_ts : _locks[i].heard_ts;
+ 				uint32_t ts_any = oldest_any->used_ts > oldest_any->heard_ts ? oldest_any->used_ts : oldest_any->heard_ts;
+ 				if (ts_i < ts_any) oldest_any = &_locks[i];
+-				if (!_locks[i].pk_locked) {
++				if (_locks[i].keys.n == 0) {
+ 					if (!oldest_unlocked) {
+ 						oldest_unlocked = &_locks[i];
+ 					} else {
+@@ -362,9 +374,11 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		memset(lk, 0, sizeof(*lk));
+ 		lk->used = true;
+ 		memcpy(lk->x, inner, 4);
+-		if (keep_locked) {
+-			memcpy(lk->pk, kept_pk, 32);
+-			lk->pk_locked = true;
++		if (keep) {
++			lk->keys = kept_keys;
++			lk->first_q = kept_first;
++		} else {
++			lk->first_q = uptimeQ();
+ 		}
+ 		lk->is_direct = is_direct;
+ 		lk->heard_direct = heard_direct;
+@@ -432,6 +446,10 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		/* P2.8 / P1.1: cancel armed fallbacks & close groups answered by this live report */
+ 		onLiveReportAnswer(inner, now);
+ 
++		/* Lock every key that named x (an anchor or an untimed entry) LT_ANCHOR_LEAD_S before x was first heard
++		 * here and fits c (PROTOCOL.md 4.2, lt_bridge_lock_report; lt2svc.py _lock). Untimed entries are in the
++		 * anchor table too (storeAnchor). */
++		uint32_t first_s = fromQ(lk->first_q, 0);
+ 		for (size_t i = 0; i < ANCHOR_CAP; i++) {
+ 			AnchorEntry &a = _anchors[i];
+ 			if (a.y_count == 0) continue;
+@@ -447,12 +465,8 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 				}
+ 			}
+ 			if (!match_y) continue;
+-			if (!lt_bridge_commit_check(a.pk, inner, inner_len)) continue;
+-
+-			memcpy(lk->pk, a.pk, 32);
+-			lk->pk_locked = true;
+-			_stats.mb_locks++;
+-			break;
++			lt_lock_cand_t c = {a.pk, fromQ(a.known_q, 3)};
++			_stats.mb_locks += (uint32_t)lt_bridge_lock_report(&lk->keys, inner, inner_len, first_s, &c, 1);
+ 		}
+ 
+ 		/* Two passes: ACKs first, then commands 300 ms AFTER the ACK's scheduled TX delay (PROTOCOL.md 4.3) */
+@@ -474,14 +488,10 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 					}
+ 				}
+ 				if (!match_y) continue;
++				/* only a key this report locked, and only for the copy whose c it fits */
++				if (!lt_lock_has(&lk->keys, e.author_pk)) continue;
+ 				if (!lt_bridge_commit_check(e.author_pk, inner, inner_len)) continue;
+ 
+-				if (!lk->pk_locked) {
+-					memcpy(lk->pk, e.author_pk, 32);
+-					lk->pk_locked = true;
+-					_stats.mb_locks++;
+-				}
+-
+ 				if (!e.has_at) {
+ 					uint32_t cmd_delay = (pass == 1 && max_ack_delay >= 0) ? ((uint32_t)max_ack_delay + 300u) : 0u;
+ 					int32_t d = executeMailboxEntry(e, *lk, cmd_delay);
+@@ -493,7 +503,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		for (size_t i = 0; i < ANCHOR_CAP; i++) if (_anchors[i].y_count > 0) na++;
+ 		bridge_diag("rep %02x%02x%02x%02x %s h=%u lock=%d anc=%lu",
+ 			inner[0], inner[1], inner[2], inner[3], is_direct ? "direct" : "flood",
+-			(unsigned)hops, (int)lk->pk_locked, (unsigned long)na);
++			(unsigned)hops, (int)lk->keys.n, (unsigned long)na);
+ 	}
+ }
+ 
+@@ -654,7 +664,7 @@ bool BridgeMesh::groupSentBefore(const MailboxEntry &e, const PathLock &lk) cons
+ bool BridgeMesh::authorHasLock(const uint8_t pk[32]) const
+ {
+ 	for (size_t i = 0; i < LOCK_CAP; i++) {
+-		if (_locks[i].used && _locks[i].pk_locked && memcmp(_locks[i].pk, pk, 32) == 0) {
++		if (_locks[i].used && lt_lock_has(&_locks[i].keys, pk)) {
+ 			return true;
+ 		}
+ 	}
+@@ -1528,8 +1538,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			if (now > e.at_ts + 60u) return;
+ 			for (uint8_t v = 0; v < e.via_count; v++) {
+ 				for (size_t j = 0; j < LOCK_CAP; j++) {
+-					if (!_locks[j].used || !_locks[j].pk_locked) continue;
+-					if (memcmp(_locks[j].pk, e.author_pk, 32) != 0) continue;
++					if (!_locks[j].used || !lt_lock_has(&_locks[j].keys, e.author_pk)) continue;
+ 					if (memcmp(_locks[j].x, e.vias[v], 4) == 0 && _locks[j].heard_ts > 0) {
+ 						uint32_t last_use = _locks[j].used_ts > _locks[j].heard_ts
+ 								    ? _locks[j].used_ts : _locks[j].heard_ts;
+@@ -1545,58 +1554,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 
+ 	/* Branch A: empty-content anchor -> store compactly in _anchors[], deduped by pk */
+ 	if (content_len == 0) {
+-		AnchorEntry *slot = nullptr;
+-		AnchorEntry *oldest_unlocked = nullptr;
+-		AnchorEntry *oldest_any = &_anchors[0];
+-		for (size_t i = 0; i < ANCHOR_CAP; i++) {
+-			AnchorEntry &a = _anchors[i];
+-			if (a.y_count > 0 && memcmp(a.pk, pk, 32) == 0) {
+-				/* Merge y_tags and keep the later expiration */
+-				if (e.expires_ts > a.expires_ts) a.expires_ts = e.expires_ts;
+-				for (uint8_t k = 0; k < e.y_count && a.y_count < 5; k++) {
+-					bool dup = false;
+-					for (uint8_t m = 0; m < a.y_count; m++) {
+-						if (memcmp(a.y_tags[m], e.y_tags[k], 4) == 0) {
+-							dup = true;
+-							break;
+-						}
+-					}
+-					if (!dup) {
+-						memcpy(a.y_tags[a.y_count++], e.y_tags[k], 4);
+-					}
+-				}
+-				g_br_cnt[5]++;
+-				return;
+-			}
+-			if (a.y_count == 0 || (now > 0 && a.expires_ts > 0 && now >= a.expires_ts)) {
+-				a.y_count = 0;
+-				if (!slot) slot = &a;
+-			} else {
+-				if (a.expires_ts < oldest_any->expires_ts) oldest_any = &a;
+-				if (!authorHasLock(a.pk)) {
+-					if (!oldest_unlocked || a.expires_ts < oldest_unlocked->expires_ts) {
+-						oldest_unlocked = &a;
+-					}
+-				}
+-			}
+-		}
+-		if (!slot) {
+-			if (oldest_unlocked) {
+-				slot = oldest_unlocked;
+-			} else if (authorHasLock(pk)) {
+-				slot = oldest_any;
+-			} else {
+-				return; /* protect locally locked owners from global anchor flood */
+-			}
+-			bridge_diag("anchor table full, evicting one that expires in %ld s",
+-				(long)(slot->expires_ts - now));
+-		}
+-		g_br_cnt[4]++;
+-		memcpy(slot->pk, pk, 32);
+-		memcpy(slot->y_tags, e.y_tags, sizeof(slot->y_tags));
+-		slot->y_count = e.y_count;
+-		slot->expires_ts = e.expires_ts;
+-
++		storeAnchor(pk, e.y_tags, e.y_count, e.expires_ts, now);
+ 		uint32_t cnt = 0;
+ 		for (size_t i = 0; i < ANCHOR_CAP; i++) if (_anchors[i].y_count > 0) cnt++;
+ 		for (size_t i = 0; i < MB_CAP; i++) if (_mb[i].used && !_mb[i].sent) cnt++;
+@@ -1666,6 +1624,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		}
+ 	}
+ 	*slot = e;
++	/* an untimed entry is an anchor too (PROTOCOL.md 4.2): its key may lock the report it names */
++	if (!e.has_at) storeAnchor(e.author_pk, e.y_tags, e.y_count, e.expires_ts, now);
+ 
+ 	/* Count active anchors + unsent mailbox entries */
+ 	uint32_t cnt = 0;
+@@ -1678,7 +1638,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+ 			if (_locks[i].used && memcmp(_locks[i].x, e.y_tags[0], 4) == 0) {
+ 				heard = true;
+-				locked = _locks[i].pk_locked && memcmp(_locks[i].pk, e.author_pk, 32) == 0;
++				locked = lt_lock_has(&_locks[i].keys, e.author_pk);
+ 			}
+ 		}
+ 		bridge_diag("ackent %02x%02x%02x%02x heard=%d lock=%d p=%d",
+@@ -1688,9 +1648,8 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	/* Late entry check: if report was heard within last 40 s and key is locked, execute now */
+ 	if (!e.has_at && now > 0) {
+ 		for (size_t i = 0; i < LOCK_CAP; i++) {
+-			if (!_locks[i].used || !_locks[i].pk_locked) continue;
++			if (!_locks[i].used || !lt_lock_has(&_locks[i].keys, e.author_pk)) continue;
+ 			if (now > _locks[i].heard_ts + 40u) continue;
+-			if (memcmp(_locks[i].pk, e.author_pk, 32) != 0) continue;
+ 			for (uint8_t k = 0; k < e.y_count; k++) {
+ 				if (memcmp(e.y_tags[k], _locks[i].x, 4) == 0) {
+ 					executeMailboxEntry(*slot, _locks[i]);
+@@ -1701,6 +1660,65 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	}
+ }
+ 
++void BridgeMesh::storeAnchor(const uint8_t pk[32], const uint8_t (*ys)[4], uint8_t y_count, uint32_t expires_ts, uint32_t now)
++{
++	if (y_count > 5) y_count = 5;
++	AnchorEntry *slot = nullptr;
++	AnchorEntry *oldest_unlocked = nullptr;
++	AnchorEntry *oldest_any = &_anchors[0];
++	for (size_t i = 0; i < ANCHOR_CAP; i++) {
++		AnchorEntry &a = _anchors[i];
++		if (a.y_count > 0 && memcmp(a.pk, pk, 32) == 0) {
++			/* Merge y_tags and keep the later expiration */
++			if (expires_ts > a.expires_ts) a.expires_ts = expires_ts;
++			for (uint8_t k = 0; k < y_count && a.y_count < 5; k++) {
++				bool dup = false;
++				for (uint8_t m = 0; m < a.y_count; m++) {
++					if (memcmp(a.y_tags[m], ys[k], 4) == 0) {
++						dup = true;
++						break;
++					}
++				}
++				if (!dup) {
++					memcpy(a.y_tags[a.y_count++], ys[k], 4);
++					/* one arrival time per anchor: a y added now must not look older than it is */
++					a.known_q = uptimeQ();
++				}
++			}
++			g_br_cnt[5]++;
++			return;
++		}
++		if (a.y_count == 0 || (now > 0 && a.expires_ts > 0 && now >= a.expires_ts)) {
++			a.y_count = 0;
++			if (!slot) slot = &a;
++		} else {
++			if (a.expires_ts < oldest_any->expires_ts) oldest_any = &a;
++			if (!authorHasLock(a.pk)) {
++				if (!oldest_unlocked || a.expires_ts < oldest_unlocked->expires_ts) {
++					oldest_unlocked = &a;
++				}
++			}
++		}
++	}
++	if (!slot) {
++		if (oldest_unlocked) {
++			slot = oldest_unlocked;
++		} else if (authorHasLock(pk)) {
++			slot = oldest_any;
++		} else {
++			return; /* protect locally locked owners from global anchor flood */
++		}
++		bridge_diag("anchor table full, evicting one that expires in %ld s",
++			(long)(slot->expires_ts - now));
++	}
++	g_br_cnt[4]++;
++	memcpy(slot->pk, pk, 32);
++	memcpy(slot->y_tags, ys, (size_t)y_count * 4);
++	slot->y_count = y_count;
++	slot->expires_ts = expires_ts;
++	slot->known_q = uptimeQ();
++}
++
+ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ {
+ 	/* Handle ALL ["e","<64hex>"] tags in a NIP-09 deletion event (PROTOCOL.md 4) */
+@@ -1822,7 +1840,7 @@ void BridgeMesh::tick()
+ 		uint32_t win = e.is_ack ? LT_ACK_LIVE_WINDOW_MS : LT_ANSWER_WAIT_MS + 20000u;
+ 		for (uint8_t k = 0; k < e.y_count; k++) {
+ 			PathLock *lk = findLock(e.y_tags[k]);
+-			if (!lk || !lk->pk_locked || memcmp(lk->pk, e.author_pk, 32) != 0) continue;
++			if (!lk || !lt_lock_has(&lk->keys, e.author_pk)) continue;
+ 			if ((uint32_t)up_ms - lk->heard_ms > win) continue;
+ 			executeMailboxEntry(e, *lk);
+ 			break;
+@@ -1865,8 +1883,7 @@ void BridgeMesh::tick()
+ 				if (e.via_count > 0) {
+ 					bool matched = false;
+ 					for (size_t j = 0; j < LOCK_CAP && !matched; j++) {
+-						if (!_locks[j].used || !_locks[j].pk_locked) continue;
+-						if (memcmp(_locks[j].pk, e.author_pk, 32) != 0) continue;
++						if (!_locks[j].used || !lt_lock_has(&_locks[j].keys, e.author_pk)) continue;
+ 						for (uint8_t v = 0; v < e.via_count; v++) {
+ 							if (memcmp(_locks[j].x, e.vias[v], 4) == 0) {
+ 								uint32_t last_use = _locks[j].used_ts > _locks[j].heard_ts
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index ab8d0c1..fc1089e 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -74,6 +74,8 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t y_tags[5][4];
+ 		uint32_t expires_ts;
+ 		uint8_t y_count; /* 0 = unused */
++		uint16_t known_q; /* uptime / 4 s (wraps after 72 h) when it, or its newest y, arrived here: the lock lead
++		                   * time (PROTOCOL.md 4.2). An untimed entry is stored here too, as an anchor. */
+ 	};
+ 
+ 	/* LT2 signed mailbox payload entries (kind 4244 ACKs & commands) */
+@@ -126,8 +128,7 @@ class BridgeMesh : public Dispatcher {
+ 	struct PathLock {
+ 		bool used;
+ 		uint8_t x[4];
+-		uint8_t pk[32];
+-		bool pk_locked;
++		lt_lock_set_t keys;  /* the keys report x locked (up to LT_LOCK_KEYS, lt_bridge_lock_report) */
+ 		bool is_direct;
+ 		bool heard_direct;
+ 		bool has_path;
+@@ -137,6 +138,7 @@ class BridgeMesh : public Dispatcher {
+ 		bool scope_known;   /* false: a DIRECT arrival whose scope was not learned yet (the narrowest region) */
+ 		bool reply_scoped;  /* with scope_known: a named scope; else an unscoped flood */
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
++		uint16_t first_q;   /* uptime / 4 s of the first hearing of x: the lock lead time counts to it */
+ 		uint32_t heard_ms;  /* uptime ms of the hearing, wrapping (the live ACK window) */
+ 		uint32_t heard_ts;
+ 		uint32_t used_ts;
+@@ -265,6 +267,8 @@ class BridgeMesh : public Dispatcher {
+ 	void handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
+ 	void handleNostrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
+ 
++	/* Store or merge an anchor (a key naming report tags ys), or an untimed entry's key as one */
++	void storeAnchor(const uint8_t pk[32], const uint8_t (*ys)[4], uint8_t y_count, uint32_t expires_ts, uint32_t now);
+ 	void handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32], uint32_t created_at,
+ 				    const char *tags_json, const char *content, size_t content_len);
+ 	void handleRelayDelete5(const uint8_t pk[32], const char *tags_json);

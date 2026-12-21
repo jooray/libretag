@@ -25,33 +25,64 @@ describe('bridge announcements (kind 38244)', () => {
   });
 });
 
-describe('a bridge claim marks the command as sent', () => {
-  it('shows it as sent, and it can no longer be cancelled', async () => {
+describe('a bridge claim and its "command sent" note (PROTOCOL.md 4.1)', () => {
+  it('a claim alone is "a bridge is sending it"; the note makes it sent; cancelling still deletes it', async () => {
     const { app, rec } = appWithTag();
+    rec.pending.body = '01'.repeat(17);
+    rec.pending.sent = [{ id: 'entry1', n: 5, ys: ['cc33dd44'] }];
+    app.recordKnownBridge('b');
     expect(slip(rec, statusOf(rec), 2_000_000).state).toBe('wait');
-    expect(app.markSentFromClaim({ created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '1']] })).toBe(rec.id);
-    expect(rec.pending.sentAt).toBe(1_500_000);
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '1']] })).toBe(rec.id);
+    expect(rec.pending.sentAt).toBeUndefined();
+    expect(slip(rec, statusOf(rec), 1_600_000)).toMatchObject({ state: 'wait', text: expect.stringContaining('a bridge is sending it') });
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['y', 'cc33dd44'], ['cmd', '1'], ['e', 'entry1']] })).toBe(rec.id);
+    expect(rec.pending.sentAt).toBe(1_501_000);
     expect(slip(rec, statusOf(rec), 2_000_000)).toMatchObject({ state: 'sent' });
-    expect(await app.cancelCommand(rec.id)).toBe(0);
-    expect(rec.pending).not.toBeNull();
+    await app.cancelCommand(rec.id);
+    expect(rec.pending).toBeNull();
+    expect(rec.ended).toHaveLength(1);
+    expect(rec.ended[0]).toMatchObject({ seq: 3, kind: 'BEEP', why: 'cancelled' });
+  });
+  it('a note for another entry, or from a key that is no known bridge, is not "sent"', () => {
+    const { app, rec } = appWithTag();
+    rec.pending.sent = [{ id: 'entry1', n: 5, ys: ['cc33dd44'] }];
+    app.recordKnownBridge('b');
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['y', 'cc33dd44'], ['cmd', '1'], ['e', 'other']] })).toBeNull();
+    expect(app.markSentFromClaim({ pubkey: 'stranger', created_at: 1501, tags: [['y', 'cc33dd44'], ['cmd', '1'], ['e', 'entry1']] })).toBeNull();
+    expect(app.markSentFromClaim({ pubkey: 'stranger', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '0']] })).toBeNull();
+    expect(rec.pending.sentAt).toBeUndefined();
+    expect(rec.pending.claimedAt).toBeUndefined();
+  });
+  it('a receipt for one of our report copies makes its author a known bridge', () => {
+    const { app, rec } = appWithTag();
+    const y = Array.from(L.reportTag(rec.chain.view(L.epoch(5)), 5, 0), (b) => b.toString(16).padStart(2, '0')).join('');
+    app._watchClaims();
+    app.onReceipt({ kind: 4245, pubkey: 'r1', tags: [['y', 'ffffffff']] });
+    app.onReceipt({ kind: 4245, pubkey: 'r2', tags: [['y', y]] });
+    expect(app._knownBridges.has('r1')).toBe(false);
+    expect(app._knownBridges.has('r2')).toBe(true);
   });
   it('ignores an "ack sent", miss or done note that shares the y', () => {
     const { app, rec } = appWithTag();
+    app.recordKnownBridge('b');
     for (const t of [['ack', '1'], ['miss', 'radio'], ['done', 'cc33dd44']]) {
-      expect(app.markSentFromClaim({ created_at: 1500, tags: [['y', 'cc33dd44'], t] })).toBeNull();
+      expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], t] })).toBeNull();
     }
     expect(rec.pending.sentAt).toBeUndefined();
+    expect(rec.pending.claimedAt).toBeUndefined();
   });
   it('ignores a routed ACK claim (["a", "1"]) that shares the y of a command entry', () => {
     const { app, rec } = appWithTag();
+    app.recordKnownBridge('b');
     expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '2'], ['a', '1']] })).toBeNull();
-    expect(rec.pending.sentAt).toBeUndefined();
+    expect(rec.pending.claimedAt).toBeUndefined();
     // the same claim without ["a", "1"] is a command claim
     expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'cc33dd44'], ['hops', '2']] })).toBe(rec.id);
   });
   it('ignores a claim for something that is not ours', () => {
     const { app, rec } = appWithTag();
-    expect(app.markSentFromClaim({ created_at: 1500, tags: [['y', 'ffffffff']] })).toBeNull();
+    app.recordKnownBridge('b');
+    expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1500, tags: [['y', 'ffffffff']] })).toBeNull();
     expect(rec.pending.sentAt).toBeUndefined();
   });
   it('a foreign "ack sent" note makes the newest report the candidate, only from a known bridge', () => {
@@ -101,6 +132,9 @@ describe('a bridge claim marks the command as sent', () => {
     app._watchClaims();
     expect(app.markSentFromClaim({ pubkey: 'b', created_at: 1501, tags: [['ack', '1'], ['y', y(6, 9)], ['e', 'theirs']] })).toBeNull();
     expect(app._earlyAckNotes.has(`${rec.id}:6`)).toBe(true);
+    // F14: a report this app does not have was ACKed: no exact schedule until it arrives
+    expect(rec.anchor.known).toBe(false);
+    expect(rec.anchor.a.n).toBe(4);
   });
   it('cancelling a waiting command clears it and nothing needs the relays when no event was sent', async () => {
     const { app, rec } = appWithTag();

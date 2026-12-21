@@ -13,6 +13,7 @@ import app.nostrmesh.frames.Frames
 import app.nostrmesh.libretag.Lt2
 import app.nostrmesh.libretag.Mailbox
 import app.nostrmesh.libretag.Market
+import app.nostrmesh.libretag.QuietMesh
 import app.nostrmesh.nostr.NostrEvent
 import app.nostrmesh.nostr.hex
 import app.nostrmesh.nostr.sha256
@@ -31,6 +32,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -132,6 +134,15 @@ class MarketTest {
             assertEquals(parsed["p"]!!.jsonArray.map { it.jsonPrimitive.content }, t.p)
             assertEquals(parsed["r"]!!.jsonPrimitive.let { if (it.isString) it.content else null }, t.r)
         }
+        val cr = v2["cmd_round"]!!.jsonObject
+        val steps = cr["steps"]!!.jsonArray.map { it.jsonObject }
+        for (v in steps) {
+            assertEquals(v.toString(), v.s("step"), Market.cmdRoundStep(v.s("stage"), v["place"]!!.jsonPrimitive.int,
+                v["noted"]!!.jsonPrimitive.boolean, v["pending"]!!.jsonPrimitive.boolean, v["age_ms"]!!.jsonPrimitive.long,
+                cr["late_max_ms"]!!.jsonPrimitive.long, v["answer_wait_ms"]!!.jsonPrimitive.long, cr["takeover_ms"]!!.jsonPrimitive.long))
+        }
+        assertEquals(setOf("send", "takeover", "lost", "noted", "gone", "late", "wait"), steps.map { it.s("step") }.toSet())
+        assertEquals(QuietMesh.CMD_TAKEOVER_MS, cr["takeover_ms"]!!.jsonPrimitive.long)
         for (v in v2["lock"]!!.jsonArray.map { it.jsonObject }) {
             for (k in v["keys"]!!.jsonArray.map { it.jsonObject }) {
                 assertEquals(k.s("note"), k["fits"]!!.jsonPrimitive.boolean, Lt2.commitMatches(k.s("pubkey"), v.s("p").unhex()!!))
@@ -198,7 +209,22 @@ class MarketTest {
     // ------------------------------------------------------------------ Q1, Q5
 
     @Test
-    fun entrySeenFirstWinsOverNewerCreatedAt() = runTest {
+    fun pickVectors() {
+        // mailbox-v2.json "pick" (PROTOCOL.md 4.2, F6) through Mailbox.match
+        for (c in v2["pick"]!!.jsonObject["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val mb = Mailbox()
+            val es = c["entries"]!!.jsonArray.map { it.jsonObject }
+            for (e in es) mb.add(Mailbox.Command(e.s("id"), listOf("00000009"), true, pc, e["known_at"]!!.jsonPrimitive.long,
+                10_000_000L, e["created_at"]!!.jsonPrimitive.long, pubkey = e.s("pubkey")), e["known_at"]!!.jsonPrimitive.long)
+            val heard = c["heard_at"]!!.jsonPrimitive.long
+            val got = mb.match("00000009", heard, heard, es.map { it.s("pubkey") }.toSet()).map { it.id }
+            assertEquals(c.s("note"), c["chosen"]!!.jsonArray.map { it.jsonPrimitive.content }, got)
+        }
+    }
+
+    @Test
+    fun newestCreatedAtOfOneKeyWins() = runTest {
+        // F6 (PROTOCOL.md 4.2): an older command left next to its replacement (a lost deletion) never goes first
         val g = rig()
         val p = rep(1)
         val n = g.nowS()
@@ -208,7 +234,7 @@ class MarketTest {
         advanceTimeBy(1000)
         g.b.hear(p)
         advanceUntilIdle()
-        assertEquals(pcN(1).hex(), g.m.sent.single().payload.hex())
+        assertEquals(pcN(2).hex(), g.m.sent.single().payload.hex())
     }
 
     @Test
@@ -273,7 +299,7 @@ class MarketTest {
         cfg: BridgeConfig = BridgeConfig(), extra: List<List<String>> = emptyList(), heard: RxMeta = hops1,
         before: (Rig, ByteArray) -> Unit = { _, _ -> }, rival: (Rig, ByteArray) -> NostrEvent?,
     ): Boolean {
-        val g = rig(cfg)
+        val g = rig(cfg.copy(lateMaxMs = -1)) // election only: no takeover by the runner-up
         val p = rep(6)
         kotlinx.coroutines.runBlocking {
             g.b.onRelayEvent(entry(16, g.nowS(), listOf(Lt2.tag(p)), extra).toJson())

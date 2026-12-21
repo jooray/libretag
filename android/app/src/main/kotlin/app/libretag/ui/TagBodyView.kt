@@ -44,6 +44,8 @@ interface DetailHost {
     /** after a guard alarm: "Guard the new spot" */
     fun rearmGuard(t: Tracker)
     fun cancelCommand(t: Tracker)
+    /** "Send again" on a command that may or may not have run (CommandResult.unknown) */
+    fun sendAgain(t: Tracker)
     /** a support strip for this tag right now, or null */
     fun supportStrip(t: Tracker, s: TagStatus): View?
     fun batteryEstimate(t: Tracker): String
@@ -446,6 +448,8 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 addView(v, LinearLayout.LayoutParams(0, WRAP, 1f).apply { gravity = Gravity.START })
                 if (tag.pending != null && enabled) {
                     addView(ctx.button(ctx.getString(R.string.slip_cancel), Btn.TEXT) { host.cancelCommand(tag) })
+                } else if (tag.pending == null && enabled && tag.lastCommand?.unknown == true) {
+                    addView(ctx.button(ctx.getString(R.string.slip_send_again), Btn.TEXT) { host.sendAgain(tag) })
                 }
             }, flp())
         }

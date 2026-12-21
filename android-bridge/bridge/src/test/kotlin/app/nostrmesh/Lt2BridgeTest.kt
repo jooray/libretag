@@ -16,6 +16,7 @@ import app.nostrmesh.nostr.sha256
 import app.nostrmesh.nostr.unhex
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -49,10 +51,11 @@ class Lt2BridgeTest {
     private val pathCaps = setOf(Caps.TX_PATH_DATA, Caps.RX_PATH)
     private val direct0 = RxMeta(hops = 0, path = ByteArray(0), pathHashSize = 1, routeType = "flood")
 
-    private fun TestScope.bridge(caps: Set<String> = pathCaps, cfg: BridgeConfig = BridgeConfig()): Triple<Bridge, FakeMesh, FakeRelays> {
+    private fun TestScope.bridge(caps: Set<String> = pathCaps, cfg: BridgeConfig = BridgeConfig(), key: ByteArray? = null): Triple<Bridge, FakeMesh, FakeRelays> {
         val m = FakeMesh(caps)
         val r = FakeRelays()
-        return Triple(Bridge(this, m, r, cfg.noAnchorLead(), emptyList(), clock = { now }, random = Random(7), newKey = keySource()), m, r)
+        return Triple(Bridge(this, m, r, cfg.noAnchorLead(), emptyList(), clock = { now }, random = Random(7), newKey = keySource(),
+            bridgeKey = key), m, r)
     }
 
     private fun commandEvent(ys: List<String> = listOf(y), flood: Boolean = false, createdS: Long = now / 1000, exp: Long? = createdS + 48 * 3600, key: Int = 50) =
@@ -261,13 +264,17 @@ class Lt2BridgeTest {
         assertFalse("duplicate id", mb.add(cmd("a", listOf("00000001"), 100), 100))
         assertTrue(mb.add(cmd("b", listOf("00000003"), 200, created = 5), 200))
         assertEquals(3, mb.tagCount)
-        // the command seen first under the tag wins (not the newest created_at), only if known before the report
+        // of one key the newest created_at wins (PROTOCOL.md 4.2), only if known before the report
         assertTrue(mb.add(cmd("c", listOf("00000003"), 300, created = 9), 300))
         assertEquals("cap evicts the oldest", 2, mb.size)
         assertNull(mb.match("00000001", 1000, 1000, setOf("")).firstOrNull())
         assertEquals("b", mb.match("00000003", 250, 1000, setOf("")).firstOrNull()!!.id)
-        assertEquals("seen first", "b", mb.match("00000003", 301, 1000, setOf("")).firstOrNull()!!.id)
-        assertEquals("route filter", "c", mb.match("00000003", 301, 1000, setOf("")) { it.id != "b" }.first().id)
+        assertEquals("newest", "c", mb.match("00000003", 301, 1000, setOf("")).firstOrNull()!!.id)
+        assertTrue("the newest not allowed here: nothing older instead",
+            mb.match("00000003", 301, 1000, setOf("")) { it.id != "c" }.isEmpty())
+        assertEquals("equal created_at: seen first", "b",
+            Mailbox().apply { add(cmd("b", listOf("00000003"), 200, 5), 200); add(cmd("c", listOf("00000003"), 300, 5), 300) }
+                .match("00000003", 301, 1000, setOf("")).first().id)
         mb.take(mb.match("00000003", 301, 1000, setOf("")).firstOrNull()!!, 1000)
         assertNull("one downlink per x", mb.match("00000003", 2000, 2000, setOf("")).firstOrNull())
         assertFalse("tag already handled", mb.add(cmd("d", listOf("00000003"), 2100), 2100))
@@ -304,8 +311,9 @@ class Lt2BridgeTest {
 
     @Test
     fun bridgeLosesElectionToCloserBridge() = runTest {
-        // only claims that count (here: a configured peer, PROTOCOL.md 4.1) can win
-        val (b, m, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex())))
+        // only claims that count (here: a configured peer, PROTOCOL.md 4.1) can win; election only (lateMaxMs -1:
+        // no takeover, which has its own test)
+        val (b, m, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex()), lateMaxMs = -1))
         b.onRelayEvent(commandEvent().toJson())
         now += 1000
         b.hear(p, RxMeta(hops = 1, path = "ab".unhex(), pathHashSize = 1))
@@ -314,6 +322,111 @@ class Lt2BridgeTest {
         advanceUntilIdle()
         assertEquals(0, m.sent.size)
         assertEquals(0, b.mailbox.size) // handled: lost, not retried
+    }
+
+    /** Runner-up of a command round against peer 88 (hops 0): with [note] the winner's "command sent" note comes. */
+    private fun TestScope.runnerUp(note: Boolean, noteKey: Int = 88, third: Boolean = false): Pair<Bridge, FakeMesh> {
+        val (b, m, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex(), testPub(89).hex())))
+        val e = commandEvent()
+        kotlinx.coroutines.runBlocking { b.onRelayEvent(e.toJson()) }
+        now += 1000
+        kotlinx.coroutines.runBlocking {
+            b.hear(p, RxMeta(hops = 1, path = "ab".unhex(), pathHashSize = 1))
+            b.onRelayEvent(Lt2.claimEvent(y, 0, now / 1000, testKey(88)).toJson(), "wss://a")
+            if (third) b.onRelayEvent(Lt2.claimEvent(y, 0, now / 1000, testKey(89)).toJson(), "wss://a")
+        }
+        advanceTimeBy(2_000)
+        if (note) kotlinx.coroutines.runBlocking {
+            b.onRelayEvent(NostrEvent.sign(testKey(noteKey), now / 1000, Lt2.KIND_CLAIM,
+                listOf(listOf("y", y), listOf("cmd", "1"), listOf("e", e.id)), "").toJson(), "wss://a")
+        }
+        advanceUntilIdle()
+        return b to m
+    }
+
+    @Test
+    fun runnerUpTakesOverWithoutTheWinnersNote() = runTest {
+        val (_, m) = runnerUp(note = false)
+        assertEquals(1, m.sent.count { it.payload.contentEquals(pc) })
+    }
+
+    @Test
+    fun runnerUpStaysSilentOnTheWinnersNote() = runTest {
+        assertEquals(0, runnerUp(note = true).second.sent.count { it.payload.contentEquals(pc) })
+        // a note from a key that counts for nothing does not silence it
+        assertEquals(1, runnerUp(note = true, noteKey = 90).second.sent.count { it.payload.contentEquals(pc) })
+    }
+
+    @Test
+    fun thirdPlaceNeverTakesOver() = runTest {
+        assertEquals(0, runnerUp(note = false, third = true).second.sent.count { it.payload.contentEquals(pc) })
+    }
+
+    /** An entry of group g made before this bridge started: its send is not known, so the answer wait applies (F10). */
+    private fun groupEntry() = ownerEntry(now / 1000 - 100,
+        listOf(listOf("y", y), listOf("route", "near"), listOf("g", "00112233445566dd"),
+            listOf("expiration", (now / 1000 + 48 * 3600).toString())),
+        Base64.getEncoder().encodeToString(pc), null)
+
+    /**
+     * PROTOCOL.md 4.3: with a known send of the group the winner may sit in its answer wait (8 s), so the runner-up
+     * does not take over 4 s after the round; it waits until 4 s after the answer wait and then only without a note.
+     */
+    @Test
+    fun noTakeoverWhileTheWinnerIsInItsAnswerWait() = runTest {
+        for (note in listOf(true, false)) {
+            val (b, m, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex())))
+            val e = groupEntry()
+            b.onRelayEvent(e.toJson())
+            now += 1000
+            b.hear(p, RxMeta(hops = 1, path = "ab".unhex(), pathHashSize = 1))
+            b.onRelayEvent(Lt2.claimEvent(y, 0, now / 1000, testKey(88)).toJson(), "wss://a")
+            advanceTimeBy(7_000)
+            assertEquals("no takeover inside the answer wait", 0, m.sent.count { it.payload.contentEquals(pc) })
+            if (note) b.onRelayEvent(NostrEvent.sign(testKey(88), now / 1000, Lt2.KIND_CLAIM,
+                listOf(listOf("y", y), listOf("cmd", "1"), listOf("e", e.id)), "").toJson(), "wss://a")
+            advanceUntilIdle()
+            // without the note: the takeover (and its fallback flood 12 s later, the entry has a group)
+            assertEquals("note=$note", note, m.sent.none { it.payload.contentEquals(pc) })
+            val c = b.status()["counters"]!!.jsonObject
+            assertEquals(if (note) null else 1L, c["lt_cmd_takeover"]?.jsonPrimitive?.longOrNull)
+            assertEquals(1L, b.status()["counters"]!!.jsonObject["lt_cmd_takeover_waits"]!!.jsonPrimitive.longOrNull)
+        }
+    }
+
+    /** A late entry at a second bridge: the first bridge's note came before the entry; it is not sent again. */
+    @Test
+    fun anEntryAnotherBridgeAlreadySentIsNotSentAgain() = runTest {
+        val (b, m, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex())))
+        val e = commandEvent()
+        b.hear(p)
+        b.onRelayEvent(NostrEvent.sign(testKey(88), now / 1000, Lt2.KIND_CLAIM,
+            listOf(listOf("y", y), listOf("cmd", "1"), listOf("e", e.id)), "").toJson(), "wss://a")
+        b.onRelayEvent(e.toJson())
+        advanceUntilIdle()
+        assertEquals(0, m.sent.count { it.payload.contentEquals(pc) })
+        // and the same note from a key that counts for nothing does not stop it
+        val (b2, m2, _) = bridge(cfg = BridgeConfig(peers = listOf(testPub(88).hex())))
+        b2.hear(p)
+        b2.onRelayEvent(NostrEvent.sign(testKey(90), now / 1000, Lt2.KIND_CLAIM,
+            listOf(listOf("y", y), listOf("cmd", "1"), listOf("e", e.id)), "").toJson(), "wss://a")
+        b2.onRelayEvent(e.toJson())
+        advanceUntilIdle()
+        assertEquals(1, m2.sent.count { it.payload.contentEquals(pc) })
+    }
+
+    @Test
+    fun commandSentNoteNamesTheEntryAfterTheRadioTookIt() = runTest {
+        val (b, m, r) = bridge(key = testKey(91))
+        val e = commandEvent()
+        b.onRelayEvent(e.toJson())
+        now += 1000
+        b.hear(p)
+        advanceUntilIdle()
+        assertEquals(1, m.sent.count { it.payload.contentEquals(pc) })
+        val notes = r.ofKind(Lt2.KIND_CLAIM).filter { c -> c.tags.any { it[0] == "cmd" } }
+        assertEquals(1, notes.size)
+        assertEquals(listOf(listOf("y", y), listOf("cmd", "1"), listOf("e", e.id)), notes.single().tags)
     }
 
     // ------------------------------------------------------------------ airtime and persistence

@@ -37,6 +37,12 @@ object QuietMesh {
      * (the same rule in lt2svc.py and the ZephCore bridge).
      */
     const val ACK_TAKEOVER_MS = 3_000L
+    /**
+     * After a lost command claim round the runner-up waits this long for the winner's "command sent" note
+     * (["cmd", "1"], PROTOCOL.md 4.1) and sends itself without one while the report is at most
+     * [LATE_MAX_MS] old; third place and below never send (the same rule in lt2svc.py).
+     */
+    const val CMD_TAKEOVER_MS = 4_000L
     const val ACK_LIVE_WINDOW_MS = 20_000L
     /** Near ACK: random wait, then skip if the same Pa was heard on air. */
     const val ACK_JITTER_MIN_MS = 100L

@@ -68,6 +68,22 @@ def test_vectors_targeting_proof_hops_lock():
             assert lt2.commit_matches(bytes.fromhex(kk["pubkey"]), bytes.fromhex(c["p"])) == kk["fits"], kk["note"]
 
 
+def test_vectors_cmd_round():
+    """The command claim round in all bridges (PROTOCOL.md 4.1); lt_bridge_cmd_claim_counts and
+    lt_bridge_cmd_round_step in C read the same cases (firmware/lt_core/test/bridge_test.c)."""
+    v = VEC["cmd_round"]
+    for c in v["counts"]:
+        p = bytes.fromhex(c["p"]) if c["p"] else None
+        assert market.cmd_claim_counts(c["peer"], c["announced"], c["named"], c["timed"], c["proof"], p,
+                                       c["pubkey"]) == c["counts"], c["note"]
+    for c in v["steps"]:
+        assert market.cmd_round_step(c["stage"], c["place"], c["noted"], c["pending"], c["age_ms"] / 1000,
+                                     v["late_max_ms"] / 1000, c["answer_wait_ms"] / 1000,
+                                     v["takeover_ms"] / 1000) == c["step"], c
+    assert {c["step"] for c in v["steps"]} == {"send", "takeover", "lost", "noted", "gone", "late", "wait"}
+    assert sorted(c["counts"] for c in v["counts"]).count(True) >= 3
+
+
 def test_vector_events_through_the_bridge():
     """Each vector event at a bridge whose key is the vectors' bridge key: format and targeting verdicts, and
     which key a heard report locks."""
@@ -233,7 +249,8 @@ def _claim_scenario(rival, timed=False, peers=(), announce=None, p_tags=None):
     p, pc = report(550), command(550)
 
     async def go():
-        br = make(key=ME, peers=list(peers), timed_claim_lead_s=0.05, **FREE)
+        # election only: the runner-up's takeover (no "command sent" note) has its own tests
+        br = make(key=ME, peers=list(peers), timed_claim_lead_s=0.05, cmd_takeover_s=0.01, late_max_s=-1, **FREE)
         await br.start()
         if announce is not None:
             await br.on_relay_event(announcement(announce).to_dict(), "wss://a")
@@ -288,7 +305,7 @@ def test_timed_claim_counts_only_from_peers():
 
 def test_own_claims_signed_with_bridge_key_and_proof():
     br = _claim_scenario(lambda p, y: claim(THIRD, y, 9))
-    c = of_kind(br, lt2.NOSTR_CLAIM_KIND)
+    c = [e for e in of_kind(br, lt2.NOSTR_CLAIM_KIND) if not any(t[0] == "cmd" for t in e["tags"])]
     p = report(550)
     assert len(c) == 1 and c[0]["pubkey"] == pk(ME)
     assert ["proof", market.claim_proof(p, pk(ME))] in c[0]["tags"]
@@ -507,3 +524,10 @@ def test_strfry_mailbox_policy():
     assert [pol.decide(req(good), t)["action"] for t in (0, 0, 0)] == ["accept", "accept", "reject"]
     assert pol.decide(req(good, "5.6.7.8"), 0)["action"] == "accept"
     assert pol.decide(req(good), 61)["action"] == "accept"
+
+
+
+@pytest.mark.parametrize("case", VEC["pick"]["cases"], ids=lambda c: c["note"][:40])
+def test_pick_vectors_newest_of_one_key(case):
+    """mailbox-v2.json "pick" (PROTOCOL.md 4.2, F6)."""
+    assert market.pick(case["entries"], case["heard_at"]) == case["chosen"]

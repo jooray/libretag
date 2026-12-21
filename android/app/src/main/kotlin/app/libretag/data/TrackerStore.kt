@@ -182,6 +182,18 @@ data class PendingCommand(
     val missWhy: String? = null,
     /** sends the app saw (own node, bridge claims), for the log */
     val tries: Int = 0,
+    /** 0.18: queued again after another device's command reached the tag first (once, PROTOCOL.md 3) */
+    val requeued: Boolean = false,
+    /**
+     * 0.18: the report counters above [queuedAtN] this app saw while the command was pending (at most 64). Only with
+     * no gap can a superseded command be queued again by itself (QuietPlan.supersededAction).
+     */
+    val seenNs: List<Long> = emptyList(),
+    /**
+     * 0.18: a bridge claimed it (kind 24244 claim, PROTOCOL.md 4.1): it is about to send, nothing went on air yet.
+     * "Sent" ([sentAt]) comes only from a "command sent" note or this phone's own node.
+     */
+    val claimedAt: Long? = null,
 )
 
 /**
@@ -263,15 +275,42 @@ data class AckRec(
     val entryIds: List<String> = emptyList(),
     /** The entry id the first matching "ack sent" note (or this phone's node) settled; null: none yet. */
     val settledBy: String? = null,
+    /**
+     * F15: the fewest path entries among this report's routed notes that left a path on the tag (1 or 2, with a
+     * `via`), and that note's via. Kept apart from [noteHops]: a near note shows NEAR, a routed one still gives the
+     * route of the next commands.
+     */
+    val routeHops: Int? = null,
+    val routeVia: String? = null,
 )
 
 /** One live ACK entry for a copy [x] of a report in [form] (near, both, routed), event [id]. */
 @Serializable
 data class AckTry(val x: String, val form: String, val id: String)
 
-/** The last command that finished (for the slip "Beep · confirmed 14:32"). */
+/**
+ * The last command that finished (for the slip "Beep · confirmed 14:32"). [ended]: the app had ended it (cancelled,
+ * replaced, expired) and a later report showed that the tag carried it out anyway; [confirmedAt] is then that report's time.
+ */
 @Serializable
-data class CommandResult(val kind: String, val seq: Int, val confirmedAt: Long, val sentAt: Long? = null)
+data class CommandResult(val kind: String, val seq: Int, val confirmedAt: Long, val sentAt: Long? = null, val ended: String? = null,
+                         /** 0.18: not carried out, another device's command reached the tag first (twice) */
+                         val superseded: Boolean = false,
+                         /** 0.18: the tag (0.12.0) took it but does not know the command: not carried out */
+                         val refused: Boolean = false,
+                         /**
+                          * 0.18: another device's command reached the tag first and a report in between never arrived,
+                          * so this one may have run; not sent again by itself ([superseded] is set too)
+                          */
+                         val unknown: Boolean = false)
+
+/**
+ * A command the app ended without a confirmation ([why]: cancelled, replaced, expired), kept for 48 h (the longest
+ * lifetime of a mailbox entry): a bridge may have sent it before the deletion reached it. A report after
+ * [queuedAtN] that shows its ([seq], [fp]) means the tag carried it out (QuietPlan.ranAfterEnd).
+ */
+@Serializable
+data class EndedCommand(val seq: Int, val fp: Int, val kind: String, val body: String, val why: String, val at: Long, val queuedAtN: Long)
 
 /**
  * A GPS place ("zone" in code and on the tag). [notifyLeave] / [notifyArrive]: tell the owner when
@@ -461,10 +500,14 @@ data class Tracker(
     /** ROUTED tag: x of the path record the next entries name in `via`, and the bridge that sent the last routed ACK */
     val routedVia: String? = null,
     val routedBridge: String? = null,
+    /** F15: other bridges whose routed note for the same report named the same [routedVia]: in `p` after [routedBridge] */
+    val routedAlso: List<String> = emptyList(),
     /** the end time of a Lost or Track mode the owner was told about ("Lost mode ended") */
     val modeEndNotified: Long? = null,
     /** the "<command> did not reach <tag>" notice went out for this command seq */
     val expiredNotified: Int? = null,
+    /** commands the app ended in the last 48 h without a confirmation (newest last, at most 8) */
+    val ended: List<EndedCommand> = emptyList(),
     /** "heard but gets no answers" notice went out for this report counter */
     val noAnswersNotified: Long? = null,
 ) {

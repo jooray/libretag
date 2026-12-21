@@ -11,7 +11,8 @@ import struct
 import time
 from dataclasses import dataclass, field
 
-from .lt2 import Command, Keys, Mode, Op, Report, epoch, open_command
+from .lt2 import (CMD_REPEAT, CMD_STALE, Command, Keys, Mode, Op, Report, cmd_order, cmd_order_old_firmware, epoch,
+                  open_command)
 from .meshcore import Packet, PacketError
 from .policy import TRACK_MIN_S, LostState, OverCap, TxCap, base_interval_s, clamp_track_s, report_allowed
 from .proto import command_payload, report_packet
@@ -34,7 +35,7 @@ class TrackerState:
     track_interval_s: int = DEFAULT_TRACK_INTERVAL_S
     mode_until: float = 0.0
     last_cmd_seq: int | None = None
-    last_cmd_fp: int = 0
+    last_cmd_fp: int = 0                              # 24-bit (lt2.command_fp24)
     pending_ack: bool = False
     buzz_s: int = 0
     last_fix: tuple[int, float, float] = (0, 0.0, 0.0)
@@ -43,6 +44,7 @@ class TrackerState:
     lost: LostState = field(default_factory=LostState)  # 0.7.6: LOST slow-down at one place
     lost_since: float = 0.0                           # 0.7.6: LOST began (not kept over a reboot)
     planned_base_s: int | None = None                 # the base interval fixed when the last report was built
+    old_firmware: bool = False                        # up to 0.11.x: one pair, no order (cmd_order_old_firmware)
 
     def __post_init__(self) -> None:
         self.track_interval_s = clamp_track_s(self.track_interval_s)  # a saved mode resumed at boot
@@ -98,7 +100,8 @@ class TrackerState:
         rep = Report(
             has_fix=fix is not None, fix_time=t, lat=lat, lon=lon,
             hacc_m=fix.get("hacc", 255) if fix else 255, battery_pct=battery_pct, mode=self.mode,
-            cmd_ack=self.pending_ack, cmd_seq=self.last_cmd_seq or 0, cmd_fp=self.last_cmd_fp,
+            cmd_ack=self.pending_ack, cmd_seq=self.last_cmd_seq or 0, cmd_fp=self.last_cmd_fp & 0xFF,
+            cmd_fp_ext=0 if self.old_firmware else self.last_cmd_fp >> 8,
             low_batt=battery_pct is not None and battery_pct < LOW_BATT_PCT,
             nb_total=len(nbs), neighbours=nbs,
         )
@@ -124,11 +127,25 @@ class TrackerState:
         cmd = open_command(self.keys.cmd(epoch(n)), n, pc)
         if cmd is None:
             return None
-        if cmd.seq == self.last_cmd_seq and cmd.fp() == self.last_cmd_fp:
+        rule = cmd_order_old_firmware if self.old_firmware else cmd_order
+        order = rule(self.last_cmd_seq or 0, self.last_cmd_fp, cmd.seq, cmd.fp24())
+        if order == CMD_REPEAT:
             self.pending_ack = True  # already applied: only acknowledge again
             return cmd
+        if order == CMD_STALE:
+            self.log.append(f"stale seq={cmd.seq} (last {self.last_cmd_seq})")  # 0.12.0: never runs
+            return None
         self.apply(cmd, now)
         return cmd
+
+    def console(self, cmd: Command, now: float) -> None:
+        """A local command (USB or Bluetooth console): executed, the pair and CMD_ACK untouched (0.12.0)."""
+        seq, fp, ack = self.last_cmd_seq, self.last_cmd_fp, self.pending_ack
+        self.apply(cmd, now)
+        if self.old_firmware:
+            self.pending_ack = False  # up to 0.11.x the console's seq 0 overwrote the pair
+        else:
+            self.last_cmd_seq, self.last_cmd_fp, self.pending_ack = seq, fp, ack
 
     def apply(self, cmd: Command, now: float) -> None:
         a = cmd.args
@@ -151,7 +168,7 @@ class TrackerState:
         elif cmd.op == Op.BUZZ:
             self.buzz_s = a[0]
         self.last_cmd_seq = cmd.seq
-        self.last_cmd_fp = cmd.fp()
+        self.last_cmd_fp = cmd.fp24()  # 24 bits (0.12.0); byte 38 is its low byte
         self.pending_ack = True
         self.log.append(f"applied {cmd.op.name} seq={cmd.seq}")
 

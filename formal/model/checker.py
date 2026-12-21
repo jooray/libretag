@@ -664,6 +664,60 @@ def s21_missed_scheduled_flood_no_hello(cfg: ProtoConfig) -> ScenarioResult:
                           violations, None, w.mesh_floods_total, w.mesh_direct_total, w.mesh_routed_total, 0)
 
 
+def _exec_packet(w, spec: CommandSpec) -> bool:
+    """A copy of spec's command reaching the tag in its window (the delivery path itself is not under test)."""
+    from .engine import _tag_execute_command
+    from .state import CommandPacket
+    pkt = CommandPacket(spec.cmd_id, spec.seq, spec.fp, spec.pt, spec.kind, spec.group, w.tag.n, 0, False, False,
+                        (), None, f"pc:{spec.cmd_id}", "py", w.now_s)
+    return _tag_execute_command(w, pkt)
+
+
+def s42_late_replaced_entry_never_runs(cfg: ProtoConfig) -> ScenarioResult:
+    """PROTOCOL.md 3 (0.12.0): A, its replacement B, then a late copy of A (a relay or bridge that never got the
+    deletion, a reordered window). The tag runs commands only in cmd_seq order: A does not run again after B,
+    and a command replaced before it ever ran does not run after its replacement (ExecIncreasing)."""
+    from libretag.lt2 import seq_newer
+    w = _base_world(cfg)
+    w.now_s += w.tag.period_s
+    tag_wakeup(w, moved=False, has_fix=True)
+    a = queue_command(w, "app1", "LOST", cmd_id="lost_a")
+    b = queue_command(w, "app1", "NORMAL", cmd_id="normal_b")  # replaces A: the next number
+    c = queue_command(w, "app1", "BEEP", cmd_id="beep_c")      # replaces B before B ran
+    _exec_packet(w, a)
+    _exec_packet(w, c)
+    _exec_packet(w, b)  # replaced before it ran, arrives last
+    _exec_packet(w, a)  # a late copy of A
+    seqs = [s for _, s, _, _ in w.tag.executed_cmds]
+    violations = check_invariants(w)
+    if seqs != [a.seq, c.seq] or any(seq_newer(x, y) != y for x, y in zip(seqs, seqs[1:])):
+        violations.append(InvariantViolation("INV_EXEC_INCREASING", w.now_s, f"executed seqs {seqs}", ""))
+    return ScenarioResult("S42_late_replaced_entry_never_runs", "A, B, C; then B and a late A: neither runs",
+                          violations, True, w.mesh_floods_total, w.mesh_direct_total, w.mesh_routed_total, 0)
+
+
+def s43_new_app_old_firmware_tag(cfg: ProtoConfig) -> ScenarioResult:
+    """Compatibility: a tag on firmware 0.11.x (one pair, no order) with a number from an old app's random pick.
+    The new app's next number differs from the tag's pair, so the tag runs it, and the next report confirms it
+    without the CMD_ACK flag."""
+    w = _base_world(cfg)
+    w.tag.old_firmware = True
+    w.tag.last_cmd_seq, w.tag.last_cmd_fp = 200, 7
+    w.now_s += w.tag.period_s
+    tag_wakeup(w, moved=False, has_fix=True)
+    spec = queue_command(w, "app1", "TRACK", cmd_id="track_new_app")
+    ran = _exec_packet(w, spec)
+    w.tag.cmd_ack_left = 0  # another controller ACKed the report with the flag
+    w.now_s += 60
+    tag_wakeup(w, moved=False, has_fix=True)
+    violations = check_invariants(w)
+    if not ran or not w.clients["app1"].pending.confirmed:
+        violations.append(InvariantViolation("INV_COMMAND_LIVENESS", w.now_s,
+                                             f"old tag ran={ran}, confirmed={w.clients['app1'].pending.confirmed}", ""))
+    return ScenarioResult("S43_new_app_old_firmware_tag", "new app, tag 0.11.x: runs and confirms", violations, ran,
+                          w.mesh_floods_total, w.mesh_direct_total, w.mesh_routed_total, 0)
+
+
 SCENARIOS: list[Callable[[ProtoConfig], ScenarioResult]] = [
     s01_steady_near_zero_flood,
     s02_routed_heltec_cancels_fallback,
@@ -686,6 +740,8 @@ SCENARIOS: list[Callable[[ProtoConfig], ScenarioResult]] = [
     s19_must_flood_unacked_missed_flood,
     s20_reboot_boot_report,
     s21_missed_scheduled_flood_no_hello,
+    s42_late_replaced_entry_never_runs,
+    s43_new_app_old_firmware_tag,
     *LADDER_SCENARIOS,
 ]
 

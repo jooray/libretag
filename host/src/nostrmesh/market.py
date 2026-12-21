@@ -75,6 +75,39 @@ def claim_proof(p: bytes, pubkey_hex: str) -> str:
     return hashlib.sha256(p + bytes.fromhex(pubkey_hex)).hexdigest()
 
 
+def cmd_claim_counts(peer: bool, announced: bool, named: bool, timed: bool, proof: str | None, p: bytes | None,
+                     pubkey_hex: str) -> bool:
+    """PROTOCOL.md 4.1: a rival command claim counts from a configured peer, or, for an untimed entry, from an
+    announced bridge (or one the entry names in p) whose proof matches the report P this bridge heard. A timed
+    entry has no secret to prove hearing with: only peers. The same rule in lt_bridge_cmd_claim_counts."""
+    if peer:
+        return True
+    if timed or p is None or proof is None or not (announced or named):
+        return False
+    return proof == claim_proof(p, pubkey_hex)
+
+
+def cmd_round_step(stage: str, place: int, noted: bool, pending: bool, age_s: float,
+                   late_max_s: float = 40.0, answer_wait_s: float = 0.0, takeover_s: float = 4.0) -> str:
+    """The command claim round (PROTOCOL.md 4.1), one decision per stage; lt_bridge_cmd_round_step in C.
+    stage "round" (after claim_wait_s): send (won), takeover (the runner-up waits cmd_takeover_s) or lost.
+    stage "takeover": noted (a counting "command sent" note for the entry came, at any time), gone (the entry was
+    deleted), wait, late (the report is older than late_max_s) or send. age_s counts from the hearing of the
+    report. answer_wait_s > 0: this bridge knows a send of the entry's group for another report, so the winner
+    may be in its answer wait (PROTOCOL.md 4.3) and sends only answer_wait_s after the hearing; the runner-up
+    gives its note takeover_s after that ("wait" until age_s reaches answer_wait_s + takeover_s, then ask again
+    with answer_wait_s 0)."""
+    if stage == "round":
+        return "send" if place == 0 else "takeover" if place == 1 else "lost"
+    if noted:
+        return "noted"
+    if not pending:
+        return "gone"
+    if answer_wait_s > 0 and age_s < answer_wait_s + takeover_s:
+        return "wait"
+    return "send" if age_s <= late_max_s else "late"
+
+
 def hops_class(hops: int | None) -> str:
     if hops is None:
         return "?"
@@ -132,6 +165,23 @@ def parse_announcement(ev, now: float) -> dict | None:
             "regions": [t[1] for t in tags if t[0] == "region"], "radio": radio,
             "signed": signed if len(signed) == 2 else None, "open": get.get("open", ["", "1"])[1] == "1",
             "receipts": get.get("receipts", ["", "0"])[1] == "1", "expires": int(exp)}
+
+
+def newest_of_key(entries: list) -> list:
+    """The entries (of one key, in the order seen) with the highest created_at (PROTOCOL.md 4.2, F6)."""
+    if not entries:
+        return []
+    top = max(e.created_at for e in entries)
+    return [e for e in entries if e.created_at == top]
+
+
+def pick(entries: list[dict], heard_at: int) -> list[str]:
+    """mailbox-v2.json "pick": the untimed command entry each locked key sends for a report heard at heard_at."""
+    from types import SimpleNamespace
+
+    known = sorted((SimpleNamespace(**e) for e in entries if e["known_at"] < heard_at), key=lambda e: (e.known_at, e.id))
+    chosen = [newest_of_key([e for e in known if e.pubkey == pk])[0] for pk in dict.fromkeys(e.pubkey for e in known)]
+    return [e.id for e in sorted(chosen, key=lambda e: (e.known_at, e.id))]
 
 
 def vectors() -> dict:
@@ -204,6 +254,74 @@ def vectors() -> dict:
         out["events"].append({"note": note, "event": ev.to_dict(), "n": n, "valid": valid,
                               "signed_by_pk_n": ev.pubkey == lt2.mailbox_pk(ce, n).hex(),
                               "for_bridge": bool(valid and (targeting(ev.tags).open or bridge in targeting(ev.tags).p))})
+
+    def e(id_, pk, created, known):
+        return {"id": id_, "pubkey": pk, "created_at": created, "known_at": known}
+
+    picks = [
+        ("replacement next to the old entry (a lost deletion): the newer goes", [e("a", "k1", 100, 10), e("b", "k1", 200, 20)]),
+        ("newer seen first: still the newer", [e("b", "k1", 200, 10), e("a", "k1", 100, 20)]),
+        ("equal created_at: the one seen first", [e("a", "k1", 100, 10), e("b", "k1", 100, 20)]),
+        ("two locked keys: one entry each", [e("a", "k1", 100, 10), e("b", "k1", 200, 30), e("c", "k2", 50, 20)]),
+        ("the newer arrived after the report: it is a late entry (sent on its own), the report takes the older",
+         [e("a", "k1", 100, 10), e("b", "k1", 200, 60)]),
+    ]
+    out["pick"] = {
+        "note": "PROTOCOL.md 4.2, which untimed command entry answers a report (F6): of the entries known before the "
+                "report was heard (known_at < heard_at) and signed by a locked key, per key the highest created_at; "
+                "among equal created_at the one seen first (known_at, then id). chosen: one id per key, in order of "
+                "known_at.",
+        "cases": [{"note": nt, "heard_at": 50, "entries": es, "chosen": pick(es, 50)} for nt, es in picks],
+    }
+
+    # the command claim round (PROTOCOL.md 4.1): who counts, and the decisions after the round and the takeover
+    p_rep = bytes(range(61))
+    good = claim_proof(p_rep, other)
+    counts = []
+    for note, peer, ann, named, timed, proof, has_p in [
+        ("announced, proof of the heard P", False, True, False, False, good, True),
+        ("named in p, proof of the heard P", False, False, True, False, good, True),
+        ("announced, proof of another P", False, True, False, False, claim_proof(bytes(61), other), True),
+        ("announced, proof made for another key", False, True, False, False, claim_proof(p_rep, bridge), True),
+        ("announced, no proof", False, True, False, False, None, True),
+        ("a stranger with the right proof", False, False, False, False, good, True),
+        ("announced, this bridge never heard P", False, True, False, False, good, None),
+        ("announced, timed entry", False, True, False, True, good, True),
+        ("a peer: always", True, False, False, True, None, None),
+    ]:
+        p_arg = p_rep if has_p else None
+        counts.append({"note": note, "peer": peer, "announced": ann, "named": named, "timed": timed,
+                       "proof": proof, "p": p_arg.hex() if p_arg is not None else None, "pubkey": other,
+                       "counts": cmd_claim_counts(peer, ann, named, timed, proof, p_arg, other)})
+    steps = []
+    for stage, place, noted, pending, age, aw, note in [
+        ("round", 0, False, True, 2, 0, None), ("round", 0, True, True, 2, 0, None),
+        ("round", 1, False, True, 2, 0, None), ("round", 2, False, True, 2, 0, None),
+        ("round", 3, False, True, 2, 0, None),
+        ("takeover", 1, False, True, 6, 0, None), ("takeover", 1, True, True, 6, 0, None),
+        ("takeover", 1, False, False, 6, 0, None), ("takeover", 1, False, True, 40, 0, None),
+        ("takeover", 1, False, True, 40.5, 0, None), ("takeover", 1, True, False, 50, 0, None),
+        ("takeover", 1, False, True, 5.5, 8, "the winner may be in its answer wait: no takeover at 5.5 s"),
+        ("takeover", 1, False, True, 11.999, 8, "still inside answer wait + takeover"),
+        ("takeover", 1, False, True, 12, 8, "answer wait and takeover over, no note"),
+        ("takeover", 1, True, True, 9, 8, "the winner's note after its answer wait"),
+        ("takeover", 1, False, False, 6, 8, "deleted during the answer wait (the tag answered)"),
+    ]:
+        c = {"stage": stage, "place": place, "noted": noted, "pending": pending, "age_ms": int(round(age * 1000)),
+             "answer_wait_ms": aw * 1000, "step": cmd_round_step(stage, place, noted, pending, age, 40.0, aw, 4.0)}
+        steps.append({"note": note, **c} if note else c)
+    out["cmd_round"] = {
+        "note": "PROTOCOL.md 4.1 command claim round: claim_wait 1.5 s, cmd_takeover 4 s, late_max 40 s. counts: "
+                "whether a rival command claim counts (p null: this bridge has no P for y). steps: the decision "
+                "after the round (place among the counted claims) and after the runner-up's takeover wait. "
+                "noted: a counting \"command sent\" note names the entry, whenever it came (also before the round, "
+                "or before the entry reached this bridge). answer_wait_ms: 8000 when this bridge knows a send of "
+                "the entry's group for another report, so the winner may be in its answer wait (PROTOCOL.md 4.3); "
+                "the runner-up then waits until the report is answer_wait_ms + takeover_ms old and asks again "
+                "with answer_wait_ms 0. age_ms counts from the hearing of the report.",
+        "claim_wait_ms": 1500, "takeover_ms": 4000, "late_max_ms": 40000, "answer_wait_ms": 8000,
+        "counts": counts, "steps": steps,
+    }
 
     add("anchor for report 70 at the bridge", sk_n, [["v", "3"], *ys, ["p", bridge], exp], "", True)
     add("untimed command, flood, at the bridge", sk_n,

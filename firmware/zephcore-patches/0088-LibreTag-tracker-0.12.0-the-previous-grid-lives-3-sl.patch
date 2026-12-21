@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 19 Dec 2026 01:48:30 +0100
+Subject: [PATCH] LibreTag tracker 0.12.0: the previous grid lives 3 slots
+ after an ACK move too
+
+An ACK in the listen window that moves the anchor to report n keeps the old grid for its next 3 slots,
+as a flood does (lt_sched_on_window_ack, PROTOCOL.md 2.6): another controller of the tag may not have
+report n. An ACK of the n a flood moved to changes nothing.
+---
+ zephcore/src/main_tracker.cpp | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
+index 2e758b9..5930567 100644
+--- a/zephcore/src/main_tracker.cpp
++++ b/zephcore/src/main_tracker.cpp
+@@ -1898,14 +1898,18 @@ static void sched_flood(uint32_t n, int64_t t_flood)
+ 	grid_set(0, n);
+ }
+ 
+-/* an ACK for (n, 0) in the listen window of report n: the app has n, the previous grid goes */
++/* an ACK for (n, 0) in the listen window of report n: a move to n keeps the old grid 3 slots, as a flood
++ * does (0.12.0, PROTOCOL.md 2.6): another controller may not have report n */
+ static void sched_window_ack(uint32_t n, int64_t t_first)
+ {
+-	bool moves = !sched.anchor.valid || sched.anchor.n != n ||
+-		     gx[0].base_s != (uint32_t)cfg.interval_min * 60U ||
+-		     gx[0].every != report_every();
++	bool had = sched.anchor.valid, new_n = !had || sched.anchor.n != n;
++	bool moves = new_n || gx[0].base_s != (uint32_t)cfg.interval_min * 60U || gx[0].every != report_every();
+ 
+ 	lt_sched_on_window_ack(&sched, n, t_first);
++	if (had && new_n) {
++		gx[1] = gx[0];
++		grid_seek(1, k_uptime_get(), false);
++	}
+ 	if (moves) {
+ 		grid_set(0, n);
+ 	}

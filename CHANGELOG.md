@@ -2,6 +2,38 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.0 (2026-12-21): commands run in order, bridges say what they sent
+
+Update the apps before the tags. A 0.12.0 tag refuses a command number an old app picked about half of the time; new apps work with 0.11.x tags as before.
+
+| Part | Version |
+|---|---|
+| Tracker firmware | 0.12.0 (ZephCore patches 0086, 0088, 0090) |
+| Android app | 0.18.0 (bundles firmware 0.12.0 and the in-app bridge) |
+| Web app | 0.7.0 |
+| Android bridge | 0.8.0 |
+| Python bridge | 0.9.0 |
+| ZephCore bridge node | patches 0085, 0087, 0089, 0091, 0092, 0093 |
+
+- **Commands run only in order.** The tag executes a command only when its `cmd_seq` is newer than the last one it ran. Reports carry two more fingerprint bytes (44, 45). The apps confirm a command by the number and the fingerprint; when another device's command reached the tag first, the app sends its own once more and tells the owner if that one loses too.
+- **"Not sure it ran."** An app sends a superseded command again by itself only when it saw every report since the command was queued. If a report is missing, that report may have carried the command's answer, so the app says the command may or may not have run and offers "Send again".
+- **Tags on 0.11.x.** When the tag may still run an older command after a newer one, a replacement waits (at most 15 s) until the relays have answered the old command's deletions. A bridge then has the deletions before it can send the new command. Nothing on the wire changes; PROTOCOL.md 3 states the limit that remains.
+- **"Sent" means sent.** A bridge's claim now shows as "a bridge is sending it". The command counts as sent after the bridge's "command sent" note, published once its radio took the frame. If the winning bridge sends no note within 4 s, the runner-up sends the command. The Python bridge marks a report answered only after the frame went out.
+- **Deletions are checked.** After a start, and whenever its deletion memory overflowed, a bridge asks the relays whether an entry was deleted before it sends it. The ZephCore node asks for every command. The owner's deletion, or a relay copy of the tag's answer, also stops a pending fallback flood.
+- **Newest entry wins.** Of one key's entries for the same report a bridge sends the newest.
+- **The previous grid stays after an ACK too.** When an ACK moves the tag's schedule, the old grid keeps listening for 3 slots, so a second controller that missed the report can still reach the tag. An app that sees another controller's ACK for a report it does not have shows no exact time until that report arrives.
+- **Any send counts for the answer wait.** A report that may be the tag's answer waits 8 s for the owner's deletion after any known send of the group: untimed, timed, fallback, or another bridge's "command sent" note. After a restart, an entry created before the start waits too. A done claim from a known bridge closes the group even if this bridge never sent it.
+- **The tag's link bits decide.** The apps take the tag's link state from its next report, not from the bridges' notes. When one report got both a near and a routed answer, the next commands go both ways with the routed path, and two bridges routing over the same path are both named.
+- **Unknown commands are answered.** A 0.12.0 tag takes a command it does not know, acknowledges it and says it did not run it (report byte 43 bit 6). The bridges stop sending it, and the app says the tag does not support it. Before, it went out at every report until its entries expired.
+- **The ZephCore bridge node claims commands too.** It runs the same claim round as the other bridges (with the hearing proof, the runner-up takeover after 4 s) and publishes the "command sent" note once its radio sent the frame.
+- **No takeover while the winner waits.** When the runner-up knows that the group already went out for another report, the winning bridge may be in its 8 s answer wait. The runner-up then decides 4 s after that wait, so the retry is not sent twice.
+- **A note counts whenever it came.** Bridges keep "command sent" notes for entries they do not hold yet. An entry that reaches a second bridge after the first one sent it is not sent again.
+- **Heltec V3 bridge node:** about 10 KB more DRAM (AES tables in ROM, no GNSS driver in the bridge build); 9.3 KB stay free with the claim round and the note memory.
+- **Heltec V3 bridge image builds from a clean tree.** Its mbedTLS heap is 80 KB on boards without PSRAM and 96 KB with it, set in ZephCore's Kconfig (patch 0093). Every V3 bridge release so far ran with 80 KB, which came from the state of one build directory; a clean build took the 96 KB from `nostr_bridge.conf` and did not fit.
+- **Android: "No tag yet?"** The empty home screen and the Add tag wizard link to the Hardware section of the website (in the app's language), which lists the supported Seeed boards with the project's affiliate links and their disclosure. The app itself carries no shop link (`support/TagShop.kt`).
+
+Release notes: `docs/release-notes/app-0.18.0.md`.
+
 ## 0.17.6 (2026-12-15): no second command for the tag's answer
 
 | Part | Version |

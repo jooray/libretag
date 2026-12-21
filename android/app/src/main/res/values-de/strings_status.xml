@@ -55,7 +55,16 @@
     <string name="slip2_out_heard">%1$s · wird gesendet, sobald er sich meldet</string>
     <string name="slip2_out_first">%1$s · wird mit der ersten Meldung gesendet</string>
     <string name="slip2_sent">%1$s · gesendet %2$s, warte auf den Tracker</string>
+    <string name="slip2_claimed">%1$s · eine Brücke sendet es gerade</string>
     <string name="slip2_confirmed">%1$s · bestätigt %2$s</string>
+    <string name="slip2_ran_cancelled">%1$s · ausgeführt %2$s. Du hattest ihn abgebrochen, aber eine Brücke hatte ihn schon gesendet.</string>
+    <string name="slip2_ran_replaced">%1$s · ausgeführt %2$s. Du hattest ihn ersetzt, aber eine Brücke hatte ihn schon gesendet.</string>
+    <string name="slip2_ran_superseded">%1$s · ausgeführt %2$s, nach dem Befehl eines anderen Geräts.</string>
+    <string name="slip2_requeued">%1$s · der Befehl eines anderen Geräts hat den Tracker zuerst erreicht. Deiner wird erneut gesendet.</string>
+    <string name="slip2_refused">%1$s · nicht ausgeführt. Dieser Tracker unterstützt den Befehl nicht (%2$s).</string>
+    <string name="slip2_superseded_unknown">%1$s · unklar, ob er ausgeführt wurde. Der Befehl eines anderen Geräts hat den Tracker zuerst erreicht, und eine Meldung dazwischen fehlt (%2$s).</string>
+    <string name="slip2_superseded">%1$s · nicht ausgeführt. Der Befehl eines anderen Geräts hat den Tracker zuerst erreicht (%2$s).</string>
+    <string name="slip2_ran_expired">%1$s · ausgeführt %2$s, nachdem die App schon nicht mehr gewartet hatte.</string>
     <string name="slip2_retry">%1$s · keine Antwort, nächster Versuch ~%2$s</string>
     <string name="slip2_retry_later">%1$s · noch keine Antwort, neuer Versuch folgt</string>
     <!-- the list row: command and time only, "Beep · ~1:13" -->

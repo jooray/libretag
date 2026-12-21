@@ -123,7 +123,7 @@ Gaps, most serious first:
 
 | # | Fix | Where | Effort |
 |---|---|---|---|
-| Q1 | For a heard `x`, send the entry seen first, not the newest. A replaced command is already deleted by the app with NIP-09, so the old one disappears. Fixes gap 1 except for a narrow relay race. | `ledger.py:234`, Android `Mailbox`, vectors | 0.5 d |
+| Q1 | For a heard `x`, send the entry seen first, not the newest. A replaced command is already deleted by the app with NIP-09, so the old one disappears. Fixes gap 1 except for a narrow relay race. Since bridge 0.9.0 (Android bridge 0.8.0) the choice is made per locked key and takes the newest `created_at`: the signed mailbox already keeps strangers' copies out, and a lost deletion must not let the old command go first (PROTOCOL.md 4). | `ledger.py:234`, Android `Mailbox`, vectors | 0.5 d |
 | Q2 | Count a claim only from a known key. Bridges get a stable key (the config already has `auth_key` for NIP-42, `bridge.example.toml:13`) and a list of peer keys. A claim from an unknown key is ignored. Worst case is a double transmission, which repeaters merge. The app shows "sent" only for a known key. | `lt2svc.py:398-412`, `511-524`, `LibreTagApp.kt:1043` | 1 to 2 d |
 | Q3 | For untimed claims, also require `SHA-256(P || claim pubkey)`. `P` is on the relays only after the 0 to 5 s publish delay. Raise the delay floor above the claim wait and an outsider cannot claim in time. | `lt2svc.py:244`, `515` | 0.5 d |
 | Q4 | Raise `mailbox_cap` to several hundred thousand tags (SQLite does not mind). Let the owner's relay demand committed NIP-13 and a rate limit on kind 4244. The eviction attack then has to get past relay limits. | config, relay write policy | 0.5 d |

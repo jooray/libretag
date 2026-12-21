@@ -164,6 +164,16 @@ export function anchorOnForeignAck(s0, n) {
   return anchorOnReport(s0, n, J_NEAR, s0.seen[n], 0, true);
 }
 
+/**
+ * Another controller's "ack sent" note for a report n the app does not have yet (above lastN): the tag moved its
+ * anchor to a report this app has not seen, so it shows no exact schedule until that report or a later one arrives
+ * (anchorOnReport sets known again). Sends keep using the grids. Returns s0 itself when nothing changes.
+ */
+export function anchorOnForeignAckAhead(s0, n) {
+  if (!s0 || !(n > s0.lastN) || s0.known === false) return s0;
+  return { ...s0, known: false };
+}
+
 /** A confirmed command settles the grids: the send it answered was on grid nGrid. */
 export function anchorOnConfirmed(s, nGrid) {
   const g = grids(s).find((x) => x.n === nGrid);

@@ -58,6 +58,26 @@ object Market {
     /** Hearing proof on an untimed claim: only a bridge that heard report P can make it before P is on the relays. */
     fun claimProof(p: ByteArray, pubkeyHex: String): String = sha256(p + (pubkeyHex.unhex() ?: ByteArray(0))).hex()
 
+    /**
+     * The command claim round (PROTOCOL.md 4.1), one decision per stage; market.cmd_round_step in Python and
+     * lt_bridge_cmd_round_step in C, vectors mailbox-v2.json "cmd_round". Stage "round" (after the claim wait):
+     * send (won), takeover (the runner-up waits) or lost. Stage "takeover": noted (a counting "command sent" note
+     * names the entry, whenever it came), gone (deleted), wait, late or send. [ageMs] counts from the hearing.
+     * [answerWaitMs] > 0: a send of the entry's group for another report is known, so the winner may be in its
+     * answer wait (4.3): "wait" until the report is [answerWaitMs] + [takeoverMs] old, then ask again with 0.
+     */
+    fun cmdRoundStep(
+        stage: String, place: Int, noted: Boolean, pending: Boolean, ageMs: Long,
+        lateMaxMs: Long = 40_000, answerWaitMs: Long = 0, takeoverMs: Long = 4_000,
+    ): String = when {
+        stage == "round" -> if (place == 0) "send" else if (place == 1) "takeover" else "lost"
+        noted -> "noted"
+        !pending -> "gone"
+        answerWaitMs > 0 && ageMs < answerWaitMs + takeoverMs -> "wait"
+        ageMs <= lateMaxMs -> "send"
+        else -> "late"
+    }
+
     fun hopsClass(hops: Int?): String = when {
         hops == null -> "?"
         hops == 0 -> "0"

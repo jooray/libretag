@@ -55,7 +55,16 @@
     <string name="slip2_out_heard">%1$s · goes out when it\'s heard again</string>
     <string name="slip2_out_first">%1$s · goes out with the first report</string>
     <string name="slip2_sent">%1$s · sent %2$s, waiting for the tag</string>
+    <string name="slip2_claimed">%1$s · a bridge is sending it</string>
     <string name="slip2_confirmed">%1$s · confirmed %2$s</string>
+    <string name="slip2_ran_cancelled">%1$s · carried out %2$s. You had cancelled it, but a bridge had already sent it.</string>
+    <string name="slip2_ran_replaced">%1$s · carried out %2$s. You had replaced it, but a bridge had already sent it.</string>
+    <string name="slip2_ran_superseded">%1$s · carried out %2$s, after another device\'s command.</string>
+    <string name="slip2_requeued">%1$s · another device\'s command reached the tag first. Sending yours again.</string>
+    <string name="slip2_refused">%1$s · not carried out. This tag does not support the command (%2$s).</string>
+    <string name="slip2_superseded_unknown">%1$s · not sure it ran. Another device\'s command reached the tag first, and a report in between is missing (%2$s).</string>
+    <string name="slip2_superseded">%1$s · not carried out. Another device\'s command reached the tag first (%2$s).</string>
+    <string name="slip2_ran_expired">%1$s · carried out %2$s, after the app had stopped waiting.</string>
     <string name="slip2_retry">%1$s · no answer, next try ~%2$s</string>
     <string name="slip2_retry_later">%1$s · no answer yet, will retry</string>
     <!-- the list row: command and time only, "Beep · ~1:13" -->

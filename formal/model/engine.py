@@ -396,11 +396,9 @@ def queue_command(w: World, client_id: str, kind: str, seq: int | None = None,
                   beep_s: int = 5) -> CommandSpec:
     c = w.clients[client_id]
     if seq is None:
-        # R6 (pwa mailbox.js): 1..255, not the newest report's cmd_seq and not our own previous one (all 8 bits)
-        avoid = {c.cmd_seq_prev & 0xFF}
-        if c.last_report is not None:
-            avoid.add(c.last_report.cmd_seq & 0xFF)
-        seq = next(s for s in range(1, 256) if s not in avoid)
+        # PROTOCOL.md 3 (0.12.0): one after the newer of the tag's cmd_seq in the newest report and our own last
+        from libretag.lt2 import next_seq
+        seq = next_seq(c.last_report.cmd_seq if c.last_report is not None else None, c.cmd_seq_prev)
     c.cmd_seq_prev = seq
     cid = cmd_id or f"cmd_{client_id}_{seq}_{w.now_s}"
     grp = hashlib.sha256(cid.encode()).hexdigest()[:16]  # deterministic across runs
@@ -570,15 +568,21 @@ def client_on_report(w: World, c: ClientState, rep: ReportPacket, recv_s: int,
     # 1. Settle the anchor on the report (live_ack=False), as pwa app.js does first
     _client_update_anchor(w, c, rep, recv_s, False)
 
-    # 2. Command confirmation: CMD_ACK with the full cmd_seq AND cmd_fp, newer than the report it was queued after
-    if c.pending is not None and not c.pending.confirmed and is_new and rep.cmd_ack:
+    # 2. Command confirmation (0.12.0, PROTOCOL.md 3): any report above the one the command was queued after that
+    # shows its (cmd_seq, cmd_fp); CMD_ACK is not needed. Superseded: the newest report shows the same or a newer
+    # cmd_seq with another pair.
+    if c.pending is not None and not c.pending.confirmed and c.pending.superseded_by_n is None:
+        from libretag.lt2 import command_decision
         p = c.pending
-        time_ok = recv_s + 15 >= p.spec.queued_at_s
-        if rep.cmd_seq == p.spec.seq and rep.cmd_fp == p.spec.fp and time_ok and rep.n > p.queued_at_n:
+        d = command_decision(p.spec.seq, p.spec.fp, p.queued_at_n, rep.n, rep.cmd_seq, rep.cmd_fp, is_new)
+        if d == "confirmed":
             p.confirmed = True
             p.confirmed_by_n = rep.n
             p.confirmed_at_s = recv_s
             w.log(c.client_id, "cmd_confirmed", f"id={p.spec.cmd_id} seq={p.spec.seq} fp={p.spec.fp:02x} by_n={rep.n}")
+        elif d == "superseded":
+            p.superseded_by_n = rep.n
+            w.log(c.client_id, "cmd_superseded", f"id={p.spec.cmd_id} seq={p.spec.seq} by_seq={rep.cmd_seq} n={rep.n}")
     if is_new:
         # the tag's IDLE schedule as the report states it (bytes 35-36)
         c.interval_s = rep.sched_interval_s
@@ -698,12 +702,16 @@ def client_is_silent(w: World, c: ClientState) -> bool:
 # ------------------------------------------------------------------ Tag execution & mesh delivery
 
 def _tag_execute_command(w: World, pkt: CommandPacket) -> bool:
-    """main_tracker.cpp apply_command: dedupe on (cmd_seq, cmd_fp) with seq != 0, then apply the plaintext."""
-    from libretag.lt2 import Command, Mode, Op
+    """main_tracker.cpp take_command: the order rule (lt_cmd_order, 0.12.0; old_firmware: one pair), then apply."""
+    from libretag.lt2 import CMD_REPEAT, CMD_STALE, Command, Mode, Op, cmd_order, cmd_order_old_firmware
     t = w.tag
-    if pkt.seq == t.last_cmd_seq and pkt.fp == t.last_cmd_fp and t.last_cmd_seq != 0:
+    order = (cmd_order_old_firmware if t.old_firmware else cmd_order)(t.last_cmd_seq, t.last_cmd_fp, pkt.seq, pkt.fp)
+    if order == CMD_REPEAT:
         t.cmd_ack_left = 3  # already done (a second copy): acknowledge again, do not repeat
         w.log("tag", "cmd_dup", f"id={pkt.cmd_id} seq={pkt.seq} fp={pkt.fp:02x}")
+        return False
+    if order == CMD_STALE:
+        w.log("tag", "cmd_stale", f"id={pkt.cmd_id} seq={pkt.seq} last={t.last_cmd_seq}")
         return False
     cmd = Command.decode(pkt.pt)
     if cmd.op == Op.SET_MODE:
@@ -758,10 +766,11 @@ def _tag_on_ack(w: World, ack: AckPacket, t_first_s: int) -> bool:
     # main_tracker.cpp: KEEP_ANCHOR keeps the anchor only when it is valid, IDLE, and its grid matches cfg
     grid_changed = t.anchor is None or t.sched_mismatch()
     if ack.k == 0 and (not ack.keep_anchor or grid_changed or t.mode != TagMode.IDLE):
+        # F14 (firmware 0.12.0, lt_sched_on_window_ack): a move to n keeps the old grid 3 slots, as a flood does
+        if t.anchor is not None and t.anchor.n != ack.n:
+            t.prev, t.prev_slots_left = t.anchor, 3
         if t.anchor is None or t.anchor.n != ack.n or grid_changed:
             t.anchor = Grid(ack.n, t_first_s, early_s=0, interval_s=t.interval_s, report_every=t.report_every)
-        t.prev = None
-        t.prev_slots_left = 0
     w.log("tag", "rx_ack", f"n={ack.n} k={ack.k} routed={ack.routed} keep={ack.keep_anchor} link={t.link.value} "
           f"anchor={t.anchor.n if t.anchor else None}")
     return True

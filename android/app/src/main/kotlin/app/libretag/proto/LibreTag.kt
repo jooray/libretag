@@ -270,8 +270,17 @@ object LibreTag {
     private fun commandKd(cmdE: ByteArray, n: Long, k: Int) = hmac(cmdE, "LT3-c".toByteArray(), cmdSuffix(n, k))
 
     /** cmd_fp = SHA-256("LT3-cfp" || pt17)[0]: with the full cmd_seq what a report confirms (byte 38). */
-    fun commandFp(pt: ByteArray): Int =
-        MessageDigest.getInstance("SHA-256").run { update("LT3-cfp".toByteArray()); update(pt); digest()[0].toInt() and 0xFF }
+    fun commandFp(pt: ByteArray): Int = commandFp24(pt) and 0xFF
+
+    /** 0.12.0: SHA-256("LT3-cfp" || pt) bytes 0, 1, 2 as h0 | h1 << 8 | h2 << 16 (a report: bytes 38, 44, 45). */
+    fun commandFp24(pt: ByteArray): Int =
+        MessageDigest.getInstance("SHA-256").run { update("LT3-cfp".toByteArray()); update(pt); digest() }
+            .let { (it[0].toInt() and 0xFF) or ((it[1].toInt() and 0xFF) shl 8) or ((it[2].toInt() and 0xFF) shl 16) }
+
+    /** Two 24-bit fingerprints name the same command; when either has bits 8..23 all 0 (a tag on 0.11.x, a
+     *  record saved by an older app), only byte 38 is compared. */
+    fun fpSame(a: Int, b: Int): Boolean =
+        if ((a ushr 8) == 0 || (b ushr 8) == 0) (a and 0xFF) == (b and 0xFF) else (a and 0xFFFFFF) == (b and 0xFFFFFF)
 
     /** sched_cfg (bytes 35..36, u16 LE): bits 0..10 interval_min, bits 11..15 report_every. */
     fun schedCfgEncode(intervalMin: Int, reportEvery: Int): Int =
@@ -369,7 +378,8 @@ data class Report(
     val quietOwner: Boolean = false,
     /** 0.7: with [quiet] and not [quietOwner], the tag is parked (has not moved for a few reports) */
     val parked: Boolean = false,
-    /** cmd_fp of that command's plaintext (byte 38, [LibreTag.commandFp]) */
+    /** cmd_fp of that command's plaintext: byte 38 in bits 0..7 and, from tag 0.12.0, bytes 44 and 45 in bits
+     *  8..23 ([LibreTag.commandFp24]; those bits are 0 from firmware up to 0.11.x, [LibreTag.fpSame]) */
     val cmdFp: Int = 0,
     /** flags bit 7: the tag WILL flood if this hello or routed copy is not ACKed */
     val mustFlood: Boolean = false,
@@ -397,6 +407,8 @@ data class Report(
     val holdCfg: Int = 0,
     /** byte 43 bits 4..5: ack_patience, 0 unknown */
     val ackPatience: Int = 0,
+    /** byte 43 bit 6 (tag 0.12.0): the command in cmdSeq/cmdFp was taken but not run (the tag does not know its opcode) */
+    val cmdRefused: Boolean = false,
     /** seconds to the next wake-up that transmits (30 s / 15 min steps), null = not stated */
     val nextInS: Long? = null,
     /** charge used since the last full charge, lower bound in mAh (10 mAh steps), null = not counted */
@@ -472,7 +484,7 @@ data class Report(
                 mode = Mode.entries.getOrElse(modeB and LibreTag.M_MODE) { Mode.IDLE },
                 cmdAck = flags and LibreTag.F_CMD_ACK != 0,
                 cmdSeq = u(37),
-                cmdFp = u(38),
+                cmdFp = u(38) or (u(44) shl 8) or (u(45) shl 16),
                 lowBatt = flags and LibreTag.F_LOW_BATT != 0,
                 nbTotal = counts and 0x0F,
                 nbDiscover = flags and LibreTag.F_NB_DISCOVER != 0,
@@ -493,6 +505,7 @@ data class Report(
                 floodLvl = (u(42) shr 4) and 0x03,
                 holdCfg = u(43) and 0x0F,
                 ackPatience = (u(43) shr 4) and 0x03,
+                cmdRefused = (u(43) and 0x40) != 0,
                 nextInS = LibreTag.nextInDecode(u(31)),
                 energyMah = LibreTag.energyDecode(u(32)),
                 ble = ble,
@@ -512,6 +525,9 @@ data class Command(val seq: Int, val op: Int, val args: ByteArray = ByteArray(0)
 
     /** cmd_fp of this command's plaintext: what a report that confirms it carries in byte 38. */
     fun fp(): Int = LibreTag.commandFp(encode())
+
+    /** 0.12.0: the 24-bit fingerprint (report bytes 38, 44, 45). */
+    fun fp24(): Int = LibreTag.commandFp24(encode())
 
     companion object {
         const val OP_SET_MODE = 1

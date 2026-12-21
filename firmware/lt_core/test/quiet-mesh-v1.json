@@ -693,7 +693,7 @@
    ]
   },
   {
-   "name": "hello ACKed in its window moves the anchor and drops the previous grid",
+   "name": "hello ACKed in its window moves the anchor and keeps the previous grid 3 slots",
    "steps": [
     {
      "event": [
@@ -738,8 +738,12 @@
       21600000,
       0
      ],
-     "prev": null,
-     "prev_slots_left": 0
+     "prev": [
+      101,
+      10800000,
+      0
+     ],
+     "prev_slots_left": 3
     },
     {
      "event": [
@@ -751,11 +755,134 @@
     },
     {
      "event": [
+      "prev_slot"
+     ],
+     "anchor": [
+      102,
+      21600000,
+      0
+     ],
+     "prev": [
+      101,
+      10800000,
+      0
+     ],
+     "prev_slots_left": 2
+    },
+    {
+     "event": [
+      "prev_slot"
+     ],
+     "anchor": [
+      102,
+      21600000,
+      0
+     ],
+     "prev": [
+      101,
+      10800000,
+      0
+     ],
+     "prev_slots_left": 1
+    },
+    {
+     "event": [
+      "prev_slot"
+     ],
+     "anchor": [
+      102,
+      21600000,
+      0
+     ],
+     "prev": null,
+     "prev_slots_left": 0
+    },
+    {
+     "event": [
       "sync",
       104
      ],
      "sync": false,
      "anchor_delta": 2
+    }
+   ]
+  },
+  {
+   "name": "an ACK of the report a flood moved the anchor to keeps the flood's previous grid",
+   "steps": [
+    {
+     "event": [
+      "flood",
+      100,
+      0
+     ],
+     "anchor": [
+      100,
+      0,
+      0
+     ],
+     "prev": null,
+     "prev_slots_left": 0
+    },
+    {
+     "event": [
+      "flood",
+      101,
+      10800000
+     ],
+     "anchor": [
+      101,
+      10800000,
+      0
+     ],
+     "prev": [
+      100,
+      0,
+      0
+     ],
+     "prev_slots_left": 3
+    },
+    {
+     "event": [
+      "ack",
+      101,
+      10788000
+     ],
+     "anchor": [
+      101,
+      10800000,
+      0
+     ],
+     "prev": [
+      100,
+      0,
+      0
+     ],
+     "prev_slots_left": 3
+    },
+    {
+     "event": [
+      "prev_slot"
+     ],
+     "anchor": [
+      101,
+      10800000,
+      0
+     ],
+     "prev": [
+      100,
+      0,
+      0
+     ],
+     "prev_slots_left": 2
+    },
+    {
+     "event": [
+      "sync",
+      102
+     ],
+     "sync": true,
+     "anchor_delta": 1
     }
    ]
   },
@@ -860,8 +987,12 @@
       10813500,
       14
      ],
-     "prev": null,
-     "prev_slots_left": 0
+     "prev": [
+      100,
+      0,
+      0
+     ],
+     "prev_slots_left": 3
     },
     {
      "event": [

@@ -270,6 +270,10 @@ object TagText {
                     ?: ctx.getString(R.string.slip2_retry_later, c)
                 SlipState.SENT -> ctx.getString(R.string.slip2_sent, c, Format.at(ctx, p.sentAt!!, now))
                 else -> when {
+                    // a bridge claimed it (PROTOCOL.md 4.1): about to send; "sent" waits for its note
+                    p.claimedAt != null && now - p.claimedAt < CHECK_SENT_KEEP_MS -> ctx.getString(R.string.slip2_claimed, c)
+                    // another device's command reached the tag first: this one goes out once more (PROTOCOL.md 3)
+                    p.requeued -> ctx.getString(R.string.slip2_requeued, c)
                     reach.kind == StatusLines.ReachKind.FIRST -> ctx.getString(R.string.slip2_out_first, c)
                     // 2.6: no grid the app is sure of: no time, it still goes out on the grids it has
                     Status.scheduleUnknown(t, now) -> ctx.getString(R.string.slip2_schedule_unknown, t.name)
@@ -285,8 +289,25 @@ object TagText {
         if (now - l.confirmedAt > SLIP_KEEP_MS) return null
         val k = CommandKind.of(l.kind) ?: return null
         val at = Format.at(ctx, l.confirmedAt, now)
+        // another device's command reached the tag first and a report in between is missing: it may have run
+        if (l.unknown) return Slip(SlipState.FAILED, if (compact) ctx.getString(R.string.slip2_row, cmdName(ctx, k), at)
+            else ctx.getString(R.string.slip2_superseded_unknown, cmdName(ctx, k), at))
+        // twice another device's command reached the tag first: not carried out
+        if (l.superseded) return Slip(SlipState.FAILED, if (compact) ctx.getString(R.string.slip2_row, cmdName(ctx, k), at)
+            else ctx.getString(R.string.slip2_superseded, cmdName(ctx, k), at))
+        // the tag does not know this command (tag 0.12.0 says so in the report): not carried out
+        if (l.refused) return Slip(SlipState.FAILED, if (compact) ctx.getString(R.string.slip2_row, cmdName(ctx, k), at)
+            else ctx.getString(R.string.slip2_refused, cmdName(ctx, k), at))
+        // an ended command (cancelled, replaced, expired, superseded) that the tag carried out anyway
+        val ran = when (l.ended) {
+            null -> null
+            "replaced" -> R.string.slip2_ran_replaced
+            "expired" -> R.string.slip2_ran_expired
+            "superseded" -> R.string.slip2_ran_superseded
+            else -> R.string.slip2_ran_cancelled
+        }
         return Slip(SlipState.CONFIRMED, if (compact) ctx.getString(R.string.slip2_row, cmdName(ctx, k), at)
-            else ctx.getString(R.string.slip2_confirmed, cmdName(ctx, k), at))
+            else ctx.getString(ran ?: R.string.slip2_confirmed, cmdName(ctx, k), at))
     }
 
     /**

@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .lt2 import KEY_SIZE, WINDOW_BACK, Command, Report, command_fp
+from .lt2 import KEY_SIZE, WINDOW_BACK, Command, Report, command_fp24, fp_same, next_seq, report_fp24
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trackers (
@@ -136,7 +136,9 @@ class Store:
     def queue_command(self, name: str, body_builder) -> int:
         """body_builder(seq) -> Command; returns the assigned seq."""
         t = self.get_tracker(name)
-        seq = (t.cmd_seq + 1) & 0xFF
+        row = self.db.execute("SELECT cmd_seq FROM positions WHERE tracker=? ORDER BY n DESC LIMIT 1",
+                              (name,)).fetchone()
+        seq = next_seq(row[0] if row else None, t.cmd_seq)  # PROTOCOL.md 3: newer than anything the tag showed
         cmd = body_builder(seq)
         self.db.execute("UPDATE trackers SET cmd_seq=? WHERE name=?", (seq, name))
         self.db.execute("INSERT INTO commands(tracker, seq, body, created) VALUES (?,?,?,?)",
@@ -166,16 +168,14 @@ class Store:
         self.db.commit()
 
     def ack_commands(self, name: str, n: int, rep: Report) -> int:
-        """A report n acknowledges a sent command only if it is LATER than the report the command
-        answered, has CMD_ACK and carries the command's seq and fingerprint (LT3: bytes 37, 38)."""
-        if not rep.cmd_ack:
-            return 0
+        """A report n acknowledges a sent command if it is LATER than the report the command answered and
+        carries the command's seq and fingerprint (LT3: bytes 37, 38). CMD_ACK is not needed (0.12.0)."""
         rows = self.db.execute(
             "SELECT id, seq, body, sent_for_n FROM commands WHERE tracker=? AND acked_at IS NULL "
             "AND sent_for_n IS NOT NULL", (name,)).fetchall()
         acked = 0
         for cid, seq, body, sent_for_n in rows:
-            if seq & 0xFF == rep.cmd_seq and command_fp(bytes(body)) == rep.cmd_fp and n > sent_for_n:
+            if seq & 0xFF == rep.cmd_seq and fp_same(command_fp24(bytes(body)), report_fp24(rep)) and n > sent_for_n:
                 self.db.execute("UPDATE commands SET acked_at=? WHERE id=?", (time.time(), cid))
                 acked += 1
         self.db.commit()

@@ -55,7 +55,16 @@
     <string name="slip2_out_heard">%1$s · odejde, až se znovu ozve</string>
     <string name="slip2_out_first">%1$s · odejde s prvním hlášením</string>
     <string name="slip2_sent">%1$s · odesláno %2$s, čekám na lokátor</string>
+    <string name="slip2_claimed">%1$s · most ho právě odesílá</string>
     <string name="slip2_confirmed">%1$s · potvrzeno %2$s</string>
+    <string name="slip2_ran_cancelled">%1$s · provedeno %2$s. Zrušil jsi ho, ale most ho už odeslal.</string>
+    <string name="slip2_ran_replaced">%1$s · provedeno %2$s. Nahradil jsi ho, ale most ho už odeslal.</string>
+    <string name="slip2_ran_superseded">%1$s · provedeno %2$s, po příkazu z jiného zařízení.</string>
+    <string name="slip2_requeued">%1$s · příkaz z jiného zařízení se k lokátoru dostal dřív. Posílám ten tvůj znovu.</string>
+    <string name="slip2_refused">%1$s · neprovedeno. Tento lokátor příkaz nepodporuje (%2$s).</string>
+    <string name="slip2_superseded_unknown">%1$s · není jisté, jestli se provedlo. Příkaz z jiného zařízení se k lokátoru dostal dřív a hlášení mezi tím chybí (%2$s).</string>
+    <string name="slip2_superseded">%1$s · neprovedeno. Příkaz z jiného zařízení se k lokátoru dostal dřív (%2$s).</string>
+    <string name="slip2_ran_expired">%1$s · provedeno %2$s, i když na něj aplikace už nečekala.</string>
     <string name="slip2_retry">%1$s · bez odpovědi, další pokus ~%2$s</string>
     <string name="slip2_retry_later">%1$s · zatím bez odpovědi, zkusím znovu</string>
     <!-- the list row: command and time only, "Beep · ~1:13" -->

@@ -41,6 +41,15 @@ class FakeRelays(override val publishUrls: List<String> = listOf("wss://nostr.ex
         published += event; return true
     }
     override suspend fun query(filters: List<JsonObject>): List<JsonObject> { queries++; return stored.toList() }
+    /** Deletion queries (PROTOCOL.md 4): what [deletions] holds; [eose] false is a relay that never answers. */
+    val deletions = mutableListOf<JsonObject>()
+    var eose = true
+    /** Every filter of every deletion query. */
+    val eoseQueries = mutableListOf<JsonObject>()
+    override suspend fun queryEose(filters: List<JsonObject>, maxEvents: Int): Pair<List<JsonObject>, Boolean> {
+        eoseQueries.addAll(filters)
+        return deletions.toList() to eose
+    }
     override suspend fun publishOnce(event: JsonObject, urls: List<String>): Boolean { publishedOnce += event to urls; return true }
     override fun subscribe(subId: String, filters: List<JsonObject>) { subs[subId] = filters }
     fun ofKind(k: Int) = published.filter { it["kind"]!!.jsonPrimitive.int == k }.map { NostrEvent.fromJson(it)!! }

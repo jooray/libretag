@@ -155,6 +155,8 @@
     <string name="commands">Příkazy</string>
     <string name="snack_confirmed">%1$s potvrdil příkaz %2$s</string>
     <string name="slip_cancel">Zrušit příkaz</string>
+    <string name="slip_send_again">Poslat znovu</string>
+    <string name="slip_send_again_gone">Tento příkaz už nejde poslat znovu. Vyber ho z tlačítek výše.</string>
     <string name="note_view_only">Sdílí s tebou %1$s · jen zobrazení. Příkazy jsou vypnuté.</string>
     <string name="lost_dialog_title">Zapnout režim Ztracený pro %1$s?</string>
     <string name="lost_dialog_text">Hlášení každých 10 min po dobu 24 h. Spotřebuje zhruba třetinu baterie.</string>
@@ -208,6 +210,7 @@
     <string name="home_list_order">%1$s · nejdřív alarmy, pak podle stáří</string>
     <string name="fit_all">Zobrazit všechny</string>
     <string name="fit">Zobrazit</string>
+    <string name="zoom_in">Přiblížit</string>
     <string name="hide_map">Skrýt mapu</string>
     <string name="show_map">Zobrazit mapu</string>
     <string name="all_tags">Všechny lokátory</string>
@@ -215,6 +218,7 @@
     <string name="empty_title">Ke spárování připoj lokátor k tomuto telefonu kabelem USB-C.</string>
     <string name="empty_sub">Párováním se lokátor naváže na tento telefon. Nic neprochází účtem ani serverem.</string>
     <string name="empty_scan_shared">Sdílel ti někdo lokátor? Naskenuj jeho kód</string>
+    <string name="empty_get_tag">Ještě nemáš lokátor? Podívej se, kde ho sehnat</string>
     <string name="banner_offline">Offline. Zobrazují se uložená hlášení, stáří se dál počítá.</string>
     <string name="banner_nostr">Jen Nostr. MeshCore Open není připojený, hlášení chodí přes mosty.</string>
     <string name="banner_no_repeaters">Pro odhad oblasti bez GPS stáhni mapu repeaterů.</string>

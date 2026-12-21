@@ -33,6 +33,14 @@
     <string name="notif_not_delivered_sent">Er wurde gesendet, aber der Tracker hat ihn nie bestätigt.</string>
     <!-- %1$s ist der Name des Trackers -->
     <string name="notif_not_delivered_unheard">%1$s hat sich nicht gemeldet, während der Befehl wartete.</string>
+    <string name="notif_ended_ran_title">%2$s hat %1$s doch noch ausgeführt</string>
+    <string name="notif_ended_ran_cancelled">Du hast ihn abgebrochen, aber eine Brücke hatte ihn schon gesendet, und der Tracker hat ihn ausgeführt.</string>
+    <string name="notif_ended_ran_replaced">Du hast ihn durch einen neueren Befehl ersetzt, aber eine Brücke hatte ihn schon gesendet, und der Tracker hat ihn ausgeführt.</string>
+    <string name="notif_ended_ran_superseded">Der Befehl eines anderen Geräts hatte den Tracker zuerst erreicht, aber der Tracker hat diesen später trotzdem ausgeführt.</string>
+    <string name="notif_superseded_unknown_title">%1$s für %2$s: unklar, ob ausgeführt</string>
+    <string name="notif_superseded_unknown_text">Der Befehl eines anderen Geräts hat den Tracker zuerst erreicht, und eine Meldung dazwischen fehlt, deshalb wurde dieser Befehl vielleicht ausgeführt. Sende ihn erneut, wenn du ihn noch brauchst.</string>
+    <string name="notif_superseded_text">Der Befehl eines anderen Geräts hat den Tracker zweimal zuerst erreicht. Sende ihn erneut, wenn du ihn noch brauchst.</string>
+    <string name="notif_ended_ran_expired">Die App hatte nicht mehr gewartet, aber der Tracker hat ihn ausgeführt.</string>
 
     <string name="notif_no_answers_title">%1$s wird gehört, bekommt aber die Antworten nicht</string>
 

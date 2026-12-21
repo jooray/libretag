@@ -488,6 +488,34 @@ class QuietMeshTest {
     }
 
     @Test
+    fun theOwnersDeletionOrARelayCopyOfTheAnswerCancelsTheFallback() = runTest {
+        // F5: the app saw the answer and deleted the entry, or the answer reached this bridge only through a relay
+        for (how in listOf("deletion", "relay")) {
+            val g = rig()
+            val pn = Synth.report(814); val pn1 = Synth.report(815)
+            val grp = "00112233aabbccee"
+            val n = g.nowS()
+            val e = cmdEntry(n, listOf(Lt2.tag(pn)), "flood", pcN(1), grp)
+            g.b.onRelayEvent(e.toJson())
+            g.b.onRelayEvent(cmdEntry(n, listOf(Lt2.tag(pn1)), "flood", pcN(2), grp).toJson())
+            advanceTimeBy(1000)
+            g.b.hear(pn, hops2)
+            advanceTimeBy(1_500 + 3_000)
+            assertEquals(1, g.first().size)
+            if (how == "deletion") {
+                g.b.onRelayEvent(NostrEvent.sign(Synth.skOf(Lt2.tag(pn))!!, g.nowS(), Lt2.KIND_DELETION,
+                    listOf(listOf("e", e.id), listOf("k", "4244")), "").toJson())
+            } else {
+                g.b.onRelayEvent(NostrEvent.sign(testKey(77), g.nowS(), Lt2.KIND_REPORT, listOf(listOf("y", Lt2.tag(pn1))),
+                    Base64.getEncoder().encodeToString(pn1)).toJson(), "wss://other")
+            }
+            advanceUntilIdle()
+            assertEquals("$how: no fallback", 0, g.fallbacks().size)
+            assertEquals(1L, g.counter("lt_fallback_cancelled"))
+        }
+    }
+
+    @Test
     fun anAnswerInTimeCancelsTheFallbackAndClosesTheGroup() = runTest {
         // the answer comes back along the path: DIRECT with an empty path, any hop count
         for (answer in listOf(direct, hops3)) {

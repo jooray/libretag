@@ -17,6 +17,8 @@ export const IDLE_CHOICES_MIN = [15, 30, 60, 120, 180, 360];
 export const GAP_MIN_MS = 2 * 3600_000;
 /** Listening at a check, seconds (firmware 0.7.3 default; 60 in 0.7.2, 20 before). */
 export const CHECK_S_DEFAULT = 30;
+/** A bridge's claim shows "a bridge is sending it" this long; then the slip waits again (PROTOCOL.md 4.1). */
+export const CLAIM_SHOW_MS = 3 * 60_000;
 
 /** The report interval the tag announces in IDLE (next_in of a normal report), snapped to the app's choices. */
 export function inferIntervalMin(positions) {
@@ -187,8 +189,9 @@ export function silentAt(tag, now) {
   const periodMs = reportPeriodMin(tag) * 60_000;
   const ack = tag.lastAck;
   const acked = ack && ack.n === p.n && ack.live !== false;
-  if (p.j === J_ROUTED) return base + (intervalMinOf(tag) ?? 60) * 60_000;
-  if (p.j === J_NEAR || acked) {
+  // the tag's own link bits (LT3 `link`, the state it sent this report in) decide, as on Android (F15)
+  if (p.j === J_ROUTED || (!acked && p.link === 'ROUTED')) return base + (intervalMinOf(tag) ?? 60) * 60_000;
+  if (p.j === J_NEAR || acked || p.link === 'NEAR') {
     // not ACKed by this browser: the hold the tag says it has left (hold_left_q, 15 min units)
     if (!acked && p.holdLeftQ != null) return Math.max(base, (p.approxUntil ?? p.receivedAt) + p.holdLeftQ * 900_000 + periodMs + SILENT_MARGIN_MS);
     if (!ack) return base;
@@ -425,6 +428,10 @@ export function slip(tag, s, now = Date.now()) {
       : p.kind === 'INTERVAL' && p.wakeMin ? t('cmd.interval_to', { every: every(p.wakeMin * (p.every ?? 1) * 60) }) : cmdName(p.kind);
     if (p.notConfirmed) return { state: 'fail', text: t('slip.failed', { c }) };
     if (p.sentAt) return { state: 'sent', text: t('slip.sent', { c, t: at(p.sentAt, now) }) };
+    // a bridge claimed it (PROTOCOL.md 4.1): about to send; "sent" waits for its "command sent" note
+    if (p.claimedAt && now - p.claimedAt < CLAIM_SHOW_MS) return { state: 'wait', text: t('slip.claimed', { c }) };
+    // another device's command reached the tag first: this one goes out once more (PROTOCOL.md 3)
+    if (p.requeued) return { state: 'wait', text: t('slip.requeued', { c }) };
     if (s.kind === 'SILENT') return { state: 'wait', text: t('slip.waiting_silent', { c, name: tag.name }) };
     if (s.nextCheckAt) return { state: 'wait', text: t('slip.waiting_check', { c, t: clock(s.nextCheckAt, now) }) };
     // 2.6: no grid the browser is sure of: no time; entries still go out on the grids it has
@@ -432,9 +439,29 @@ export function slip(tag, s, now = Date.now()) {
     if (s.nextAt) return { state: 'wait', text: t('slip.waiting', { c, t: clock(nextChance(tag, s.nextAt, now), now) }) };
     return { state: 'wait', text: t('slip.waiting_first', { c }) };
   }
+  // the newest of: a confirmed command, an ended one the tag carried out anyway, an expired one
   const l = tag.lastCommand;
-  if (l && now - l.confirmedAt <= 6 * 3600_000) return { state: 'done', text: t('slip.confirmed', { c: cmdName(l.kind), t: at(l.confirmedAt, now) }) };
-  return null;
+  const ran = tag.endedRan;
+  const exp = tag.lastExpired;
+  const shown = [l && { at: l.confirmedAt, s: () => ({ state: 'done', text: t('slip.confirmed', { c: cmdName(l.kind), t: at(l.confirmedAt, now) }) }) },
+    ran && { at: ran.at, s: () => ({ state: 'done', text: endedRanText(ran, now) }) },
+    exp && { at: exp.at, s: () => ({ state: 'fail', text: ['superseded', 'superseded_unknown', 'refused'].includes(exp.why)
+      ? t('slip.' + exp.why, { c: cmdName(exp.kind), t: at(exp.at, now) }) : t('slip.expired', { c: cmdName(exp.kind) }) }) }]
+    .filter((x) => x && now - x.at <= 6 * 3600_000).sort((a, b) => b.at - a.at)[0];
+  return shown ? shown.s() : null;
+}
+
+/** "Lost · carried out at 12:34 after all …": an ended command (cancelled, replaced, expired) the tag ran anyway. */
+export function endedRanText(ran, now = Date.now()) {
+  const why = ['cancelled', 'replaced', 'expired', 'superseded'].includes(ran.why) ? ran.why : 'cancelled';
+  return t('slip.ran_' + why, { c: cmdName(ran.kind), t: at(ran.at, now) });
+}
+
+/** While a newer command waits, the line about an ended one that ran anyway (the slip shows the new one). */
+export function endedRanNote(tag, now = Date.now()) {
+  const ran = tag.endedRan;
+  if (!tag.pending || !ran || now - ran.at > 6 * 3600_000) return null;
+  return endedRanText(ran, now);
 }
 
 export function quietTimes(s, now = Date.now()) {

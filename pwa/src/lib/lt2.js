@@ -109,6 +109,8 @@ export const commandTag = (cmdE, n, k = 0) => hm(cmdE, ascii('LT3-cx'), ck(n, k)
 const reportKd = (viewE, n, j) => hm(viewE, ascii('LT3-r'), u32(n), Uint8Array.of(j));
 /** cmd_fp = SHA-256("LT3-cfp" || pt17)[0]: with cmd_seq the 16-bit identity a report confirms (byte 38) */
 export const commandFp = (pt) => sha256(concatBytes(ascii('LT3-cfp'), pt))[0];
+/** 0.12.0: SHA-256("LT3-cfp" || pt) bytes 0, 1, 2 as h0 | h1 << 8 | h2 << 16; a report carries them in bytes 38, 44, 45. */
+export const commandFp24 = (pt) => { const h = sha256(concatBytes(ascii('LT3-cfp'), pt)); return h[0] | (h[1] << 8) | (h[2] << 16); };
 
 /** sched_cfg (bytes 35..36): bits 0..10 interval_min, bits 11..15 report_every */
 export const schedCfgDecode = (v) => [v & 0x07ff, (v >> 11) & 0x1f];
@@ -220,7 +222,7 @@ export function decodeReport(pt) {
     mode: MODE_NAMES[mode] ?? 'IDLE',
     cmdAck: !!(flags & F_CMD_ACK),
     cmdSeq: pt[37],
-    cmdFp: pt[38],
+    cmdFp: pt[38] | (pt[44] << 8) | (pt[45] << 16), // bytes 44, 45: 0.12.0 (0 from 0.11.x: byte 38 only, fpSame)
     lowBatt: !!(flags & F_LOW_BATT),
     nbTotal: counts & 15,
     nbDiscover: !!(flags & F_NB_DISCOVER),
@@ -243,6 +245,8 @@ export function decodeReport(pt) {
     // the tag's current hold (units of 3 h) and ack_patience (0 unknown)
     holdCfg: pt[43] & 0x0f,
     ackPatience: (pt[43] >> 4) & 3,
+    // 0.12.0: the command in cmdSeq/cmdFp was taken but not run (the tag does not know its opcode)
+    cmdRefused: !!(pt[43] & 0x40),
     nextInS: nextInDecode(pt[31]),
     energyMah: energyDecode(pt[32]),
     bleDevices: bleLayout ? pt[28] : null,

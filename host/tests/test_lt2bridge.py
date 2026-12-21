@@ -47,6 +47,11 @@ class Pool:
     async def subscribe(self, sid, filters):
         self.subs[sid] = filters
 
+    async def query_eose(self, filters, timeout=6.0):
+        """Deletion queries (PROTOCOL.md 4): the relays answer at once with what deletions they hold."""
+        self.queries = getattr(self, "queries", []) + [filters]
+        return list(getattr(self, "deletions", [])), True
+
 
 # ---------------------------------------------------------------- signed mailbox helpers (PROTOCOL.md 4.2)
 
@@ -93,6 +98,7 @@ def make(radio=None, now=T0, ledger=None, key=None, auto_anchor=True, **lt):
     cfg.libretag.timed_retry_s = 0.01
     cfg.watchdog.rx_silence_s = 0  # radio health has its own tests (test_quietmesh_bridge.py)
     cfg.libretag.claim_wait_s = 0.02
+    cfg.libretag.cmd_takeover_s = 0.05
     cfg.libretag.anchor_lead_s = 0
     for a, v in lt.items():
         setattr(cfg.libretag, a, v)
@@ -410,8 +416,9 @@ def test_claim_election_fewest_hops_then_lowest_hash(monkeypatch):
     higher = next(k(i) for i in range(200, 2000) if lt2svc.claim_score(secp.pubkey(k(i)).hex(), x) > mine)
 
     async def scenario(rival, peers=True):
-        # since 2026-11-18 only claims from known bridges count (PROTOCOL.md 4.1): the rivals are peers
-        br = make(peers=[secp.pubkey(lower).hex(), secp.pubkey(higher).hex()] if peers else [])
+        # since 2026-11-18 only claims from known bridges count (PROTOCOL.md 4.1): the rivals are peers.
+        # Election only: the runner-up's takeover has its own test (late_max_s -1 turns it off)
+        br = make(peers=[secp.pubkey(lower).hex(), secp.pubkey(higher).hex()] if peers else [], late_max_s=-1)
         await br.start()
         await br.on_relay_event(mailbox_event(pc, [x]).to_dict(), "wss://a")
         if rival:
@@ -435,6 +442,191 @@ def test_claim_election_fewest_hops_then_lowest_hash(monkeypatch):
     assert len(run(scenario(claim(lower, x, 0, created_at=T0 - 300))).radio.sent) == 1  # stale claim ignored
     jam = run(scenario(claim(lower, x, 0), peers=False))  # an unknown key with hops 0 no longer wins
     assert len(jam.radio.sent) == 1 and jam.stats.c["lt_claim_ignored"] == 1
+
+
+def _cmd_round(rival_hops, note=False, third=False, note_sk=None):
+    """This bridge hears report 75 over 1 hop; a peer claims with `rival_hops` (0: it wins). With `note` the
+    winner's "command sent" note arrives during the takeover wait; with `third` a second peer also beats us."""
+    p, pc = report(75), command(75)
+    x = p[:4]
+    a, b = k(310), k(311)
+
+    async def go():
+        br = make(peers=[secp.pubkey(a).hex(), secp.pubkey(b).hex()], cmd_takeover_s=0.2, key=k(320))
+        await br.start()
+        ev = mailbox_event(pc, [x], extra=[["g", "00112233445566aa"]])
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        await br.on_relay_event(claim(a, x, rival_hops).to_dict(), "wss://b")
+        if third:
+            await br.on_relay_event(claim(b, x, 0).to_dict(), "wss://b")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 1))
+        await asyncio.sleep(0.08)
+        if note:
+            n = sign_event(note_sk or a, int(br.clock_ref["t"]), lt2.NOSTR_CLAIM_KIND,
+                           [["y", x.hex()], ["cmd", "1"], ["e", ev.id], ["g", "00112233445566aa"]], "")
+            await br.on_relay_event(n.to_dict(), "wss://b")
+        await br.drain()
+        await br.stop()
+        return br, ev
+
+    return run(go())
+
+
+def test_command_sent_note_after_the_radio_took_the_frame():
+    """F8 (PROTOCOL.md 4.1): the winner publishes ["y", x], ["cmd", "1"], ["e", entry], ["g", g]."""
+    br, ev = _cmd_round(3)
+    assert len([d for d in br.radio.sent if d.data_type == 0xFF4C]) == 1
+    notes = [e for e in br.pool.published if e["kind"] == lt2.NOSTR_CLAIM_KIND and ["cmd", "1"] in e["tags"]]
+    assert len(notes) == 1
+    assert notes[0]["tags"] == [["y", report(75)[:4].hex()], ["cmd", "1"], ["e", ev.id], ["g", "00112233445566aa"]]
+
+
+def test_runner_up_takes_over_without_the_winners_note():
+    """The winner's radio refused (no note): the runner-up sends cmd_takeover_s after the round."""
+    br, _ = _cmd_round(0)
+    assert len([d for d in br.radio.sent if d.data_type == 0xFF4C]) == 1 and br.stats.c["lt_cmd_takeover"] == 1
+
+
+def test_runner_up_stays_silent_on_the_note_and_takes_the_ref():
+    br, _ = _cmd_round(0, note=True)
+    assert br.radio.sent == [] and br.stats.c["lt_cmd_lost_claim"] == 1
+    assert report(75)[:4].hex() in br.lt2.cmd_refs["00112233445566aa"]  # the answer wait of n + 1 knows it
+    assert br.ledger.answered(f"{report(75)[:4].hex()}:{secp.pubkey(owner_sk(report(75)[:4])).hex()}")
+
+
+def test_third_place_never_takes_over():
+    br, _ = _cmd_round(0, third=True)
+    assert br.radio.sent == [] and br.stats.c["lt_cmd_takeover"] == 0
+
+
+def test_note_from_an_unknown_key_does_not_silence_the_runner_up():
+    br, _ = _cmd_round(0, note=True, note_sk=k(312))  # a note from a key that is no known bridge
+    assert br.stats.c["lt_cmd_takeover"] == 1
+
+
+def _retry_round(note_at=None):
+    """The group went out for report 76 already (another bridge's note); report 77 is heard: its entry is the
+    retry, and a peer wins the round. The winner sits in its answer wait (0.6 s here), so the runner-up must not
+    take over cmd_takeover_s after the round. With `note_at` (real seconds after the hearing) the winner's note
+    comes after its wait."""
+    p0, p, pc0, pc = report(76), report(77), command(76), command(77)
+    x0, x = p0[:4], p[:4]
+    a, g = k(330), "00112233445566bb"
+
+    async def go():
+        br = make(peers=[secp.pubkey(a).hex()], cmd_takeover_s=0.1, answer_wait_s=0.6, key=k(331))
+        await br.start()
+        ev0 = mailbox_event(pc0, [x0], extra=[["g", g]])
+        ev = mailbox_event(pc, [x], extra=[["g", g]])
+        await br.on_relay_event(ev0.to_dict(), "wss://a")
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        n0 = sign_event(a, int(br.clock_ref["t"]), lt2.NOSTR_CLAIM_KIND,
+                        [["y", x0.hex()], ["cmd", "1"], ["e", ev0.id], ["g", g]], "")
+        await br.on_relay_event(n0.to_dict(), "wss://b")  # the group's Pc went on air for 76 (F10)
+        await br.on_relay_event(claim(a, x, 0).to_dict(), "wss://b")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 1))
+        seen = []
+        if note_at is not None:
+            await asyncio.sleep(note_at)
+            seen = [d for d in br.radio.sent if d.data_type == 0xFF4C]
+            n = sign_event(a, int(br.clock_ref["t"]), lt2.NOSTR_CLAIM_KIND,
+                           [["y", x.hex()], ["cmd", "1"], ["e", ev.id], ["g", g]], "")
+            await br.on_relay_event(n.to_dict(), "wss://b")
+        await br.drain()
+        await br.stop()
+        return br, seen
+
+    return run(go())
+
+
+def test_no_takeover_while_the_winner_is_in_its_answer_wait():
+    """PROTOCOL.md 4.3: a known send of the group means the winner may wait answer_wait_s; the runner-up's
+    takeover waits until cmd_takeover_s after that. The winner's note then keeps it silent."""
+    br, seen = _retry_round(note_at=0.4)
+    assert seen == [] and br.radio.sent == [] and br.stats.c["lt_cmd_takeover_waits"] == 1
+    assert br.stats.c["lt_cmd_takeover"] == 0
+
+
+def test_takeover_after_the_answer_wait_without_a_note():
+    br, _ = _retry_round()
+    assert len([d for d in br.radio.sent if d.data_type == 0xFF4C]) == 1
+    assert br.stats.c["lt_cmd_takeover_waits"] == 1 and br.stats.c["lt_cmd_takeover"] == 1
+
+
+@pytest.mark.parametrize("before_entry", [True, False])
+def test_an_entry_another_bridge_already_sent_is_not_sent_again(before_entry):
+    """A late entry at a second bridge: the first bridge's "command sent" note came before this bridge's round,
+    or even before the entry reached it. The note counts: nothing goes out, the report is answered for the key
+    and the group knows the send (F10)."""
+    p, pc = report(78), command(78)
+    x = p[:4]
+    a, g = k(332), "00112233445566cc"
+
+    async def go():
+        br = make(peers=[secp.pubkey(a).hex()], key=k(333))
+        await br.start()
+        ev = mailbox_event(pc, [x], extra=[["g", g]])
+        note = sign_event(a, int(br.clock_ref["t"]), lt2.NOSTR_CLAIM_KIND,
+                          [["y", x.hex()], ["cmd", "1"], ["e", ev.id], ["g", g]], "")
+        if not before_entry:
+            await br.on_relay_event(ev.to_dict(), "wss://a")
+            await br.on_relay_event(note.to_dict(), "wss://b")
+            await br.on_datagram(heard(p, 1))
+        else:
+            await br.on_relay_event(note.to_dict(), "wss://b")
+            await br.on_datagram(heard(p, 1))
+            await br.on_relay_event(ev.to_dict(), "wss://a")  # a late entry (PROTOCOL.md 4.2)
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [d for d in br.radio.sent if d.data_type == 0xFF4C] == []
+    assert br.ledger.answered(f"{x.hex()}:{secp.pubkey(owner_sk(x)).hex()}")
+    assert x.hex() in br.lt2.cmd_refs[g]
+
+
+class RefuseOnce(MemoryDirectRadio):
+    def __init__(self):
+        super().__init__()
+        self.refused = 0
+
+    def send_direct(self, *a, **kw):
+        if not self.refused:
+            self.refused += 1
+            raise RadioError("busy")
+        return super().send_direct(*a, **kw)
+
+    def send(self, *a, **kw):
+        if not self.refused:
+            self.refused += 1
+            raise RadioError("busy")
+        return super().send(*a, **kw)
+
+
+def test_refused_send_leaves_the_report_open_for_its_next_copy():
+    """F9: the report counts as answered only after the frame went out: the radio refuses on copy 0, copy 10 of
+    the same report (the tag still listens) gets the command."""
+    p0, p10, pc = report(76, 0), report(76, 10), command(76)
+
+    async def go():
+        br = make(radio=RefuseOnce(), claim=False)
+        await br.start()
+        await br.on_relay_event(mailbox_event(pc, [p0[:4], p10[:4]]).to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p0, 0))
+        await br.drain()
+        assert br.radio.sent == []
+        br.clock_ref["t"] += 8
+        await br.on_datagram(heard(p10, 0))
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [d.payload for d in br.radio.sent] == [pc]
 
 
 def test_two_bridges_over_shared_relay_one_transmits():
@@ -1020,6 +1212,118 @@ def test_cancel_after_transmission_only_logged_and_other_kinds_ignored():
     assert [d.payload for d in br.radio.sent] == [pc]
     assert br.stats.c["lt_mailbox_cancel_too_late"] == 1 and br.stats.c["lt_mailbox_cancelled"] == 0
     assert br.ledger.mailbox_sent(ev.id)
+
+
+class CheckPool(Pool):
+    """A pool whose 48 h deletion load at start does not complete (one relay timed out), so every entry is
+    checked on its own before it goes out. `per_event` answers the per-event query: (deletions, eose)."""
+
+    def __init__(self, per_event=((), True), load_ok=False):
+        super().__init__()
+        self.per_event, self.load_ok, self.queries = per_event, load_ok, []
+
+    async def query_eose(self, filters, timeout=6.0):
+        self.queries.append(filters)
+        if "#e" in filters[0]:
+            evs, ok = self.per_event
+            return [e.to_dict() for e in evs], ok
+        return [], self.load_ok
+
+
+def make_check(pool, **kw):
+    br = make(**kw)
+    br.pool = pool
+    return br
+
+
+@pytest.mark.parametrize("per_event, sent", [("none", True), ("deleted", False), ("no_eose", False)])
+def test_after_start_an_entry_goes_out_only_after_its_deletions_were_checked(per_event, sent):
+    """PROTOCOL.md 4, Cancelling: a deletion made while the bridge was down is found by the per-event query before
+    the send; without EOSE from the relays nothing goes out."""
+    p, pc = report(450), command(450)
+    ev = mailbox_event(pc, [p[:4]], sk=owner_sk(p[:4]))
+    d = deletion(owner_sk(p[:4]), [ev.id])
+    pool = CheckPool({"none": ((), True), "deleted": ((d,), True), "no_eose": ((), False)}[per_event])
+
+    async def go():
+        br = make_check(pool)
+        await br.start()
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 0))
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert ([d.payload for d in br.radio.sent] == [pc]) is sent
+    assert any(f[0].get("#e") == [ev.id] and f[0]["kinds"] == [5] for f in pool.queries)
+
+
+def test_with_the_48h_of_deletions_read_no_per_event_query():
+    p, pc = report(451), command(451)
+    ev = mailbox_event(pc, [p[:4]], sk=owner_sk(p[:4]))
+    pool = CheckPool(load_ok=True)
+
+    async def go():
+        br = make_check(pool)
+        await br.start()
+        await asyncio.sleep(0.01)  # the start load finishes
+        await br.on_relay_event(ev.to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 0))
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go())
+    assert [d.payload for d in br.radio.sent] == [pc]
+    assert not any("#e" in f[0] for f in pool.queries)
+
+
+def test_deletion_memory_overflow_turns_the_per_event_check_on():
+    """A flood of deletions pushes real ones out of the bounded memory: from then on each entry is checked."""
+    p = report(452)
+    ev2 = mailbox_event(command(452, 2), [p[:4]], sk=owner_sk(p[:4]), created_at=T0 - 50)
+    pool2 = CheckPool(per_event=((deletion(owner_sk(p[:4]), [ev2.id]),), True), load_ok=True)
+
+    async def go2():
+        br = make_check(pool2, mailbox_cap=3)
+        await br.start()
+        await asyncio.sleep(0.01)
+        await br.on_relay_event(ev2.to_dict(), "wss://a")
+        for i in range(5):  # junk deletions of events nobody holds, signed by anyone
+            await br.on_relay_event(deletion(k(500 + i), [f"{i:064x}"]).to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 0))
+        await br.drain()
+        await br.stop()
+        return br
+
+    br = run(go2())
+    assert br.lt2.del_overflow and br.radio.sent == []
+    assert br.stats.c["lt_deletions_overflow"] == 1
+
+
+def test_newest_entry_of_one_key_goes_first():
+    """F6 (PROTOCOL.md 4.2): two entries of the owner's key for one report (a lost deletion, a second phone):
+    the newest created_at goes out, not the one seen first."""
+    p = report(460)
+    old = mailbox_event(command(460, 1), [p[:4]], created_at=T0 - 200)
+    new = mailbox_event(command(460, 2), [p[:4]], created_at=T0 - 100)
+
+    async def go():
+        br = make()
+        await br.start()
+        await br.on_relay_event(old.to_dict(), "wss://a")
+        await br.on_relay_event(new.to_dict(), "wss://a")
+        br.clock_ref["t"] += 1
+        await br.on_datagram(heard(p, 0))
+        await br.drain()
+        await br.stop()
+        return br
+
+    assert [d.payload for d in run(go()).radio.sent] == [command(460, 2)]
 
 
 def test_ble_console_command_goes_out_like_any_other():
