@@ -70,6 +70,22 @@ object BundledFirmware {
         return bin to e.version
     }
 
+    /** 0.18.1: the standalone bridge image per ESP32 board, "board:sha256:version;…" like the tag's. */
+    private val bridgeEntries: List<Entry> = BuildConfig.FIRMWARE_BRIDGE_IMAGES.split(';').filter { it.isNotBlank() }
+        .mapNotNull { e -> e.split(':').takeIf { it.size == 3 }?.let { Entry(it[0], it[1], it[2]) } }
+
+    fun bridgeFor(board: String?): Boolean = board != null && bridgeEntries.any { it.board == board }
+    fun bridgeVersion(board: String?): String? = bridgeEntries.firstOrNull { it.board == board }?.version
+
+    /** The bridge image and its version, checked against the SHA-256 pinned at build time. */
+    fun loadBridge(ctx: Context, board: String): Pair<ByteArray, String> {
+        val e = bridgeEntries.firstOrNull { it.board == board } ?: throw DfuPackageException("this build carries no bridge firmware for $board")
+        val bin = ctx.assets.open("firmware/bridge-esp-$board.bin").use { it.readBytes() }
+        if (!DfuPackage.sha256Hex(bin).equals(e.sha256, ignoreCase = true))
+            throw DfuPackageException("bundled bridge firmware does not match its pinned SHA-256")
+        return bin to e.version
+    }
+
     fun load(ctx: Context, board: String): DfuPackage {
         val e = entries.firstOrNull { it.board == board } ?: throw DfuPackageException("this build carries no firmware for $board")
         val zip = ctx.assets.open(assetFor(board)).use { it.readBytes() }
@@ -150,6 +166,23 @@ object FirmwareUpdate {
     fun startForeign(ctx: Context, board: String) {
         if (active) return
         foreignBoard = board
+        bridgeMode = false
+        start(ctx, fromBootloader = false, foreign = true)
+    }
+
+    /** 0.18.1: the next ESP flow writes the bridge image, not the tag's. */
+    @Volatile var bridgeMode = false
+        private set
+
+    /**
+     * Install (or update) the standalone bridge on a Heltec on its CP2102: from other firmware, from
+     * LibreTag tag firmware or from an older bridge. Whatever the image does not reach stays; a tag's
+     * keys simply go unused.
+     */
+    fun startBridge(ctx: Context, board: String) {
+        if (active) return
+        foreignBoard = board
+        bridgeMode = true
         start(ctx, fromBootloader = false, foreign = true)
     }
 
@@ -164,6 +197,7 @@ object FirmwareUpdate {
     fun start(ctx: Context, fromBootloader: Boolean) {
         // an update of a LibreTag tag forgets an earlier pick; going on from the bootloader keeps it
         if (!fromBootloader) foreignBoard = null
+        bridgeMode = false
         start(ctx, fromBootloader, foreign = false)
     }
 
@@ -208,6 +242,7 @@ object FirmwareUpdate {
             ?: (if (!foreign) app.usb.connected?.board else null)
             ?: foreignBoard
             ?: fail(DfuFail.NO_FIRMWARE, "unknown board")
+        if (bridgeMode) return espFlow(ctx, usb, board, fresh = true, bridge = true)
         if (BundledFirmware.isEsp(board)) return espFlow(ctx, usb, board, fresh = foreign || foreignBoard != null)
         val pkg = try { withContext(Dispatchers.IO) { BundledFirmware.load(ctx, board) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
         DiagLog.i(TAG, "update to ${pkg.version} (${pkg.image.size} B, sha256 ${pkg.imageSha256.take(16)}…), from bootloader: $fromBootloader")
@@ -311,9 +346,11 @@ object FirmwareUpdate {
      * (the storage partition with the tag's keys lies far above it and stays), check its MD5, reset
      * into the new firmware and read `version`.
      */
-    private suspend fun espFlow(ctx: Context, usb: UsbManager, board: String, fresh: Boolean) {
-        val (image, version) = try { withContext(Dispatchers.IO) { BundledFirmware.loadEsp(ctx, board) } } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
-        DiagLog.i(TAG, "ESP update to $version (${image.size} B) on $board")
+    private suspend fun espFlow(ctx: Context, usb: UsbManager, board: String, fresh: Boolean, bridge: Boolean = false) {
+        val (image, version) = try {
+            withContext(Dispatchers.IO) { if (bridge) BundledFirmware.loadBridge(ctx, board) else BundledFirmware.loadEsp(ctx, board) }
+        } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
+        DiagLog.i(TAG, "ESP ${if (bridge) "bridge" else "tag"} image $version (${image.size} B) on $board")
         val tagId = if (fresh) null else app.usb.connected?.tagId
         tagId?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = System.currentTimeMillis(), dfuNotified = false) } }
         val dev = usb.deviceList.values.firstOrNull { UsbSerial.isCp210x(it) } ?: fail(DfuFail.NOT_CONNECTED)
@@ -366,6 +403,14 @@ object FirmwareUpdate {
             if ((st as? UsbState.Connected)?.tag?.version == null) delay(2000)
         }
         val tag = (st as? UsbState.Connected)?.tag ?: fail(DfuFail.NO_RETURN, (st as? UsbState.Failed)?.message)
+        if (bridge) {
+            // the bridge prints ZephCore's version, not the release's: the MD5 check above proved the image
+            if (tag.find != UsbFind.BRIDGE) fail(DfuFail.WRONG_VERSION, tag.version ?: "no bridge")
+            foreignBoard = null
+            bridgeMode = false
+            _state.value = DfuStep.Done(version, null)
+            return
+        }
         val v = tag.version ?: fail(DfuFail.WRONG_VERSION, "no version")
         if (v != version) fail(DfuFail.WRONG_VERSION, v)
         val paired = if (tagId == null && tag.tagId == null) null else tag.find == UsbFind.MINE

@@ -240,6 +240,13 @@ class AddTagActivity : AppCompatActivity() {
                     cardText(getString(R.string.wz_foreign_text))
                     addView(hbox { addView(button(getString(if (resetting) R.string.working else R.string.wz_reset), Btn.CRIT_OUTLINED) { resetDialog() }.apply { isEnabled = !resetting }) })
                 })
+                // 0.18.1: a standalone bridge, not a tag: it has its own screen
+                tag.find == UsbFind.BRIDGE -> addView(card(getString(R.string.wz_bridge_found), R.drawable.ic_wifi) {
+                    cardText(getString(R.string.wz_bridge_text))
+                    addView(hbox { addView(button(getString(R.string.wz_bridge_open), Btn.FILLED, R.drawable.ic_usb) {
+                        startActivity(Intent(this@AddTagActivity, BridgeActivity::class.java)); finish()
+                    }) })
+                })
                 else -> addView(card(getString(R.string.wz_not_tag_title), R.drawable.ic_alert, "warn") {
                     cardText(getString(R.string.wz_not_tag))
                     // an nRF board with other firmware (MeshCore, ZephCore, Meshtastic): LibreTag can go on it from here
@@ -266,6 +273,31 @@ class AddTagActivity : AppCompatActivity() {
     private fun heltecOnCable(): Boolean = getSystemService(UsbManager::class.java)?.deviceList?.values?.any { UsbSerial.isCp210x(it) } == true
 
     private fun flashForeignDialog() {
+        // 0.18.1: a Heltec makes a good bridge and a poor tag (no GPS): ask first
+        if (heltecOnCable() && BundledFirmware.bridgeFor(HELTEC_V3)) {
+            val opts = arrayOf(getString(R.string.wz_flash_as_bridge), getString(R.string.wz_flash_as_tag))
+            var pick = 0
+            MaterialAlertDialogBuilder(this).setTitle(R.string.wz_flash_as_title)
+                .setSingleChoiceItems(opts, 0) { _, i -> pick = i }
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.next) { _, _ -> if (pick == 0) flashBridgeConfirm() else flashBoardDialog() }
+                .show()
+            return
+        }
+        flashBoardDialog()
+    }
+
+    private fun flashBridgeConfirm() {
+        MaterialAlertDialogBuilder(this).setTitle(R.string.br_fw_title)
+            .setMessage(getString(R.string.wz_flash_bridge_confirm, BundledFirmware.bridgeVersion(HELTEC_V3) ?: ""))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.wz_flash_go) { _, _ ->
+                FirmwareUpdate.startBridge(this, HELTEC_V3)
+                startActivity(Intent(this, FirmwareUpdateActivity::class.java))
+            }.show()
+    }
+
+    private fun flashBoardDialog() {
         val boards = (if (heltecOnCable()) listOf("heltec_wifi_lora32_v3") else listOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1))
             .filter { BundledFirmware.availableFor(it) }
         if (boards.isEmpty()) return
@@ -578,6 +610,7 @@ class AddTagActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); zoneEditor?.map?.onResume() }
 
     companion object {
+        private const val HELTEC_V3 = "heltec_wifi_lora32_v3"
         private const val TAG = "AddTag"
         /** a new tag reports hourly; Tag settings changes it later */
         const val INTERVAL_MIN = 60

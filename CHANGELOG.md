@@ -2,6 +2,22 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.1 (2026-12-21): set up a Heltec bridge from the app
+
+| Part | Version |
+|---|---|
+| Android app | 0.18.1 (bundles tracker firmware 0.12.0 and, new, the Heltec V3 bridge image of 0.18.0) |
+| everything else | as in 0.18.0 |
+
+- **Bridge screen.** The app recognises a standalone bridge by `LIBRETAG BRIDGE <id>` in `status` and opens a screen of its own: online state, Wi-Fi, relays up, clock, radio, regions, firmware, uptime, the bridge's npub. It reads `status` every 5 s while shown. The USB filter now also opens the app for a CP2102 (Heltec V3) and Espressif's own USB (Heltec V4.3).
+- **Wi-Fi.** `wifi scan` (the strongest entry per network), then `wifi set` with the password; the app waits up to 30 s for Wi-Fi and a relay. "Forget Wi-Fi" sends `wifi clear`. A quotation mark in the name or password is refused, because the firmware's tokens cannot carry one.
+- **Area and radio.** Country, then kraj: `radio preset` and `region set` with the kraj, its neighbouring kraje, the Slovak macro-region and the country (at most 8). Countries the firmware knows: SK, CZ, HU, AT (EU narrow), DE, PL, CH, NL. Near a border with a country on the same radio (SK and HU; AT, DE, PL, CH) the bridge can add the neighbour's scope after its own, the tag's border level (PROTOCOL.md 2.7).
+- **Relays, counters, restart:** `relay list/add/del/reset`, `stats`, `reboot`.
+- **Bridge firmware from the app.** A Heltec V3 with other firmware asks "bridge or tag"; the bridge image (`dist/libretag-bridge-<board>.bin`, pinned by SHA-256) goes over the CP2102 with the ROM loader the tag image uses. The bridge prints ZephCore's version, so the app checks the written image by MD5 and the board's `LIBRETAG BRIDGE` answer. The V4.3 (USB-JTAG) cannot be flashed from the app yet.
+- Tag paths are unchanged: the bridge check comes before the tag probe, and a tag update clears the bridge mode. No protocol or bridge change; the PWA has no USB.
+
+Release notes: `docs/release-notes/app-0.18.1.md`.
+
 ## 0.18.0 (2026-12-21): commands run in order, bridges say what they sent
 
 Update the apps before the tags. A 0.12.0 tag refuses a command number an old app picked about half of the time; new apps work with 0.11.x tags as before.

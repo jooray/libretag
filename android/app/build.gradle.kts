@@ -41,9 +41,18 @@ val firmwareVersion = File(rootDir, "../firmware/VERSION").takeIf { it.exists() 
 val espPackages: String = espImages.entries.joinToString(";") { (board, bin) ->
     "$board:" + MessageDigest.getInstance("SHA-256").digest(bin.readBytes()).joinToString("") { "%02x".format(it) } + ":" + firmwareVersion
 }
+// 0.18.1: the standalone bridge for the same boards (ZephCore nostr_bridge build), dist/libretag-bridge-<board>.bin,
+// installed from the app over the CP2102 like the tag image. Its version is the release's (VERSION_BRIDGE in dist/, else the app's).
+val bridgeBoards = listOf("heltec_wifi_lora32_v3")
+val bridgeImages: Map<String, File> = bridgeBoards.associateWith { File(dfuDir, "libretag-bridge-$it.bin") }.filterValues { it.isFile }
+val bridgeVersion: String = File(dfuDir, "VERSION_BRIDGE").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"
+val bridgePackages: String = bridgeImages.entries.joinToString(";") { (board, bin) ->
+    "$board:" + MessageDigest.getInstance("SHA-256").digest(bin.readBytes()).joinToString("") { "%02x".format(it) } + ":" + bridgeVersion
+}
 val bundleDfuFirmware = tasks.register<Sync>("bundleDfuFirmware") {
     dfuZips.forEach { (board, zip) -> from(zip) { rename { "tracker-dfu-$board.zip" } } }
     espImages.forEach { (board, bin) -> from(bin) { rename { "tracker-esp-$board.bin" } } }
+    bridgeImages.forEach { (board, bin) -> from(bin) { rename { "bridge-esp-$board.bin" } } }
     into(dfuAssetsDir.map { it.dir("firmware") })
 }
 
@@ -55,11 +64,12 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 67
-        versionName = "0.18.0"
+        versionCode = 68
+        versionName = "0.18.1"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")
+        buildConfigField("String", "FIRMWARE_BRIDGE_IMAGES", "\"$bridgePackages\"")
         buildConfigField("String", "FIRMWARE_LATEST", "\"${File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"}\"")
     }
 

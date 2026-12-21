@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flood scope names for the bridge's area picker: the regions' own names, the same in every language. -->
+<resources>
+    <string name="scope_sk_ba" translatable="false">Bratislavský kraj</string>
+    <string name="scope_sk_tt" translatable="false">Trnavský kraj</string>
+    <string name="scope_sk_tn" translatable="false">Trenčiansky kraj</string>
+    <string name="scope_sk_nr" translatable="false">Nitriansky kraj</string>
+    <string name="scope_sk_za" translatable="false">Žilinský kraj</string>
+    <string name="scope_sk_bb" translatable="false">Banskobystrický kraj</string>
+    <string name="scope_sk_po" translatable="false">Prešovský kraj</string>
+    <string name="scope_sk_ke" translatable="false">Košický kraj</string>
+    <string name="scope_cz_pha" translatable="false">Praha</string>
+    <string name="scope_cz_stc" translatable="false">Středočeský kraj</string>
+    <string name="scope_cz_jhc" translatable="false">Jihočeský kraj</string>
+    <string name="scope_cz_plz" translatable="false">Plzeňský kraj</string>
+    <string name="scope_cz_kvk" translatable="false">Karlovarský kraj</string>
+    <string name="scope_cz_ulk" translatable="false">Ústecký kraj</string>
+    <string name="scope_cz_lbk" translatable="false">Liberecký kraj</string>
+    <string name="scope_cz_hkk" translatable="false">Královéhradecký kraj</string>
+    <string name="scope_cz_pak" translatable="false">Pardubický kraj</string>
+    <string name="scope_cz_vys" translatable="false">Kraj Vysočina</string>
+    <string name="scope_cz_jmk" translatable="false">Jihomoravský kraj</string>
+    <string name="scope_cz_olk" translatable="false">Olomoucký kraj</string>
+    <string name="scope_cz_zlk" translatable="false">Zlínský kraj</string>
+    <string name="scope_cz_msk" translatable="false">Moravskoslezský kraj</string>
+</resources>

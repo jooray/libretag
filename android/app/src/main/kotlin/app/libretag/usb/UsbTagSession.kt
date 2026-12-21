@@ -34,6 +34,8 @@ enum class UsbFind {
     FOREIGN,
     /** answers, but not as a LibreTag tag (other firmware) */
     NOT_A_TAG,
+    /** a standalone LibreTag bridge (Heltec): `status` prints `LIBRETAG BRIDGE <id>` */
+    BRIDGE,
 }
 
 /** How the console is connected. */
@@ -57,6 +59,8 @@ data class UsbTag(
     val via: Via = Via.USB,
     /** 0.12: the `quiet` command's answer ("none", "zone", "owner", "parked"), null when not asked */
     val quiet: String? = null,
+    /** 0.18.1: a standalone bridge's `status` (find == BRIDGE) */
+    val bridge: BridgeStatus? = null,
 ) {
     /** the tag scans Wi-Fi: `help` lists `wzone`, or `status` prints the Wi-Fi zone line */
     val wifi: Boolean get() = wifiZones != null || "wzone" in commands || status.wifiZones != null
@@ -92,11 +96,19 @@ class UsbTagSession(private val app: LibreTagApp) {
                 val c = TrackerConsole(UsbSerial.open(usb, device))
                 console = c
                 // right after plug-in the tag may still be booting
-                var s = c.status()
+                var raw = c.command("status")
+                var s = TrackerStatus.parse(raw)
                 var tries = 0
-                while (s.idHex == null && tries++ < 5) {
+                while (s.idHex == null && BridgeStatus.parse(raw) == null && tries++ < 5) {
                     delay(800)
-                    s = c.status()
+                    raw = c.command("status")
+                    s = TrackerStatus.parse(raw)
+                }
+                // 0.18.1: a standalone bridge, not a tag: none of the tag's steps (unlock, owner, help)
+                BridgeStatus.parse(raw)?.let { b ->
+                    app.cable.setEspDownload(false)
+                    val (fw, board) = BridgeStatus.parseVersion(c.command("version"))
+                    return@runCatching UsbTag(UsbFind.BRIDGE, s, null, null, fw, board, emptySet(), device.productName, bridge = b)
                 }
                 if (s.idHex == null) {
                     // 0.12: a Heltec that does not answer may sit in the ESP32 ROM's download mode
@@ -370,6 +382,26 @@ class UsbTagSession(private val app: LibreTagApp) {
     suspend fun <T> session(block: (TrackerConsole) -> T): T? = lock.withLock {
         val c = console ?: return@withLock null
         withContext(Dispatchers.IO) { runCatching { block(c) }.onFailure { DiagLog.w(TAG, "usb: ${it.message}") }.getOrNull() }
+    }
+
+    /** A bridge on the cable: one command, its answer lines (null when no bridge or it failed). */
+    suspend fun bridgeCommand(cmd: String, maxMs: Int = 3000): List<String>? {
+        if (connected?.find != UsbFind.BRIDGE) return null
+        return session { it.command(cmd, maxMs = maxMs) }
+    }
+
+    /** A bridge's `wifi scan`: the scan takes up to 8 s and ends with `END <n>`. */
+    suspend fun bridgeScan(): List<BridgeAp>? {
+        if (connected?.find != UsbFind.BRIDGE) return null
+        return session { BridgeAp.parse(it.commandUntil("wifi scan", 12_000) { l -> l.startsWith("END") || l.startsWith("ERR") }) }
+    }
+
+    /** Read a bridge's `status` again. */
+    suspend fun refreshBridge(): BridgeStatus? {
+        if (connected?.find != UsbFind.BRIDGE) return null
+        val b = session { BridgeStatus.parse(it.command("status")) } ?: return null
+        connected?.let { _state.value = UsbState.Connected(it.copy(bridge = b)) }
+        return b
     }
 
     suspend fun refreshStatus(): TrackerStatus? {

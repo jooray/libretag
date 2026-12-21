@@ -79,6 +79,7 @@
         <activity android:name=".ui.AddTagActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".ui.ServiceActivity" android:exported="false" />
         <activity android:name=".ui.FirmwareUpdateActivity" android:exported="false" />
+        <activity android:name=".ui.BridgeActivity" android:exported="false" />
         <activity android:name=".ui.ZonesActivity" android:exported="false" />
         <activity android:name=".ui.TagSettingsActivity" android:exported="false" />
         <activity android:name=".ui.KnownDevicesActivity" android:exported="false" />

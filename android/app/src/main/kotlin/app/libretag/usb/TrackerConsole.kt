@@ -214,6 +214,18 @@ class TrackerConsole(private val port: SerialLink) : Closeable {
         return lines
     }
 
+    /**
+     * Send [cmd] and read until a line matches [done] (or [maxMs]): for answers that come slowly, like a
+     * bridge's `wifi scan` (up to 8 s, then `END <n>`). The echo is left out.
+     */
+    fun commandUntil(cmd: String, maxMs: Int, done: (String) -> Boolean): List<String> {
+        wake()
+        drain(50)
+        port.write("$cmd\r".toByteArray())
+        lastIo = System.currentTimeMillis()
+        return answer(collect(maxMs, quietMs = 200, done = done), cmd)
+    }
+
     fun status(): TrackerStatus = TrackerStatus.parse(command("status"))
 
     /** Unlock a locked console for this connection with the tracker's usb_key (PROTOCOL.md 6). */

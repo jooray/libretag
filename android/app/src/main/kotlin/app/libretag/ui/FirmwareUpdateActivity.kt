@@ -1,5 +1,7 @@
 package app.libretag.ui
 
+import android.content.Intent
+
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.lifecycle.Lifecycle
@@ -52,7 +54,11 @@ class FirmwareUpdateActivity : ScreenActivity() {
                     addView(text(R.style.TextAppearance_LibreTag_BodyMedium, getString(if (it) R.string.fw_done_paired else R.string.fw_done_unpaired),
                         if (it) R.color.ink2 else R.color.crit), lp().margins(t = dp(6)))
                 }
-                addView(button(getString(R.string.ok)) { FirmwareUpdate.reset(); finish() }, lp(WRAP, WRAP).margins(t = dp(12)))
+                // 0.18.1: a fresh bridge wants its Wi-Fi next
+                if (app.usb.connected?.find == UsbFind.BRIDGE) addView(button(getString(R.string.wz_bridge_open)) {
+                    FirmwareUpdate.reset(); startActivity(Intent(this@FirmwareUpdateActivity, BridgeActivity::class.java)); finish()
+                }, lp(WRAP, WRAP).margins(t = dp(12)))
+                else addView(button(getString(R.string.ok)) { FirmwareUpdate.reset(); finish() }, lp(WRAP, WRAP).margins(t = dp(12)))
             })
             is DfuStep.Failed -> failed(step)
             else -> running(step)
