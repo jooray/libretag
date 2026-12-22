@@ -416,10 +416,8 @@ class MainActivity : AppCompatActivity(), DetailHost {
                 val t = bodies?.tags?.getOrNull(position) ?: return
                 if (t.id != selected) {
                     selected = t.id
-                    showReps = false; repsChip?.isChecked = false
                     SupportAsk.onAction(this@MainActivity)
-                    updateDetailChrome()
-                    list?.let { renderList() }
+                    onTagSwitched()
                 }
             }
         })
@@ -640,8 +638,19 @@ class MainActivity : AppCompatActivity(), DetailHost {
             build()
         } else {
             val idx = bodies?.tags?.indexOfFirst { it.id == id } ?: -1
-            if (idx >= 0) pager?.setCurrentItem(idx, true) else build()
+            if (idx < 0) { build(); return }
+            pager?.setCurrentItem(idx, true)
+            // `selected` is already the new tag, so onPageSelected takes this for no change
+            if (was != id) onTagSwitched()
         }
+    }
+
+    /** The open detail now shows another tag: its header, map and the list's highlight follow. */
+    private fun onTagSwitched() {
+        app.detailOpenId = selected
+        showReps = false; repsChip?.isChecked = false
+        updateDetailChrome()
+        list?.let { renderList() }
     }
 
     private fun closeDetail() {

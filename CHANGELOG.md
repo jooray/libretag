@@ -2,6 +2,15 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.5 (2026-12-22): the tag you tap is the tag you see on a large screen
+
+Only the Android app (0.18.5); everything else as in 0.18.4.
+
+- **List and detail side by side** (unfolded phone, tablet): a tap in the list changed only the lower part of the detail. The header, the map and the highlighted row stayed on the previous tag until the next refresh, up to 30 seconds. `MainActivity.open` set `selected` before it moved the pager, so `onPageSelected` saw no change; both paths now call `onTagSwitched`. Swiping and the arrows were right before.
+- The PWA draws the list, header and map together from the route and needed nothing. The Python host, the bridges and the firmware have no such screen.
+
+Release notes: `docs/release-notes/app-0.18.5.md`.
+
 ## 0.18.4 (2026-12-22): you choose when a silent tag notifies you
 
 Only the Android app (0.18.4); everything else as in 0.18.3.

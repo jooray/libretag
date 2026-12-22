@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1, experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.18.4, web app 0.7.0 (`pwa/`), Android bridge 0.8.0, Python bridge 0.9.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1, experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.18.5, web app 0.7.0 (`pwa/`), Android bridge 0.8.0, Python bridge 0.9.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
