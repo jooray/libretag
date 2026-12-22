@@ -5,7 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import app.libretag.data.Status
+import app.libretag.data.SilentNotify
 import app.libretag.data.Tracker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -20,10 +20,10 @@ object SilenceAlarm {
     const val MAX_GAP_MS = 60 * 60_000L
     const val MIN_GAP_MS = 60_000L
 
-    /** When to look next: the earliest moment a tag with the silent alert on becomes silent, at most an hour away. */
+    /** When to look next: the earliest moment a tag's silence is to be notified, at most an hour away. */
     fun nextAt(trackers: List<Tracker>, now: Long): Long {
         val due = trackers.filter { it.alerts.silent && !it.silentAlerted }
-            .mapNotNull { Status.silentAt(it, now)?.plus(30_000L) }
+            .mapNotNull { SilentNotify.dueAt(it, now)?.plus(30_000L) }
             .filter { it > now }.minOrNull()
         return (due ?: (now + MAX_GAP_MS)).coerceIn(now + MIN_GAP_MS, now + MAX_GAP_MS)
     }

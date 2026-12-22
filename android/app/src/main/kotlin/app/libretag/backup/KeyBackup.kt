@@ -67,7 +67,8 @@ data class TagSettings(
 ) {
     data class Still(val after: Int, val hbH: Int)
     /** which alerts are on: tag silent (overdue), low battery, left a zone, moved while guarded */
-    data class Alerts(val silent: Boolean = true, val lowBattery: Boolean = true, val leftZone: Boolean = true, val guard: Boolean = true)
+    data class Alerts(val silent: Boolean = true, val lowBattery: Boolean = true, val leftZone: Boolean = true, val guard: Boolean = true,
+        val silentAfterH: Int = app.libretag.data.SilentNotify.DEFAULT_AFTER_H)
     data class Guard(val lat: Double, val lon: Double, val rM: Int, val since: Long?)
 }
 
@@ -235,6 +236,7 @@ object KeyBackup {
         o.put("alerts", buildJsonObject {
             put("silent", JsonPrimitive(s.alerts.silent)); put("low_battery", JsonPrimitive(s.alerts.lowBattery))
             put("left_zone", JsonPrimitive(s.alerts.leftZone)); put("guard", JsonPrimitive(s.alerts.guard))
+            put("silent_after_h", JsonPrimitive(s.alerts.silentAfterH))
         })
         o.put("guard", s.guard?.let { g ->
             buildJsonObject { put("lat", JsonPrimitive(g.lat)); put("lon", JsonPrimitive(g.lon)); put("r_m", JsonPrimitive(g.rM)); put("since", JsonPrimitive(g.since)) }
@@ -249,7 +251,8 @@ object KeyBackup {
         val still = (t["still"] as? JsonObject)?.let { o -> TagSettings.Still(o.int("after") ?: 0, o.int("hb_h") ?: 0) }
         fun JsonObject.bool(k: String) = (this[k] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
         val alerts = (t["alerts"] as? JsonObject)?.let { o ->
-            TagSettings.Alerts(o.bool("silent") ?: true, o.bool("low_battery") ?: true, o.bool("left_zone") ?: true, o.bool("guard") ?: true)
+            TagSettings.Alerts(o.bool("silent") ?: true, o.bool("low_battery") ?: true, o.bool("left_zone") ?: true, o.bool("guard") ?: true,
+                (o.int("silent_after_h") ?: app.libretag.data.SilentNotify.DEFAULT_AFTER_H).coerceIn(0, 24 * 30))
         } ?: TagSettings.Alerts()
         val guard = (t["guard"] as? JsonObject)?.let { o ->
             val lat = o.dbl("lat"); val lon = o.dbl("lon")

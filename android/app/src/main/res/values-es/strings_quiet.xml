@@ -42,7 +42,6 @@
     <string name="notif_superseded_text">El comando de otro dispositivo llegó antes al localizador, dos veces seguidas. Envíalo de nuevo si todavía lo necesitas.</string>
     <string name="notif_ended_ran_expired">La app ya había dejado de esperar, pero el localizador lo ejecutó.</string>
 
-    <string name="notif_no_answers_title">Se oye a %1$s, pero no recibe las respuestas</string>
 
     <!-- Filas y tarjetas del diagnóstico. %1$s es una hora como «18:40» o «ayer 18:40» -->
     <string name="dg_row_bridge_offline">El puente que lo oye está sin conexión desde %1$s</string>

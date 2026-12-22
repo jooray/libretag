@@ -3,7 +3,9 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Verbindung zu MeshCore Open</string>
     <string name="channel_alerts">Tracker-Warnungen</string>
-    <string name="channel_alerts_desc">Tracker meldet sich nicht, Akku schwach, Bewegung am bewachten Ort</string>
+    <string name="channel_alerts_desc">Bewegung am bewachten Ort, bewachter Tracker still, Akku schwach</string>
+    <string name="channel_silent">Stille Tracker</string>
+    <string name="channel_silent_desc">Ein Tracker hat sich länger nicht gemeldet als eingestellt. Ohne Ton.</string>
     <string name="channel_lost">Meldungen im Modus Verloren</string>
     <string name="channel_lost_desc">Jede neue Position eines Trackers im Modus Verloren</string>
     <string name="service_title">LibreTag lauscht auf deine Tracker</string>
@@ -20,8 +22,7 @@
     <string name="notif_lost_text">%1$s. %2$s</string>
     <string name="notif_silent_title">%1$s meldet sich seit %2$s nicht</string>
     <string name="notif_silent_text">Erwartet: %1$s. %2$s</string>
-    <string name="notif_preview_title">Keys meldet sich seit 3 Std. nicht</string>
-    <string name="notif_preview_text">Erwartet stündlich. So sehen die Warnungen aus.</string>
+    <string name="notif_preview_text">So sehen Warnungen aus.</string>
     <string name="dm_low_battery">LibreTag %1$s: Akku %2$s %%, bitte lade mich.</string>
     <string name="dm_welcome">Dein LibreTag-Tracker „%1$s“ ist gekoppelt. Folge diesem Konto, damit Warnungen bei schwachem Akku dich erreichen und nicht bei den Nachrichtenanfragen untergehen.</string>
     <string name="menu_welcome_dm">Willkommensnachricht erneut senden</string>

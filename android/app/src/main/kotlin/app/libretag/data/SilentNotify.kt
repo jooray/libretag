@@ -18,13 +18,31 @@ object SilentNotify {
 
     val BLIND = setOf(Diagnosis.Cause.PHONE_OFFLINE, Diagnosis.Cause.RELAYS_DOWN, Diagnosis.Cause.JUST_BACK)
 
-    /** [alerted]: the latch ([Tracker.silentAlerted]), set only when a notification was really posted. */
-    fun decide(alerted: Boolean, alertsOn: Boolean, s: TagStatus, d: Diagnosis.Result?): Out {
+    const val DEFAULT_AFTER_H = 72
+    /** the choices in Tag settings, hours; 0 = at once */
+    val AFTER_CHOICES_H = listOf(0, 12, 24, 72, 168)
+
+    /**
+     * When the phone may notify about the silence: [AlertPrefs.silentAfterH] after the last report, never before the
+     * tag counts as silent ([Status.silentAt]). A guarded tag does not wait: its silence can be a theft.
+     */
+    fun dueAt(t: Tracker, now: Long): Long? {
+        val silentAt = Status.silentAt(t, now) ?: return null
+        val p = t.last ?: return null
+        if (t.guarding) return silentAt
+        return maxOf(silentAt, (p.approxUntil ?: p.receivedAt) + t.alerts.silentAfterH.coerceAtLeast(0) * 3600_000L)
+    }
+
+    /**
+     * [alerted]: the latch ([Tracker.silentAlerted]), set only when a notification was really posted.
+     * [due]: the owner's waiting time ran out ([dueAt]); it delays only the posting, never a CANCEL.
+     */
+    fun decide(alerted: Boolean, alertsOn: Boolean, s: TagStatus, d: Diagnosis.Result?, due: Boolean = true): Out {
         if (s.kind != StatusKind.SILENT) return Out.NONE
         val level = d?.level ?: Diagnosis.Level.WARN
         return when {
             d != null && d.cause in BLIND -> if (alerted) Out.NONE else Out.HOLD
-            level == Diagnosis.Level.WARN -> if (!alerted && alertsOn) Out.POST else Out.NONE
+            level == Diagnosis.Level.WARN -> if (!alerted && alertsOn && due) Out.POST else Out.NONE
             alerted -> Out.CANCEL
             else -> Out.NONE
         }

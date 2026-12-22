@@ -29,6 +29,31 @@ class SilentNotifyTest {
         assertEquals(Out.NONE, SilentNotify.decide(false, true, silent.copy(kind = StatusKind.OK), null))
     }
 
+    @Test fun waitsAsLongAsTheOwnerSet() {
+        val unknown = d(Diagnosis.Cause.UNKNOWN)
+        assertEquals(Out.NONE, SilentNotify.decide(false, true, silent, unknown, due = false))
+        assertEquals(Out.POST, SilentNotify.decide(false, true, silent, unknown, due = true))
+        // evidence takes a posted one back whatever the waiting time
+        assertEquals(Out.CANCEL, SilentNotify.decide(true, true, silent, d(Diagnosis.Cause.WITH_YOU), due = false))
+
+        val t = Tracker(name = "Keys", keyHex = "00", intervalMin = 60,
+            positions = listOf(Position(fixTime = 0, receivedAt = now, hasFix = true, lat = 48.70, lon = 21.25, altM = 0, battery = 80,
+                mode = "IDLE", hops = null, snrDb = 0.0, n = 1, nextInS = 3600L)))
+        val silentAt = Status.silentAt(t, now)!!
+        assertTrue(silentAt < now + 12 * h)
+        assertEquals(now + 72 * h, SilentNotify.dueAt(t, now))
+        fun after(hours: Int) = t.copy(alerts = t.alerts.copy(silentAfterH = hours))
+        assertEquals(silentAt, SilentNotify.dueAt(after(0), now))
+        assertEquals(now + 12 * h, SilentNotify.dueAt(after(12), now))
+        // a guarded tag does not wait
+        val g = t.copy(guardLat = 48.70, guardLon = 21.25)
+        assertEquals(Status.silentAt(g, now), SilentNotify.dueAt(g, now))
+        // never before the tag counts as silent
+        val daily = after(12).copy(positions = t.positions.map { it.copy(nextInS = 86_400L) })
+        assertEquals(Status.silentAt(daily, now), SilentNotify.dueAt(daily, now))
+        assertNull(SilentNotify.dueAt(t.copy(positions = emptyList()), now))
+    }
+
     @Test fun restartOncePerEpisode() {
         val t = Tracker(name = "Car", keyHex = "00", bleBoots = listOf(now - 40 * 60_000L, now - 20 * 60_000L, now - 5 * 60_000L))
         val start = SilentNotify.restartNotice(t, now)!!

@@ -8,7 +8,9 @@
     <!-- notification channels -->
     <string name="channel_service">Connection to MeshCore Open</string>
     <string name="channel_alerts">Tag alerts</string>
-    <string name="channel_alerts_desc">Silent tag, low battery, moved while guarded</string>
+    <string name="channel_alerts_desc">Moved while guarded, guarded tag silent, low battery</string>
+    <string name="channel_silent">Silent tags</string>
+    <string name="channel_silent_desc">A tag hasn\'t reported for as long as you set. Makes no sound.</string>
     <string name="channel_lost">Lost mode reports</string>
     <string name="channel_lost_desc">Every new position of a tag in Lost mode</string>
     <string name="service_title">LibreTag is listening for your tags</string>
@@ -27,8 +29,7 @@
     <string name="notif_lost_text">%1$s. %2$s</string>
     <string name="notif_silent_title">%1$s has been silent for %2$s</string>
     <string name="notif_silent_text">Expected %1$s. %2$s</string>
-    <string name="notif_preview_title">Keys has been silent for 3 h</string>
-    <string name="notif_preview_text">Expected hourly. This is a preview of how alerts look.</string>
+    <string name="notif_preview_text">This is a preview of how alerts look.</string>
     <string name="dm_low_battery">LibreTag %1$s: battery %2$s %%, please charge me.</string>
     <string name="dm_welcome">Your LibreTag tag \"%1$s\" is paired. Follow this account so low-battery alerts reach you and don\'t land among message requests.</string>
     <string name="menu_welcome_dm">Send welcome message again</string>

@@ -14,6 +14,7 @@ import app.libretag.R
 import app.libretag.data.BatteryModel
 import app.libretag.data.BatterySample
 import app.libretag.data.CritBattery
+import app.libretag.data.SilentNotify
 import app.libretag.data.Status
 import app.libretag.data.StatusLines
 import app.libretag.data.Tracker
@@ -227,9 +228,12 @@ class TagSettingsActivity : ScreenActivity() {
         h3(getString(R.string.ts_tell))
         val al = t.alerts
         pad(switchRow(getString(R.string.ts_not_heard),
-            getString(R.string.ts_not_heard_sub, Format.duration(this, Status.SILENT_MARGIN_MS), Format.every(this, t.reportPeriodMin * 60)), al.silent) { on ->
+            getString(if (t.guarding) R.string.ts_not_heard_guard else R.string.ts_not_heard_sub), al.silent) { on ->
             app.store.updateTracker(t.id) { it.copy(alerts = it.alerts.copy(silent = on)) }
         })
+        if (al.silent) pad(chips((SilentNotify.AFTER_CHOICES_H + al.silentAfterH).distinct().sorted(), al.silentAfterH, { h ->
+            if (h == 0) getString(R.string.ts_silent_now) else Format.duration(this, h * 3600_000L)
+        }) { h -> app.store.updateTracker(t.id) { it.copy(alerts = it.alerts.copy(silentAfterH = h)) } })
         pad(switchRow(getString(R.string.ts_low_batt), getString(R.string.ts_low_batt_sub, Status.LOW_BATTERY_PCT, CritBattery.PCT), al.lowBattery) { on ->
             app.store.updateTracker(t.id) { it.copy(alerts = it.alerts.copy(lowBattery = on)) }
         })

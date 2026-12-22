@@ -42,7 +42,6 @@
     <string name="notif_superseded_text">Der Befehl eines anderen Geräts hat den Tracker zweimal zuerst erreicht. Sende ihn erneut, wenn du ihn noch brauchst.</string>
     <string name="notif_ended_ran_expired">Die App hatte nicht mehr gewartet, aber der Tracker hat ihn ausgeführt.</string>
 
-    <string name="notif_no_answers_title">%1$s wird gehört, bekommt aber die Antworten nicht</string>
 
     <!-- Diagnosezeilen und -karten. %1$s ist eine Uhrzeit wie „18:40“ oder „gestern 18:40“ -->
     <string name="dg_row_bridge_offline">Die Brücke, die ihn hört, ist seit %1$s offline</string>

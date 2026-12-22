@@ -349,6 +349,8 @@ data class AlertPrefs(
     val lowBattery: Boolean = true,
     val leftZone: Boolean = true,
     val guard: Boolean = true,
+    /** hours without a report before the phone notifies ([SilentNotify.dueAt]); 0 = as soon as the tag counts as silent */
+    val silentAfterH: Int = SilentNotify.DEFAULT_AFTER_H,
 )
 
 /** Someone we gave access to (we can't revoke what they already have). */
@@ -513,8 +515,6 @@ data class Tracker(
     val expiredNotified: Int? = null,
     /** commands the app ended in the last 48 h without a confirmation (newest last, at most 8) */
     val ended: List<EndedCommand> = emptyList(),
-    /** "heard but gets no answers" notice went out for this report counter */
-    val noAnswersNotified: Long? = null,
 ) {
     /** the hold the next ACK carries: 0 while guarding (every report has to arrive) */
     val holdNow: Int get() = if (guarding) 0 else holdUnits

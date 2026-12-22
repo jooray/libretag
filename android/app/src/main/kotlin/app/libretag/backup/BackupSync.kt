@@ -137,7 +137,7 @@ class BackupSync(private val app: LibreTagApp) {
             fw = t.firmware,
             zones = t.zones.map { BackupZone(it.name, it.lat, it.lon, it.radiusM, it.notifyLeave, it.notifyArrive) },
             anchors = t.knownDevices.map { BackupAnchor(it.name, it.kind) },
-            alerts = TagSettings.Alerts(t.alerts.silent, t.alerts.lowBattery, t.alerts.leftZone, t.alerts.guard),
+            alerts = TagSettings.Alerts(t.alerts.silent, t.alerts.lowBattery, t.alerts.leftZone, t.alerts.guard, t.alerts.silentAfterH),
             guard = if (t.guardLat != null && t.guardLon != null) TagSettings.Guard(t.guardLat, t.guardLon, LibreTagApp.GUARD_M.toInt(), t.guardSince) else null,
         ),
     )
@@ -167,7 +167,7 @@ class BackupSync(private val app: LibreTagApp) {
                 use = s?.use?.takeIf { it == Tracker.USE_THINGS || it == Tracker.USE_PEOPLE } ?: "",
                 firmware = s?.fw,
                 zones = s?.zones.orEmpty().map { Zone(it.name, it.lat, it.lon, it.rM, it.notifyLeave, it.notifyArrive) },
-                alerts = s?.alerts?.let { AlertPrefs(it.silent, it.lowBattery, it.leftZone, it.guard) } ?: AlertPrefs(),
+                alerts = s?.alerts?.let { AlertPrefs(it.silent, it.lowBattery, it.leftZone, it.guard, it.silentAfterH) } ?: AlertPrefs(),
                 guardLat = s?.guard?.lat, guardLon = s?.guard?.lon, guardSince = s?.guard?.since,
             ) to (bt.updated ?: now())
         }

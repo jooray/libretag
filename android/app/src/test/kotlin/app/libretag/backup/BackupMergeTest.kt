@@ -91,13 +91,17 @@ class BackupMergeTest {
         val s = KeyBackup.plaintext(pl)
         assertTrue(s, s.contains("\"updated\":1800000000,\"interval_min\":60,\"report_every\":1,\"check_s\":20,\"still\":{\"after\":3,\"hb_h\":6},\"use\":\"things\",\"fw\":\"0.7.0\"," +
             "\"zones\":[{\"name\":\"Home\",\"lat\":48.7,\"lon\":21.25,\"r_m\":150}],\"anchors\":[{\"label\":\"Car stereo\",\"kind\":\"public\"}]," +
-            "\"alerts\":{\"silent\":true,\"low_battery\":false,\"left_zone\":true,\"guard\":true},\"guard\":{\"lat\":48.71,\"lon\":21.26,\"r_m\":300,\"since\":1799990000}}"))
+            "\"alerts\":{\"silent\":true,\"low_battery\":false,\"left_zone\":true,\"guard\":true,\"silent_after_h\":72},\"guard\":{\"lat\":48.71,\"lon\":21.26,\"r_m\":300,\"since\":1799990000}}"))
         assertTrue(s, s.contains("\"still\":null,\"use\":\"things\",\"fw\":null,\"zones\":[],\"anchors\":[]"))
         assertEquals(pl, KeyBackup.parse(s))
         // 0.7.3 report_every round-trips; a backup without it means 1
         val p3 = pl.copy(tags = listOf(pl.tags[0].copy(settings = st.copy(reportEvery = 3))))
         assertEquals(3, KeyBackup.parse(KeyBackup.plaintext(p3))!!.tags[0].settings!!.reportEvery)
         assertEquals(1, KeyBackup.parse(s.replace("\"report_every\":1,", ""))!!.tags[0].settings!!.reportEvery)
+        // silent_after_h round-trips; a backup without it means 3 days
+        val p4 = pl.copy(tags = listOf(pl.tags[0].copy(settings = st.copy(alerts = st.alerts.copy(silentAfterH = 0)))))
+        assertEquals(0, KeyBackup.parse(KeyBackup.plaintext(p4))!!.tags[0].settings!!.alerts.silentAfterH)
+        assertEquals(72, KeyBackup.parse(s.replace(",\"silent_after_h\":72", ""))!!.tags[0].settings!!.alerts.silentAfterH)
         // a settings change counts as an edit
         val bk = BackupBook().track(listOf(pl.tags[0]), now)
         assertEquals(now + 5, bk.track(listOf(pl.tags[0].copy(settings = st.copy(checkS = 0))), now + 5).seen[a]!!.second)

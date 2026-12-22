@@ -3,7 +3,9 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Verbinding met MeshCore Open</string>
     <string name="channel_alerts">Trackerwaarschuwingen</string>
-    <string name="channel_alerts_desc">Tracker reageert niet, batterij bijna leeg, beweging op bewaakte plek</string>
+    <string name="channel_alerts_desc">Beweging op bewaakte plek, bewaakte tracker stil, batterij bijna leeg</string>
+    <string name="channel_silent">Stille trackers</string>
+    <string name="channel_silent_desc">Een tracker heeft zich langer niet gemeld dan je hebt ingesteld. Zonder geluid.</string>
     <string name="channel_lost">Meldingen in Verloren-modus</string>
     <string name="channel_lost_desc">Elke nieuwe positie van een tracker in Verloren-modus</string>
     <string name="service_title">LibreTag luistert naar je trackers</string>
@@ -20,8 +22,7 @@
     <string name="notif_lost_text">%1$s. %2$s</string>
     <string name="notif_silent_title">%1$s laat al %2$s niets horen</string>
     <string name="notif_silent_text">Verwacht: %1$s. %2$s</string>
-    <string name="notif_preview_title">Keys laat al 3 u niets horen</string>
-    <string name="notif_preview_text">Elk uur verwacht. Zo zien waarschuwingen eruit.</string>
+    <string name="notif_preview_text">Zo zien waarschuwingen eruit.</string>
     <string name="dm_low_battery">LibreTag %1$s: batterij %2$s %%, laad me alsjeblieft op.</string>
     <string name="dm_welcome">Je LibreTag-tracker „%1$s” is gekoppeld. Volg dit account, zodat een melding over een bijna lege batterij je bereikt en niet tussen de berichtverzoeken verdwijnt.</string>
     <string name="menu_welcome_dm">Welkomstbericht opnieuw sturen</string>

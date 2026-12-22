@@ -21,8 +21,10 @@
     <string name="ts_still_sheet_after">Goes quiet after</string>
     <string name="ts_still_sheet_life">Sign of life while quiet</string>
     <string name="ts_tell">Tell me</string>
-    <string name="ts_not_heard">Not heard when expected</string>
-    <string name="ts_not_heard_sub">%1$s after a report was due (%2$s)</string>
+    <string name="ts_not_heard">When it goes silent</string>
+    <string name="ts_not_heard_sub">Time since the last report. The app shows a late tag sooner.</string>
+    <string name="ts_not_heard_guard">At once while the tag is guarded. Otherwise, time since the last report:</string>
+    <string name="ts_silent_now">At once</string>
     <string name="ts_low_batt">Low battery</string>
     <string name="ts_low_batt_sub">Below %1$d %%, again at %2$d %%</string>
     <string name="ts_goes_out">goes out ~%1$s</string>

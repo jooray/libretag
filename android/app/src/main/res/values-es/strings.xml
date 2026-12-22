@@ -3,7 +3,9 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Conexión con MeshCore Open</string>
     <string name="channel_alerts">Alertas del localizador</string>
-    <string name="channel_alerts_desc">Localizador sin respuesta, batería baja, movimiento en un lugar vigilado</string>
+    <string name="channel_alerts_desc">Movimiento en un lugar vigilado, localizador vigilado en silencio, batería baja</string>
+    <string name="channel_silent">Localizadores en silencio</string>
+    <string name="channel_silent_desc">Un localizador no informa desde hace más tiempo del que fijaste. Sin sonido.</string>
     <string name="channel_lost">Informes del modo Perdido</string>
     <string name="channel_lost_desc">Cada posición nueva de un localizador en modo Perdido</string>
     <string name="service_title">LibreTag está escuchando a tus localizadores</string>
@@ -20,8 +22,7 @@
     <string name="notif_lost_text">%1$s. %2$s</string>
     <string name="notif_silent_title">%1$s lleva %2$s sin responder</string>
     <string name="notif_silent_text">Esperado: %1$s. %2$s</string>
-    <string name="notif_preview_title">Keys lleva 3 h sin responder</string>
-    <string name="notif_preview_text">Esperado cada hora. Así se verán las alertas.</string>
+    <string name="notif_preview_text">Así se verán las alertas.</string>
     <string name="dm_low_battery">LibreTag %1$s: batería al %2$s %%, por favor, cárgame.</string>
     <string name="dm_welcome">Tu localizador LibreTag «%1$s» está emparejado. Sigue esta cuenta para que los avisos de batería baja te lleguen y no se pierdan entre las solicitudes de mensajes.</string>
     <string name="menu_welcome_dm">Enviar de nuevo el mensaje de bienvenida</string>

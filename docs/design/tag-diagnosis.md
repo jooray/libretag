@@ -326,6 +326,11 @@ not depend on waiting.
   notifies once, after 30 min: "Car may still be in update mode".
 - `RESET_LOOP`, `RESTARTING`: notify once per episode, even when the tag still reports
   ("Car keeps restarting"). An episode ends after 6 h without a boot.
+- The orange band shows as soon as the tag counts as silent. The notification waits until
+  `AlertPrefs.silentAfterH` (0, 12, 24, 72 or 168 h, per tag, 72 by default) passed since the last
+  report (`SilentNotify.dueAt`), on its own channel without sound. Gaps of hours are ordinary on a
+  shared mesh, and people mute an app that reports each of them. A guarded tag does not wait and
+  stays on the Alerts channel. Lost and Track get no exception: a travelling tag has gaps too.
 - `silentAlerted` stays the latch. It is set only when a notification was really posted, so a held
   one is posted later. A new report clears it (as today).
 - `TagStatus.blocksSupport` stays true for `SILENT` whatever the cause.

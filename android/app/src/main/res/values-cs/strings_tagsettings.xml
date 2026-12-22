@@ -20,8 +20,10 @@
     <string name="ts_still_sheet_after">Ztichne po</string>
     <string name="ts_still_sheet_life">Známka života v tichu</string>
     <string name="ts_tell">Upozorni mě</string>
-    <string name="ts_not_heard">Neozval se, když měl</string>
-    <string name="ts_not_heard_sub">%1$s po termínu hlášení (%2$s)</string>
+    <string name="ts_not_heard">Když se odmlčí</string>
+    <string name="ts_not_heard_sub">Doba od posledního hlášení. Aplikace ukáže zpožděný lokátor dřív.</string>
+    <string name="ts_not_heard_guard">Hned, dokud je lokátor střežený. Jinak doba od posledního hlášení:</string>
+    <string name="ts_silent_now">Hned</string>
     <string name="ts_low_batt">Slabá baterie</string>
     <string name="ts_low_batt_sub">Pod %1$d %%, znovu při %2$d %%</string>
     <string name="ts_goes_out">odejde ~%1$s</string>

@@ -42,7 +42,6 @@
     <string name="notif_superseded_text">Het commando van een ander apparaat bereikte de tracker eerst, twee keer achter elkaar. Verstuur het opnieuw als je het nog nodig hebt.</string>
     <string name="notif_ended_ran_expired">De app wachtte niet meer, maar de tracker heeft het uitgevoerd.</string>
 
-    <string name="notif_no_answers_title">%1$s wordt gehoord, maar krijgt de antwoorden niet</string>
 
     <!-- Diagnoserijen en -kaarten. %1$s is een tijd zoals „18:40“ of „gisteren 18:40“ -->
     <string name="dg_row_bridge_offline">De brug die hem hoort is offline sinds %1$s</string>

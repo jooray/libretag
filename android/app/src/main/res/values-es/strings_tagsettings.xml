@@ -20,8 +20,10 @@
     <string name="ts_still_sheet_after">Pasa a reposo tras</string>
     <string name="ts_still_sheet_life">Señal de vida en reposo</string>
     <string name="ts_tell">Avísame</string>
-    <string name="ts_not_heard">Sin noticias cuando toca</string>
-    <string name="ts_not_heard_sub">%1$s tras un informe pendiente (%2$s)</string>
+    <string name="ts_not_heard">Cuando se queda en silencio</string>
+    <string name="ts_not_heard_sub">Tiempo desde el último informe. La app muestra antes que un localizador va con retraso.</string>
+    <string name="ts_not_heard_guard">Al instante mientras el localizador esté vigilado. Si no, tiempo desde el último informe:</string>
+    <string name="ts_silent_now">Al instante</string>
     <string name="ts_low_batt">Batería baja</string>
     <string name="ts_low_batt_sub">Por debajo del %1$d %%, otra vez al %2$d %%</string>
     <string name="ts_goes_out">sale ~%1$s</string>

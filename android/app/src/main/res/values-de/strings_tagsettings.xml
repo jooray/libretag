@@ -20,8 +20,10 @@
     <string name="ts_still_sheet_after">Wird ruhig nach</string>
     <string name="ts_still_sheet_life">Lebenszeichen in der Ruhe</string>
     <string name="ts_tell">Benachrichtige mich</string>
-    <string name="ts_not_heard">Nicht gehört, wenn erwartet</string>
-    <string name="ts_not_heard_sub">%1$s nach fälliger Meldung (%2$s)</string>
+    <string name="ts_not_heard">Wenn er verstummt</string>
+    <string name="ts_not_heard_sub">Zeit seit der letzten Meldung. Die App zeigt einen überfälligen Tracker früher an.</string>
+    <string name="ts_not_heard_guard">Sofort, solange der Tracker bewacht wird. Sonst die Zeit seit der letzten Meldung:</string>
+    <string name="ts_silent_now">Sofort</string>
     <string name="ts_low_batt">Akku schwach</string>
     <string name="ts_low_batt_sub">Unter %1$d %%, wieder bei %2$d %%</string>
     <string name="ts_goes_out">geht raus ~%1$s</string>

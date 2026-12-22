@@ -20,8 +20,10 @@
     <string name="ts_still_sheet_after">Stíchne po</string>
     <string name="ts_still_sheet_life">Znamenie života v tichu</string>
     <string name="ts_tell">Upozorni ma</string>
-    <string name="ts_not_heard">Neozval sa, keď mal</string>
-    <string name="ts_not_heard_sub">%1$s po termíne hlásenia (%2$s)</string>
+    <string name="ts_not_heard">Keď sa odmlčí</string>
+    <string name="ts_not_heard_sub">Čas od posledného hlásenia. Aplikácia ukáže meškajúci lokátor skôr.</string>
+    <string name="ts_not_heard_guard">Hneď, kým je lokátor strážený. Inak čas od posledného hlásenia:</string>
+    <string name="ts_silent_now">Hneď</string>
     <string name="ts_low_batt">Slabá batéria</string>
     <string name="ts_low_batt_sub">Pod %1$d %%, znova pri %2$d %%</string>
     <string name="ts_goes_out">odíde ~%1$s</string>

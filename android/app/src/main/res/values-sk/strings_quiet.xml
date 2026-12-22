@@ -42,7 +42,6 @@
     <string name="notif_superseded_text">Príkaz z iného zariadenia sa k lokátoru dostal skôr, dvakrát po sebe. Pošli ho znova, ak ho ešte potrebuješ.</string>
     <string name="notif_ended_ran_expired">Aplikácia naň už nečakala, ale lokátor ho vykonal.</string>
 
-    <string name="notif_no_answers_title">%1$s je počuť, ale nedostáva odpovede</string>
 
     <!-- Riadky a karty diagnostiky. %1$s je čas, napríklad „18:40“ alebo „včera 18:40“ -->
     <string name="dg_row_bridge_offline">Most, ktorý ho počuje, je offline od %1$s</string>

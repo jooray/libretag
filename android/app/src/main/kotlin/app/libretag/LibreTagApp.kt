@@ -406,6 +406,12 @@ class LibreTagApp : Application() {
                 description = getString(R.string.channel_alerts_desc)
             }
         )
+        // its own channel: muting "silent" must not mute the guard alarm
+        nm.createNotificationChannel(
+            NotificationChannel(CH_SILENT, getString(R.string.channel_silent), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.channel_silent_desc)
+            }
+        )
         nm.createNotificationChannel(
             NotificationChannel(CH_LOST, getString(R.string.channel_lost), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = getString(R.string.channel_lost_desc)
@@ -2798,12 +2804,6 @@ class LibreTagApp : Application() {
             if (overdue) maybeAskAhead(t, now)
             // 0.14.0 (R13): before "silent", is the bridge that heard it offline?
             if (overdue || Status.of(t, now).missed > 0) maybeCheckBridges(t, now)
-            // "<Tag> is heard but does not get the answers": once per report counter
-            if (app.libretag.data.QuietPlan.noAnswers(t) && t.noAnswersNotified != t.lastN && t.alerts.silent) {
-                store.updateTracker(t.id) { it.copy(noAnswersNotified = t.lastN) }
-                notify(t.id, KIND_NO_ANSWERS, getString(R.string.notif_no_answers_title, t.name), getString(R.string.dg_find_no_answers), alarm = false)
-                DiagLog.ev("notify", "tag" to t.id, "kind" to "no_answers", "value" to t.lastN)
-            }
             // "Car keeps restarting": once per episode, also while it reports
             app.libretag.data.SilentNotify.restartNotice(t, now)?.let { start ->
                 store.updateTracker(t.id) { it.copy(restartNotified = start) }
@@ -2814,7 +2814,8 @@ class LibreTagApp : Application() {
                 if (t.alerts.silent) notify(t.id, KIND_SILENT, getString(R.string.notif_update_title, t.name), getString(R.string.notif_update_text))
             }
             val last = t.last ?: continue
-            when (app.libretag.data.SilentNotify.decide(t.silentAlerted, t.alerts.silent, s, d)) {
+            when (app.libretag.data.SilentNotify.decide(t.silentAlerted, t.alerts.silent, s, d,
+                due = app.libretag.data.SilentNotify.dueAt(t, now)?.let { now >= it } == true)) {
                 app.libretag.data.SilentNotify.Out.POST -> {
                     store.updateTracker(t.id) { it.copy(silentAlerted = true) }
                     val title = getString(R.string.notif_silent_title, t.name, Format.duration(this, s.silentForMs))
@@ -2831,7 +2832,8 @@ class LibreTagApp : Application() {
                         } else rawCause
                         getString(R.string.notif_silent_cause, cause, ps)
                     }
-                    notify(t.id, KIND_SILENT, title, text)
+                    // silence is ordinary, so it makes no sound; a guarded tag's silence is an alert
+                    notify(t.id, KIND_SILENT, title, text, channel = if (t.guarding) CH_ALERT else CH_SILENT, alarm = t.guarding)
                 }
                 app.libretag.data.SilentNotify.Out.CANCEL -> {
                     store.updateTracker(t.id) { it.copy(silentAlerted = false) }
@@ -2934,7 +2936,7 @@ class LibreTagApp : Application() {
 
     /** Notification preview from Settings (sample text, no real tag). */
     fun previewNotification() {
-        notify("preview", KIND_SILENT, getString(R.string.notif_preview_title), getString(R.string.notif_preview_text))
+        notify("preview", KIND_BATT, getString(R.string.notif_battery_title, "Keys"), getString(R.string.notif_preview_text))
     }
 
     // ---------------------------------------------------------------- tags
@@ -2970,6 +2972,8 @@ class LibreTagApp : Application() {
         /** a replacement for a tag on 0.11.x waits this long at most for the old command's deletions (PROTOCOL.md 3) */
         const val OLD_TAG_DELETION_WAIT_MS = 15_000L
         const val CH_ALERT = "alerts"
+        /** a tag not heard for [app.libretag.data.AlertPrefs.silentAfterH]: no sound */
+        const val CH_SILENT = "silent"
         const val CH_LOST = "lost"
         /** 0.9: a tag left or arrived at a place (per-place choice, Tracker.notifies) */
         const val CH_PLACES = "places"
@@ -2984,10 +2988,9 @@ class LibreTagApp : Application() {
         const val KIND_BLIND = 7
         /** 0.13.1: the tag answered the wake advert, tap to connect */
         const val KIND_BLE_WAKE = 8
-        /** 0.14.0: Lost or Track ended; a command did not reach the tag; heard but no answers */
+        /** 0.14.0: Lost or Track ended; a command did not reach the tag */
         const val KIND_MODE_END = 9
         const val KIND_NOT_DELIVERED = 10
-        const val KIND_NO_ANSWERS = 11
         /** the tracker raises LOW_BATT itself; this is the app's own threshold for older reports */
         const val LOW_BATT_PCT = 20
         /** the first firmware that seals LT3 reports (PROTOCOL.md 2) */

@@ -2,6 +2,17 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.18.4 (2026-12-22): you choose when a silent tag notifies you
+
+Only the Android app (0.18.4); everything else as in 0.18.3.
+
+- **Silence and its notification are two things.** The app shows a silent tag as early as before. The notification waits until `AlertPrefs.silentAfterH` (0, 12, 24, 72 or 168 h, per tag, 72 by default) passed since the last report (`SilentNotify.dueAt`; the wake-up alarm uses the same time). A guarded tag does not wait. The value is in the key backup as `alerts.silent_after_h`.
+- **Own channel without sound** (`silent`), so muting it keeps the guard alarm. A guarded tag's silence stays on the alerts channel.
+- **"Heard but does not get the answers"** is shown in the app only; the notification could repeat with every report.
+- The PWA has no notifications and keeps unknown backup fields; the Python host, the bridges and the firmware needed nothing.
+
+Release notes: `docs/release-notes/app-0.18.4.md`.
+
 ## 0.18.3 (2026-12-21): no false "no answers" warning, the ThinkNode M3
 
 | Part | Version |

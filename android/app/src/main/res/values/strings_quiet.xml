@@ -32,7 +32,6 @@
     <string name="notif_not_delivered_miss">A bridge could not send it at %1$s. Send it again if you still need it.</string>
     <string name="notif_not_delivered_sent">It went out, but the tag never confirmed it.</string>
     <!-- %1$s is the tag's name -->
-    <string name="notif_no_answers_title">%1$s is heard but does not get the answers</string>
     <string name="notif_not_delivered_unheard">%1$s was not heard while the command waited.</string>
     <string name="notif_ended_ran_title">%1$s reached %2$s after all</string>
     <string name="notif_ended_ran_cancelled">You cancelled it, but a bridge had already sent it, and the tag carried it out.</string>

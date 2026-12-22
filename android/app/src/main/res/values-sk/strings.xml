@@ -3,7 +3,9 @@
     <string name="app_name">LibreTag</string>
     <string name="channel_service">Spojenie s MeshCore Open</string>
     <string name="channel_alerts">Upozornenia lokátora</string>
-    <string name="channel_alerts_desc">Lokátor sa neozýva, slabá batéria, pohyb pri stráženom mieste</string>
+    <string name="channel_alerts_desc">Pohyb pri stráženom mieste, mlčiaci strážený lokátor, slabá batéria</string>
+    <string name="channel_silent">Mlčiace lokátory</string>
+    <string name="channel_silent_desc">Lokátor sa neozval dlhšie, než je nastavené. Bez zvuku.</string>
     <string name="channel_lost">Hlásenia v režime Stratený</string>
     <string name="channel_lost_desc">Každá nová poloha lokátora v režime Stratený</string>
     <string name="service_title">LibreTag počúva tvoje lokátory</string>
@@ -20,8 +22,7 @@
     <string name="notif_lost_text">%1$s. %2$s</string>
     <string name="notif_silent_title">%1$s sa neozýva už %2$s</string>
     <string name="notif_silent_text">Očakávané: %1$s. %2$s</string>
-    <string name="notif_preview_title">Keys sa neozýva už 3 h</string>
-    <string name="notif_preview_text">Očakávané každú hodinu. Takto budú vyzerať upozornenia.</string>
+    <string name="notif_preview_text">Takto budú vyzerať upozornenia.</string>
     <string name="dm_low_battery">LibreTag %1$s: batéria %2$s %%, prosím, nabi ma.</string>
     <string name="dm_welcome">Tvoj lokátor LibreTag „%1$s“ je spárovaný. Sleduj tento účet, aby ti upozornenia na slabú batériu došli a nezapadli medzi žiadosti o správy.</string>
     <string name="menu_welcome_dm">Poslať uvítaciu správu znova</string>
