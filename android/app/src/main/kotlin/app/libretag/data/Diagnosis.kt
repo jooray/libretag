@@ -76,7 +76,9 @@ object Diagnosis {
         RELAYS_DOWN(Level.NOTE), JUST_BACK(Level.NOTE), NOT_DELIVERED(Level.NOTE), WITH_YOU(Level.CALM),
         RESTARTED_HERE(Level.NOTE), RESTARTING(Level.WARN), UPDATE_UNFINISHED(Level.WARN), BATTERY_EMPTY(Level.WARN),
         SCHEDULE_PENDING(Level.NOTE), SCHEDULE_MISMATCH(Level.NOTE), OUT_OF_RANGE(Level.WARN), NODE_DOWN(Level.NOTE),
-        MAYBE_WITH_YOU(Level.WARN), MAYBE_QUIET_PLACE(Level.WARN), AFTER_CABLE(Level.WARN), PHONE_CLOCK(Level.NOTE),
+        MAYBE_WITH_YOU(Level.WARN), MAYBE_QUIET_PLACE(Level.WARN), AFTER_CABLE(Level.WARN),
+        /** a clock some minutes off does not explain a silence of hours: it changes the sentence, never the alert */
+        PHONE_CLOCK(Level.WARN),
         /** 0.14.0: the bridge that hears the tag is offline (R13); the tag used up its IDLE flood budget (R12) */
         BRIDGE_OFFLINE(Level.NOTE), REPORTS_LIMITED(Level.NOTE),
         UNKNOWN(Level.WARN),
@@ -121,6 +123,16 @@ object Diagnosis {
     const val EMPTY_PCT = 5
     const val STOPS_PCT = 7
     const val ZONE_EDGE_M = 50.0
+
+    /**
+     * What a sample [skewMs] (the phone's clock minus a trusted time) says about the clock: the skew when the phone is
+     * behind by more than [CLOCK_SKEW_MS], 0 when they agree, null when it says nothing (an old report).
+     */
+    fun clockSample(skewMs: Long): Long? = when {
+        skewMs < -CLOCK_SKEW_MS -> skewMs
+        skewMs <= CLOCK_SKEW_MS -> 0L
+        else -> null
+    }
 
     /**
      * A tag is late: its expected report time has passed (or, never heard, a period since
@@ -237,6 +249,12 @@ object Diagnosis {
     /** The cause is shown now: NOTE and CALM as soon as late, WARN once the tag is SILENT. */
     fun shown(d: Result?, s: TagStatus): Boolean = d != null && (d.level != Level.WARN || s.kind == StatusKind.SILENT)
 
+    /**
+     * The cause gives the row and the plate their sentence and icon. Lost and a guard alarm keep their own (5): that a
+     * tag is lost must not disappear because the phone is offline; the Why card below says the cause.
+     */
+    fun onPlate(d: Result?, s: TagStatus): Boolean = shown(d, s) && s.kind != StatusKind.LOST && s.kind != StatusKind.ALARM
+
     /** The row's band: a WARN or CRIT status, unless a shown NOTE or CALM cause explains a silence. */
     fun band(d: Result?, s: TagStatus): Boolean {
         if (s.level == TagStatus.Level.CRIT) return true
@@ -339,7 +357,6 @@ object Diagnosis {
                 return Result(Cause.SCHEDULE_MISMATCH, Confidence.MEDIUM,
                     Facts(periodS = tagS.toInt(), period2S = appMin * 60), listOf(Action.SEND_MINE))
         }
-        if (t.cableDirty) return Result(Cause.SCHEDULE_MISMATCH, Confidence.MEDIUM, Facts(period2S = appMin * 60), listOf(Action.SEND_MINE))
         return null
     }
 
@@ -422,6 +439,9 @@ object Diagnosis {
         return out
     }
 
+    /** [Facts.word] of the SCHEDULE check: settings changed in the app still wait for the cable */
+    const val SETTINGS_UNSENT = "unsent"
+
     enum class CheckState { OK, WARN, UNKNOWN }
 
     enum class Check { ONLINE, RELAYS, NODE, BRIDGES, LAST_REPORT, LOST, BATTERY, BLUETOOTH, CABLE, RESTARTS, SCHEDULE, FIRMWARE, CLOCK }
@@ -467,8 +487,10 @@ object Diagnosis {
         out += CheckRow(Check.RESTARTS, if (r != null) CheckState.WARN else if (boots.isEmpty()) CheckState.UNKNOWN else CheckState.OK,
             Facts(at = boots.lastOrNull(), count = boots.size))
         val mism = scheduleMismatch(t, now)
-        out += CheckRow(Check.SCHEDULE, if (mism != null) CheckState.WARN else CheckState.OK,
-            Facts(periodS = t.reportPeriodMin * 60, period2S = t.intervalMin * 60, at = t.settingsReadAt.takeIf { it > 0 }))
+        // settings that wait for the cable are information: they do not explain a silence
+        out += CheckRow(Check.SCHEDULE, if (mism != null) CheckState.WARN else if (t.cableDirty) CheckState.UNKNOWN else CheckState.OK,
+            Facts(periodS = t.reportPeriodMin * 60, period2S = t.intervalMin * 60, at = t.settingsReadAt.takeIf { it > 0 },
+                word = SETTINGS_UNSENT.takeIf { t.cableDirty }))
         val fw = t.firmware
         out += CheckRow(Check.FIRMWARE, when {
             fw == null -> CheckState.UNKNOWN

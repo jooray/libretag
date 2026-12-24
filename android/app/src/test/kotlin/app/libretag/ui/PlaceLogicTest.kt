@@ -128,4 +128,14 @@ class PlaceLogicTest {
         assertFalse(WizardSteps.pairsNow(WizardSteps.REST, 0)) // Skip
         assertTrue(WizardSteps.pairsNow(WizardSteps.REST, 1)) // Pair
     }
+
+    @Test fun renameAndDeleteOfThePlaceTheTagIsIn() {
+        val t = tag("thing", home, school).copy(inZone = "Home")
+        assertEquals("Cottage", PlaceLogic.rename(t, "Home", "Cottage").inZone)
+        assertNull(PlaceLogic.delete(t, "Home").inZone)
+        assertEquals("Home", PlaceLogic.rename(t, "School", "Work").inZone)
+        assertEquals("Home", PlaceLogic.delete(t, "School").inZone)
+        // a Wi-Fi place that happens to have the same name
+        assertEquals("Home", PlaceLogic.rename(t.copy(inZoneWifi = true), "Home", "Cottage").inZone)
+    }
 }

@@ -18,6 +18,21 @@ export function reportTimeMs(ev) {
   return { at: Math.min(v, ca) * 1000, until: Math.max(v, ca) * 1000 };
 }
 
+/**
+ * The earliest time (ms) an approximate report can have been heard: not before the GPS fix it carries, when that lies in
+ * its range.
+ */
+export function notBeforeFix(r, at, until) {
+  const fix = (r?.fixTime ?? 0) * 1000;
+  return fix > at && fix <= until ? fix : at;
+}
+
+/**
+ * The guard alarm goes off: a fix farther than the guard distance (`moved`: on an exact report only) that is either the
+ * newest report or the exact copy of the newest one, which so far was approximate and could not raise it.
+ */
+export const guardFires = (moved, alerted, isNew, upgrade) => moved && !alerted && (isNew || upgrade);
+
 export const isApprox = (p) => p?.approxUntil != null;
 
 /** counters known from an exact copy: the receive window never reopens these */

@@ -80,6 +80,37 @@ export function makeTag(parsed, usedMarks = [], fallbackName = 'Tag') {
   return { chain, tag: { id, name: parsed.name || fallbackName, type: parsed.type || 'thing', mark, ...rec } };
 }
 
+// ------------------------------------------------------------------ the same tag, shared again
+
+/** epochs apart (64 reports each) a link is still compared over; more is not a real link, and would only cost time */
+const SHARE_MAX_STEPS = 10_000;
+
+/** The view key of epoch `e` that share { epoch, ve } leads to (hex). */
+const viewAt = (sh, e) => bytesToHex(KeyChain.fromShare(sh.epoch, hexToBytes(sh.ve)).view(e));
+
+/**
+ * Do two shares open the same tag? A link carries the keys of the epoch it was made in and a later epoch's key follows
+ * from an earlier one, so two links of one tag meet at the later of their epochs.
+ */
+export function sameShare(a, b) {
+  if (!a || !b || Math.abs(a.epoch - b.epoch) > SHARE_MAX_STEPS) return false;
+  return a.epoch <= b.epoch ? viewAt(a, b.epoch) === b.ve : viewAt(b, a.epoch) === a.ve;
+}
+
+/** Is `sh` a share of the tag whose own keys `chain` holds? */
+export const ownsShare = (chain, sh) => !!chain?.k0 && sh.epoch <= SHARE_MAX_STEPS && bytesToHex(chain.view(sh.epoch)) === sh.ve;
+
+/**
+ * Share `have` with what `sh` of the same tag adds: control or full access it lacks, or an earlier epoch. Rights are
+ * never lowered: a view link for a tag we control changes nothing. Returns `have` itself when nothing is added.
+ */
+export function mergeShare(have, sh) {
+  // the two keys belong to one epoch, so they are taken together
+  const take = sh.ce ? !have.ce || sh.epoch < have.epoch : !have.ce && sh.epoch < have.epoch;
+  const keys = take ? { ...have, epoch: sh.epoch, ve: sh.ve, ce: sh.ce ?? null } : have;
+  return sh.uk && sh.id && !have.uk ? { ...keys, uk: sh.uk, id: sh.id } : keys;
+}
+
 /** Tags of a decrypted backup payload to stored records. */
 export function tagsFromBackup(payload) {
   const out = [];

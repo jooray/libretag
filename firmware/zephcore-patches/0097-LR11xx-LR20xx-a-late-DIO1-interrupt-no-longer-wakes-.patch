@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 24 Dec 2026 00:56:03 +0100
+Subject: [PATCH 97/97] LR11xx, LR20xx: a late DIO1 interrupt no longer wakes a
+ radio that was put to sleep
+
+---
+ .../zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c      | 11 +++++++++++
+ .../zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c      | 11 +++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+index eb42c01..7206ceb 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+@@ -811,6 +811,14 @@ static void lr11xx_dio1_work_handler(struct k_work *work)
+ 
+ 	k_mutex_lock(&data->spi_mutex, K_FOREVER);
+ 
++	/* Asleep with the mutex free means recv_async(NULL) turned the radio off while
++	 * this work waited. Any SPI access would wake the chip, and an RX_DONE would
++	 * re-arm reception, with nobody left to put it back to sleep. */
++	if (data->hal_ctx.radio_is_sleeping) {
++		k_mutex_unlock(&data->spi_mutex);
++		return;
++	}
++
+ 	/* Read IRQ status then clear ALL bits.  Must use ALL_MASK because
+ 	 * LR1110 triggers CMD_ERROR when ClearIrq is called with a mask
+ 	 * that does NOT include the CMD_ERROR bit (all FW versions).
+@@ -1136,6 +1144,9 @@ static int lr11xx_lora_recv_async(const struct device *dev,
+ 			};
+ 
+ 			lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
++			/* A packet that ended just before the standby leaves DIO1 high and
++			 * its work queued: the bit goes here, the work finds the chip asleep. */
++			lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+ 			lr11xx_system_set_sleep(ctx, sleep_cfg, 0);
+ 		}
+ 		k_mutex_unlock(&data->spi_mutex);
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
+index 09ab3c6..63665bd 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
+@@ -1890,6 +1890,14 @@ static void lr20xx_dio1_work_handler(struct k_work *work)
+ 
+ 	k_mutex_lock(&data->spi_mutex, K_FOREVER);
+ 
++	/* Asleep with the mutex free means recv_async(NULL) turned the radio off while
++	 * this work waited. Any SPI access would wake the chip, and an RX_DONE would
++	 * re-arm reception, with nobody left to put it back to sleep. */
++	if (data->hal_ctx.radio_is_sleeping) {
++		k_mutex_unlock(&data->spi_mutex);
++		return;
++	}
++
+ 	/* Combined get + clear IRQ status */
+ 	lr20xx_system_irq_mask_t irq = 0;
+ 	lr20xx_status_t rc = lr20xx_system_get_and_clear_irq_status(&data->hal_ctx,
+@@ -2377,6 +2385,9 @@ static int lr20xx_lora_recv_async(const struct device *dev,
+ 
+ 			lr20xx_system_set_standby_mode(ctx,
+ 						       LR20XX_SYSTEM_STANDBY_MODE_RC);
++			/* A packet that ended just before the standby leaves DIO1 high and
++			 * its work queued: the bit goes here, the work finds the chip asleep. */
++			lr20xx_system_clear_irq_status(ctx, LR20XX_SYSTEM_IRQ_ALL_MASK);
+ 			lr20xx_system_set_sleep_mode(ctx, &sleep_cfg, 0);
+ 		}
+ 		k_mutex_unlock(&data->spi_mutex);

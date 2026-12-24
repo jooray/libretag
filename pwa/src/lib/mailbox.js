@@ -86,6 +86,9 @@ export function nextSeq(tag) {
 /** ["g", 16 lowercase hex]: one random group id per command, on every entry of it (bridges stop a group once one entry went out). */
 export const newGroup = () => bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
 
+/** entries remembered per command, to delete them later */
+export const SENT_MAX = 120;
+
 /** What to remember about published events to cancel them later (and not publish twice): [{ id, n, exp, ys }].
  *  No key: a deletion's key is derived again from the chain (sk_n of report n). */
 export const sentOf = (events) => events.map((e) => {
@@ -94,9 +97,9 @@ export const sentOf = (events) => events.map((e) => {
     ys: e.tags.filter((t) => t[0] === 'y').map((t) => t[1]), ...(atTag ? { at: Number(atTag[1]) } : {}) };
 });
 
-/** Entries not out yet: an entry is out while a published, unexpired event carries all of its y tags. */
+/** Entries not out yet: an entry is out while a published, unexpired event carries all of its y tags (`unsure`: no relay confirmed it). */
 export function notYetOut(entries, sent, nowS) {
-  const live = new Set((sent ?? []).filter((x) => !x.exp || x.exp > nowS + 60).flatMap((x) => x.ys ?? []));
+  const live = new Set((sent ?? []).filter((x) => !x.unsure && (!x.exp || x.exp > nowS + 60)).flatMap((x) => x.ys ?? []));
   return entries.filter((e) => !e.ys.every((y) => live.has(y)));
 }
 

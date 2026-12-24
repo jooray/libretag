@@ -11,6 +11,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.widget.NestedScrollView
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -33,11 +35,18 @@ class HomeBar(ctx: Context, onConn: () -> Unit, private val onMenu: (View) -> Un
         minimumHeight = dp(36)
         addView(dot, LayoutParams(dp(9), dp(9)).margins(r = dp(8)))
         addView(conn)
-        isClickable = true
-        isFocusable = true
+        isDuplicateParentStateEnabled = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         val tv = android.util.TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
         foreground = ctx.getDrawable(tv.resourceId)
+    }
+    /** the chip looks 36 dp high and takes touches over 48 dp */
+    private val chipTouch = FrameLayout(ctx).apply {
+        addView(chip, flp(WRAP, dp(36), Gravity.CENTER))
+        defaultFocusHighlightEnabled = false // the chip shows the focus, in its own shape
+        isClickable = true
+        isFocusable = true
         setOnClickListener { onConn() }
     }
 
@@ -50,7 +59,7 @@ class HomeBar(ctx: Context, onConn: () -> Unit, private val onMenu: (View) -> Un
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
             ellipsize1()
         }, LayoutParams(0, WRAP, 1f))
-        addView(chip, LayoutParams(WRAP, dp(36)).margins(r = dp(2)))
+        addView(chipTouch, LayoutParams(WRAP, dp(48)).margins(r = dp(2)))
         addView(ctx.iconButton(R.drawable.ic_more, ctx.getString(R.string.a11y_more)) { onMenu(this) })
         setBackgroundColor(ctx.col(R.color.bg))
     }
@@ -68,7 +77,7 @@ class HomeBar(ctx: Context, onConn: () -> Unit, private val onMenu: (View) -> Un
             setColor(fill)
             if (reach == Reach.OFFLINE) setStroke(dp(2), ctx.col(R.color.ink3))
         }
-        chip.contentDescription = ctx.getString(R.string.a11y_connection, label)
+        chipTouch.contentDescription = ctx.getString(R.string.a11y_connection, label)
     }
 
     /** the menu anchor (overflow button) */
@@ -79,8 +88,8 @@ class HomeBar(ctx: Context, onConn: () -> Unit, private val onMenu: (View) -> Un
 @SuppressLint("ViewConstructor")
 class DetailHead(ctx: Context, back: Boolean, onBack: () -> Unit, private val onStep: (Int) -> Unit, private val onMenu: (View) -> Unit) : LinearLayout(ctx) {
     private val blaze = BlazeDrawable(ctx, "yellow", "stripe")
-    private val title = ctx.text(R.style.TextAppearance_LibreTag_TitleLarge).apply { ellipsize1() }
-    private val sub = ctx.text(R.style.TextAppearance_LibreTag_LabelMedium, color = R.color.ink3).apply { ellipsize1() }
+    private val title = ctx.text(R.style.TextAppearance_LibreTag_TitleLarge).apply { ellipsize1(); maxLines = 2 }
+    private val sub = ctx.text(R.style.TextAppearance_LibreTag_LabelMedium, color = R.color.ink3).apply { ellipsize1(); maxLines = 2 }
     private val prev = ctx.iconButton(R.drawable.ic_chev_l, ctx.getString(R.string.a11y_prev_tag)) { onStep(-1) }
     private val next = ctx.iconButton(R.drawable.ic_chev_r, ctx.getString(R.string.a11y_next_tag)) { onStep(1) }
     val menu = ctx.iconButton(R.drawable.ic_more, ctx.getString(R.string.a11y_tag_options)) { onMenu(it()) }
@@ -96,7 +105,7 @@ class DetailHead(ctx: Context, back: Boolean, onBack: () -> Unit, private val on
         else setPadding(dp(16), 0, dp(4), 0)
         addView(ImageView(ctx).apply { setImageDrawable(blaze); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO },
             LayoutParams(dp(25), dp(30)).margins(l = dp(if (back) 4 else 0), r = dp(12)))
-        addView(ctx.vbox { addView(title); addView(sub) }, LayoutParams(0, WRAP, 1f))
+        addView(ctx.vbox { setPadding(0, dp(4), 0, dp(4)); addView(title); addView(sub) }, LayoutParams(0, WRAP, 1f))
         addView(prev); addView(next); addView(menu)
         if (!back) addView(ctx.iconButton(R.drawable.ic_close, ctx.getString(R.string.a11y_close_detail)) { onBack() })
         elevation = 0f
@@ -109,7 +118,9 @@ class DetailHead(ctx: Context, back: Boolean, onBack: () -> Unit, private val on
         androidx.core.view.ViewCompat.setAccessibilityHeading(title, true)
         sub.text = if (t.isShared) ctx.getString(R.string.detail_sub_shared, t.sharedBy, index + 1, count)
             else ctx.getString(R.string.detail_sub, TagText.typeName(ctx, t.type),
-                BlazeColors.markName(ctx, t.markColor, t.markSymbol).lowercase(), index + 1, count)
+                BlazeColors.markInline(ctx, t.markColor, t.markSymbol), index + 1, count)
+                // "2 of 10" goes to the second line whole
+                .let { s -> val i = s.lastIndexOf(" · ") + 3; s.take(i) + s.drop(i).replace(' ', '\u00a0') }
         prev.isEnabled = index > 0; prev.alpha = if (index > 0) 1f else 0.38f
         next.isEnabled = index < count - 1; next.alpha = if (index < count - 1) 1f else 0.38f
     }
@@ -122,7 +133,9 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
     val headerText = ctx.text(R.style.TextAppearance_LibreTag_Band, color = R.color.ink2).apply { textSize = 14f }
     private val banners = ctx.vbox()
     /** 0.12: strips above the rows that belong to no tag (a bootloader on the cable) */
-    val extra = ctx.vbox { setPadding(dp(12), 0, dp(12), 0) }
+    val extra = ctx.vbox()
+    /** what the banners say now: they are built again only when it changes, so TalkBack reads them once */
+    private var bannerKey: List<Any?>? = null
     val recycler = RecyclerView(ctx)
     private val adapter = RowAdapter()
     val empty: View
@@ -132,10 +145,9 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         orientation = VERTICAL
         header.addView(headerText, LayoutParams(0, WRAP, 1f))
         addView(header, lp())
-        addView(banners, lp())
-        addView(extra, lp())
         recycler.layoutManager = LinearLayoutManager(ctx)
-        recycler.adapter = adapter
+        // the banners scroll away with the rows: fixed above them they left a phone room for one or two tags
+        recycler.adapter = ConcatAdapter(TopAdapter(ctx.vbox { addView(banners, lp()); addView(extra, lp()) }), adapter)
         recycler.clipToPadding = false
         recycler.setPadding(dp(12), dp(2), dp(12), dp(96))
         recycler.itemAnimator = null
@@ -144,7 +156,14 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         addView(empty, LayoutParams(MATCH, 0, 1f))
     }
 
-    private fun emptyState(ctx: Context): View = ctx.vbox {
+    /** Scrolls: on a short window or with a large font the ways in (scan, restore, get a tag) don't fit otherwise. */
+    private fun emptyState(ctx: Context): View = NestedScrollView(ctx).apply {
+        isFillViewport = true
+        clipToPadding = false
+        addView(emptyContent(ctx), flp())
+    }
+
+    private fun emptyContent(ctx: Context): View = ctx.vbox {
         gravity = Gravity.CENTER
         setPadding(dp(32), dp(24), dp(32), dp(96))
         addView(ImageView(ctx).apply { setImageDrawable(CableIllustration(ctx)); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO },
@@ -172,23 +191,29 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         header.visibility = if (tags.isEmpty()) GONE else VISIBLE
         empty.visibility = if (tags.isEmpty()) VISIBLE else GONE
         recycler.visibility = if (tags.isEmpty()) GONE else VISIBLE
+        val db = LibreTagApp.instance.repeaters
+        val needsDb = tags.any { t -> t.last?.let { !it.hasFix && it.neighbours.isNotEmpty() } == true }
+        val oldDb = if (db.downloadedAt > 0 && now - db.downloadedAt > 30 * 86_400_000L) Format.duration(ctx, now - db.downloadedAt) else null
+        val key = listOf(tags.isEmpty(), reach, LibreTagApp.instance.store.meshIdentity != null, needsDb && db.downloadedAt == 0L, oldDb)
+        if (key != bannerKey) { bannerKey = key; bindBanners(tags.isEmpty(), reach, needsDb && db.downloadedAt == 0L, oldDb) }
+        adapter.submit(tags, statuses, selected, now)
+    }
+
+    private fun bindBanners(none: Boolean, reach: Reach, noDb: Boolean, oldDb: String?) {
+        val ctx = context
         banners.removeAllViews()
-        if (tags.isNotEmpty()) {
+        if (!none) {
             when (reach) {
                 Reach.OFFLINE -> banners.addView(banner(R.drawable.ic_wifioff, ctx.getString(R.string.banner_offline)))
                 Reach.NOSTR -> if (LibreTagApp.instance.store.meshIdentity != null) banners.addView(banner(R.drawable.ic_cloud, ctx.getString(R.string.banner_nostr)))
                 else -> {}
             }
-            val db = LibreTagApp.instance.repeaters
-            val needsDb = tags.any { t -> t.last?.let { !it.hasFix && it.neighbours.isNotEmpty() } == true }
-            if (needsDb && db.downloadedAt == 0L) {
+            if (noDb) {
                 banners.addView(banner(R.drawable.ic_rpt, ctx.getString(R.string.banner_no_repeaters), ctx.getString(R.string.banner_action_map)) { onBanner("repeaters") })
-            } else if (db.downloadedAt > 0 && now - db.downloadedAt > 30 * 86_400_000L) {
-                banners.addView(banner(R.drawable.ic_rpt, ctx.getString(R.string.banner_old_repeaters,
-                    Format.duration(ctx, now - db.downloadedAt)), ctx.getString(R.string.banner_action_map)) { onBanner("repeaters") })
+            } else if (oldDb != null) {
+                banners.addView(banner(R.drawable.ic_rpt, ctx.getString(R.string.banner_old_repeaters, oldDb), ctx.getString(R.string.banner_action_map)) { onBanner("repeaters") })
             }
         }
-        adapter.submit(tags, statuses, selected, now)
     }
 
     private fun banner(icon: Int, text: String, action: String? = null, onClick: (() -> Unit)? = null): View {
@@ -196,7 +221,7 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         return ctx.hbox {
             gravity = Gravity.TOP
             background = ctx.rounded(ctx.col(R.color.surf3), 8f)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(12), dp(10), dp(12), dp(if (action != null) 0 else 10))
             addView(ctx.icon(icon, R.color.ink, 18).apply { (layoutParams as LayoutParams).topMargin = dp(1) })
             addView(ctx.vbox {
                 addView(ctx.text(R.style.TextAppearance_LibreTag_Status, text).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE })
@@ -204,8 +229,19 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
                     setPadding(0, 0, 0, 0); minWidth = 0
                 }, lp(WRAP, WRAP))
             }, LayoutParams(0, WRAP, 1f).margins(l = dp(10)))
-            layoutParams = lp().margins(l = dp(12), r = dp(12), b = dp(8))
+            layoutParams = lp().margins(b = dp(8))
         }
+    }
+
+    /** The one item above the rows. */
+    private class TopAdapter(private val top: View) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = 1
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            (top.parent as? ViewGroup)?.removeView(top)
+            top.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+            return object : RecyclerView.ViewHolder(top) {}.apply { setIsRecyclable(false) }
+        }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {}
     }
 
     private inner class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -215,8 +251,10 @@ class TagListView(ctx: Context, private val onOpen: (String) -> Unit, private va
         private var now = 0L
 
         fun submit(t: List<Tracker>, s: Map<String, TagStatus>, sel: String?, n: Long) {
+            val same = tags.map { it.id } == t.map { it.id }
             tags = t; statuses = s; selected = sel; now = n
-            notifyDataSetChanged()
+            // the same rows are bound in place: the regular refresh must not take a press or TalkBack's focus away
+            if (same) notifyItemRangeChanged(0, t.size, Unit) else notifyDataSetChanged()
         }
 
         override fun getItemCount() = tags.size

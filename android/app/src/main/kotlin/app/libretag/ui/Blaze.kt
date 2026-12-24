@@ -39,6 +39,9 @@ object BlazeColors {
 
     fun markName(ctx: Context, color: String, symbol: String) =
         ctx.getString(R.string.mark_name, colorName(ctx, color), symbolName(ctx, symbol))
+
+    /** The mark inside a sentence: only the first letter is lowered, German nouns keep their capital. */
+    fun markInline(ctx: Context, color: String, symbol: String) = markName(ctx, color, symbol).replaceFirstChar { it.lowercase() }
 }
 
 /**

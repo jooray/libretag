@@ -248,4 +248,18 @@ class DfuTest {
             assertEquals(DfuPhase.START, e.phase)
         }
     }
+
+    @Test fun whichStoppedEsp32UpdateGoesOn() {
+        val heltec = "heltec_wifi_lora32_v3"
+        fun tag(board: String?, startedAt: Long?) = app.libretag.data.Tracker(name = "Car", keyHex = "%02x".format(startedAt ?: 0).repeat(32), board = board, dfuStartedAt = startedAt)
+        fun of(last: FirmwareUpdate.EspStopped?, vararg t: app.libretag.data.Tracker) = FirmwareUpdate.espStoppedOf(last, t.toList()) { it == heltec }
+        assertNull(of(null))
+        assertNull(of(null, tag(heltec, null), tag("wio_tracker_l1", 5L), tag(null, 6L)))
+        // after a restart of the app: the tag updated last
+        val newer = tag(heltec, 9L)
+        assertEquals(FirmwareUpdate.EspStopped(heltec, newer.id, fresh = false, bridge = false), of(null, tag(heltec, 3L), newer))
+        // the update of this process wins, and a bridge image stays a bridge image
+        val bridge = FirmwareUpdate.EspStopped(heltec, null, fresh = true, bridge = true)
+        assertEquals(bridge, of(bridge, newer))
+    }
 }

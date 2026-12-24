@@ -7,6 +7,7 @@
 #define V_CMD_TAKEOVER_MS 4000u
 #define V_CMD_LATE_MAX_MS 40000u
 #define V_CMD_ANSWER_WAIT_MS 8000u
+#define V_CMD_HINT_WAIT_MS 8000u
 struct vcmdcount { bool peer, announced, named, timed, has_proof, has_p; uint8_t proof[32]; uint8_t p[61]; uint8_t pk[32]; bool counts; };
 static const struct vcmdcount V_CMD_COUNTS[] = {
 	{false, true, false, false, true, true, {0x7d, 0x8a, 0x86, 0x96, 0x44, 0x97, 0xcb, 0xc5, 0xb9, 0x31, 0x99, 0x53, 0x28, 0xbe, 0x86, 0xce, 0xbc, 0x8b, 0x77, 0x7f, 0xc5, 0x60, 0x58, 0x33, 0xaf, 0x44, 0x6e, 0xe5, 0xf4, 0x6b, 0xbe, 0xd8}, {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c}, {0xef, 0xce, 0x6e, 0x2b, 0xaa, 0xc4, 0x56, 0x5f, 0x5a, 0x79, 0x58, 0x76, 0x48, 0x68, 0x7c, 0x78, 0x98, 0x30, 0x3f, 0x60, 0x96, 0x0f, 0xf7, 0x16, 0xfc, 0x8a, 0x4e, 0x03, 0x8d, 0x1f, 0xc1, 0x5e}, true}, /* announced, proof of the heard P */
@@ -19,22 +20,38 @@ static const struct vcmdcount V_CMD_COUNTS[] = {
 	{false, true, false, true, true, true, {0x7d, 0x8a, 0x86, 0x96, 0x44, 0x97, 0xcb, 0xc5, 0xb9, 0x31, 0x99, 0x53, 0x28, 0xbe, 0x86, 0xce, 0xbc, 0x8b, 0x77, 0x7f, 0xc5, 0x60, 0x58, 0x33, 0xaf, 0x44, 0x6e, 0xe5, 0xf4, 0x6b, 0xbe, 0xd8}, {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c}, {0xef, 0xce, 0x6e, 0x2b, 0xaa, 0xc4, 0x56, 0x5f, 0x5a, 0x79, 0x58, 0x76, 0x48, 0x68, 0x7c, 0x78, 0x98, 0x30, 0x3f, 0x60, 0x96, 0x0f, 0xf7, 0x16, 0xfc, 0x8a, 0x4e, 0x03, 0x8d, 0x1f, 0xc1, 0x5e}, false}, /* announced, timed entry */
 	{true, false, false, true, false, false, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0xef, 0xce, 0x6e, 0x2b, 0xaa, 0xc4, 0x56, 0x5f, 0x5a, 0x79, 0x58, 0x76, 0x48, 0x68, 0x7c, 0x78, 0x98, 0x30, 0x3f, 0x60, 0x96, 0x0f, 0xf7, 0x16, 0xfc, 0x8a, 0x4e, 0x03, 0x8d, 0x1f, 0xc1, 0x5e}, true}, /* a peer: always */
 };
-struct vcmdstep { int stage; uint8_t place; bool noted, pending; uint32_t age_ms, answer_wait_ms; lt_cmd_step_t step; };
+struct vcmdstep { int stage; uint8_t place; bool noted, pending; uint32_t age_ms, answer_wait_ms, hint_age_ms; bool late_entry; lt_cmd_step_t step; };
 static const struct vcmdstep V_CMD_STEPS[] = {
-	{LT_CMD_STAGE_ROUND, 0, false, true, 2000u, 0u, LT_CMD_STEP_SEND},
-	{LT_CMD_STAGE_ROUND, 0, true, true, 2000u, 0u, LT_CMD_STEP_SEND},
-	{LT_CMD_STAGE_ROUND, 1, false, true, 2000u, 0u, LT_CMD_STEP_TAKEOVER},
-	{LT_CMD_STAGE_ROUND, 2, false, true, 2000u, 0u, LT_CMD_STEP_LOST},
-	{LT_CMD_STAGE_ROUND, 3, false, true, 2000u, 0u, LT_CMD_STEP_LOST},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 6000u, 0u, LT_CMD_STEP_SEND},
-	{LT_CMD_STAGE_TAKEOVER, 1, true, true, 6000u, 0u, LT_CMD_STEP_NOTED},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, false, 6000u, 0u, LT_CMD_STEP_GONE},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 40000u, 0u, LT_CMD_STEP_SEND},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 40500u, 0u, LT_CMD_STEP_LATE},
-	{LT_CMD_STAGE_TAKEOVER, 1, true, false, 50000u, 0u, LT_CMD_STEP_NOTED},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 5500u, 8000u, LT_CMD_STEP_WAIT},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 11999u, 8000u, LT_CMD_STEP_WAIT},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 12000u, 8000u, LT_CMD_STEP_SEND},
-	{LT_CMD_STAGE_TAKEOVER, 1, true, true, 9000u, 8000u, LT_CMD_STEP_NOTED},
-	{LT_CMD_STAGE_TAKEOVER, 1, false, false, 6000u, 8000u, LT_CMD_STEP_GONE},
+	{LT_CMD_STAGE_ROUND, 0, false, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_ROUND, 0, true, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_ROUND, 1, false, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_TAKEOVER},
+	{LT_CMD_STAGE_ROUND, 2, false, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_LOST},
+	{LT_CMD_STAGE_ROUND, 3, false, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_LOST},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 6000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 1, true, true, 6000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, false, 6000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_GONE},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 40000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 40500u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_LATE},
+	{LT_CMD_STAGE_TAKEOVER, 1, true, false, 50000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 5500u, 8000u, LT_HINT_NONE, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 11999u, 8000u, LT_HINT_NONE, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 12000u, 8000u, LT_HINT_NONE, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 1, true, true, 9000u, 8000u, LT_HINT_NONE, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, false, 6000u, 8000u, LT_HINT_NONE, false, LT_CMD_STEP_GONE},
+	{LT_CMD_STAGE_ROUND, 1, true, true, 2000u, 0u, LT_HINT_NONE, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_ROUND, 0, false, true, 2000u, 0u, 1000u, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_ROUND, 1, false, true, 2000u, 0u, 1000u, false, LT_CMD_STEP_TAKEOVER},
+	{LT_CMD_STAGE_ROUND, 2, false, true, 2000u, 0u, 1000u, false, LT_CMD_STEP_LOST},
+	{LT_CMD_STAGE_ROUND, 0, false, true, 2000u, 0u, 1000u, true, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 0, false, true, 9500u, 0u, 7999u, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 0, false, true, 9500u, 0u, 8000u, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 6000u, 0u, 4000u, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 13500u, 0u, 11999u, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 13500u, 0u, 12000u, false, LT_CMD_STEP_SEND},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, false, 10000u, 0u, 8000u, false, LT_CMD_STEP_GONE},
+	{LT_CMD_STAGE_TAKEOVER, 1, true, true, 10000u, 0u, 8000u, false, LT_CMD_STEP_NOTED},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 6000u, 0u, 4000u, true, LT_CMD_STEP_LOST},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 40500u, 0u, 12000u, false, LT_CMD_STEP_LATE},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 11900u, 8000u, 11500u, false, LT_CMD_STEP_WAIT},
+	{LT_CMD_STAGE_TAKEOVER, 1, false, true, 12000u, 8000u, 4000u, false, LT_CMD_STEP_WAIT},
 };

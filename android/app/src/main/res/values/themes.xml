@@ -35,6 +35,8 @@
         <item name="colorOnError">@color/on_crit</item>
         <item name="colorErrorContainer">@color/crit</item>
         <item name="colorOnErrorContainer">@color/on_crit</item>
+        <!-- dialogs, sheets and chips take their colour from the palette: the overlay mixes the near-black primary into it -->
+        <item name="elevationOverlayEnabled">false</item>
         <item name="android:windowLightStatusBar">@bool/light_bars</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">@bool/light_bars</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

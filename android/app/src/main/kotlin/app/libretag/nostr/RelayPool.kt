@@ -63,33 +63,35 @@ class RelayPool(
     }
 
     /** One-off queries (backup restore): sub id -> collector, finished on EOSE from every relay. */
-    private val queries = ConcurrentHashMap<String, Pair<MutableList<JsonObject>, CompletableDeferred<Unit>>>()
+    private val queries = ConcurrentHashMap<String, Pair<MutableList<Pair<String, JsonObject>>, CompletableDeferred<Unit>>>()
     private val eoses = ConcurrentHashMap<String, MutableSet<String>>()
 
     /** Events matching [filters] from the connected relays, waiting for EOSE (or [timeoutMs]). */
-    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 8_000): List<JsonObject> = queryAnswered(filters, timeoutMs).first
+    suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 8_000): List<JsonObject> = queryAnswered(filters, timeoutMs).first.flatten()
 
     /**
-     * Like [query], plus how many relays really sent EOSE in time. 0 means nobody answered (no relay,
+     * Like [query], each relay's events on their own (paging needs to know which relay's page was full), plus how many relays really sent EOSE in time. 0 means nobody answered (no relay,
      * or sockets that died without a close while the phone dozed): the result says nothing about the
      * range, and a sync mark must not move past it. Relays that refuse or time out are normal; one
      * answer is enough.
      */
-    suspend fun queryAnswered(filters: List<JsonObject>, timeoutMs: Long = 8_000): Pair<List<JsonObject>, Int> {
+    suspend fun queryAnswered(filters: List<JsonObject>, timeoutMs: Long = 8_000): Pair<List<List<JsonObject>>, Int> {
         val id = "q" + System.nanoTime().toString(36)
-        val got = java.util.Collections.synchronizedList(mutableListOf<JsonObject>())
+        val got = java.util.Collections.synchronizedList(mutableListOf<Pair<String, JsonObject>>())
         val done = CompletableDeferred<Unit>()
         queries[id] = got to done
         val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         eoses[id] = seen
         val targets = relays.values.filter { it.isConnected }
-        if (targets.isEmpty()) { queries.remove(id); eoses.remove(id); return emptyList<JsonObject>() to 0 }
+        if (targets.isEmpty()) { queries.remove(id); eoses.remove(id); return emptyList<List<JsonObject>>() to 0 }
         targets.forEach { it.sendReq(id, filters) }
         withTimeoutOrNull(timeoutMs) { done.await() }
         targets.forEach { it.sendClose(id) }
         queries.remove(id)
         eoses.remove(id)
-        return got.toList() to seen.size
+        // an event still arriving must not change the list while it is grouped
+        val events = synchronized(got) { got.toList() }
+        return events.groupBy({ it.first }, { it.second }).values.toList() to seen.size
     }
     var publishUrls: List<String> = emptyList()
         private set
@@ -346,7 +348,7 @@ class RelayPool(
                     val ev = (msg.getOrNull(2) as? JsonObject) ?: return
                     val q = sub?.let { queries[it] }
                     logEvent(ev, sub, q != null)
-                    if (q != null) { q.first.add(ev); return }
+                    if (q != null) { q.first.add(url to ev); return }
                     setStatus(url) { it.copy(lastEventAt = System.currentTimeMillis()) }
                     scope.launch { onEvent(ev, url) }
                 }

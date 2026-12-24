@@ -80,4 +80,24 @@ class SilentNotifyTest {
         assertFalse(SilentNotify.blindNotice(listOf(guarded.copy(guardLat = null)), c, now, 0))
         assertFalse(SilentNotify.blindNotice(listOf(guarded), c.copy(blindFrom = now - h), now, 0))
     }
+
+    /** Whatever only hints at a reason must not hold the notification back or take it back. */
+    @Test fun hintsDoNotSuppressIt() {
+        fun pos(agoH: Long, n: Long) = Position(fixTime = 0, receivedAt = now - agoH * h, hasFix = true, lat = 48.70, lon = 21.25, altM = 0,
+            battery = 80, mode = "IDLE", hops = null, snrDb = 0.0, via = "nostr", n = n, nbTotal = 2, nextInS = 3600L,
+            neighbours = listOf(NeighbourRec("a5e1", 5.0)))
+        val lost = Tracker(name = "Car", keyHex = "00".repeat(32), intervalMin = 60, lastN = 100, positions = listOf(pos(241, 99), pos(240, 100)),
+            firmware = "0.18.0")
+        fun out(t: Tracker, c: DiagContext, alerted: Boolean = false): Out {
+            val s = Status.of(t, now)
+            return SilentNotify.decide(alerted, true, s, Diagnosis.of(t, s, c, now), now >= SilentNotify.dueAt(t, now)!!)
+        }
+        val badClock = DiagContext(clockSkewMs = -10 * 60_000L)
+        for (t in listOf(lost, lost.copy(guardLat = 48.70, guardLon = 21.25))) {
+            assertEquals(Out.POST, out(t.copy(cableDirty = true), DiagContext()))
+            assertEquals(Out.NONE, out(t.copy(cableDirty = true), DiagContext(), alerted = true))
+            assertEquals(Out.POST, out(t, badClock))
+            assertEquals(Out.NONE, out(t, badClock, alerted = true))
+        }
+    }
 }

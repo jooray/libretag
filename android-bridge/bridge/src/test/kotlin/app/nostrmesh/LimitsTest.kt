@@ -415,7 +415,7 @@ class LimitsTest {
             via = Lt2.tag(pn), pubkey = "pk_foe", relay = "wss://a")
         mb.add(ownT, n * 1000L)
         mb.add(foeT, n * 1000L)
-        mb.take(foeT, (n + 180) * 1000L)
+        mb.take(foeT)
         assertTrue(mb.pending("own"))
         assertEquals(listOf("own"), mb.dueTimed((n + 200) * 1000L, (n + 200) * 1000L).map { it.id })
     }

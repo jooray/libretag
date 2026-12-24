@@ -9,7 +9,7 @@ import { checkMnemonic } from './lib/mnemonic.js';
 import { connectBunker, connectExtension, hasExtension, parseBunkerURL, probeRelays, startNostrConnect } from './lib/signer.js';
 import qrcode from 'qrcode-generator';
 import { nip19 } from 'nostr-tools';
-import { ageShort, agoLong, agoAt, at, clock, coord, day, distance, duration, every, getUnits, npubShort, setUnits, time } from './lib/format.js';
+import { ageShort, agoLong, agoAt, at, clock, coord, day, distance, duration, every, getUnits, npubShort, setUnits, showsUtc, time } from './lib/format.js';
 import {
   CRITICAL_BATTERY_PCT, LOW_BATTERY_PCT, GUARD_M, cmdName, checkPlan, effectText, guardOf, intervalMinOf, inferIntervalMin, IDLE_CHOICES_MIN, lastPos, levelOf, mapTarget, modeNow, positionText, reportEveryOf, reportPeriodMin,
   queuedText, quietTimes, sharedLabel, zoneName, slip as slipOf, endedRanNote, statusOf, statusSub, statusText, stationText, timelineDays,
@@ -50,21 +50,51 @@ function toast(text, ms = 4500) {
   snackTimer = setTimeout(() => el.remove(), ms);
 }
 
-function sheet(html, { onClose } = {}) {
+/** How to find a control again after the page was drawn anew: by its id, else by its action. */
+function focusKey(el) {
+  if (!el || el === document.body) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  const { a, v } = el.dataset ?? {};
+  return a ? '[data-a="' + CSS.escape(a) + '"]' + (v != null ? '[data-v="' + CSS.escape(v) + '"]' : '') : null;
+}
+const refocus = (key) => { if (key) $$(key).find((x) => x.offsetParent)?.focus({ preventScroll: true }); };
+
+/** The safe choice where there is one (autofocus), else the first control; the dialog itself when that is a list to choose from. */
+function focusIn(el) {
+  const first = $('[autofocus]', el) ?? $('button, input, select, textarea', el);
+  (first && first.tagName !== 'SELECT' ? first : el).focus({ preventScroll: true });
+}
+
+/** How long an update waits for an open dialog. One that holds something the owner can't get back (`hold`) is never closed by it. */
+const DIALOG_WAIT_MS = 5 * 60_000;
+
+/** A dialog. `hold`: no automatic reload while it is open (also s.hold() later). */
+function sheet(html, { onClose, hold = false } = {}) {
+  const from = focusKey(document.activeElement);
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
-  scrim.innerHTML = '<div class="sheet" role="dialog" aria-modal="true"></div>';
+  scrim.dataset.since = Date.now();
+  if (hold) scrim.dataset.hold = '1';
+  scrim.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" tabindex="-1"></div>';
   const el = scrim.firstElementChild;
   el.innerHTML = html;
-  const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => {
+    if (!scrim.isConnected) return;
+    scrim.remove(); document.removeEventListener('keydown', onKey);
+    root.inert = !!$('.scrim');
+    onClose?.();
+    if (!$('.scrim')) refocus(from);
+  };
+  const onKey = (e) => { if (e.key === 'Escape' && scrim === $$('.scrim').at(-1)) close(); };
   scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
   document.addEventListener('keydown', onKey);
   document.body.append(scrim);
-  $('[autofocus], button, input', scrim)?.focus();
-  return { el, close };
+  root.inert = true; // the page behind takes no clicks and no Tab
+  focusIn(el);
+  return { el, close, focus: () => focusIn(el), hold: () => { scrim.dataset.hold = '1'; } };
 }
 
+const markText = (m) => t('mark.name', { color: t('mark.' + m.color), symbol: t('mark.' + m.symbol) });
 const theme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 const SUPPORT = (ref) => 'https://hackyourself.io/support/s/libre-tag?lang=' + getLang() + '&theme=' + theme() + '&ref=' + ref;
 
@@ -72,7 +102,7 @@ const SUPPORT = (ref) => 'https://hackyourself.io/support/s/libre-tag?lang=' + g
 
 function keysScreen({ overlay = false, prefill = null } = {}) {
   const cached = hasCache() && !overlay && !prefill;
-  let tab = prefill ? 'import' : 'nostr';
+  let tab = prefill ? 'one' : 'nostr';
   let host;
   let scrimClose = () => {};
   let qrCtl = null;
@@ -120,7 +150,7 @@ function keysScreen({ overlay = false, prefill = null } = {}) {
       + '<p class="risk">' + t('unlock.risk') + '</p>'
       + (overlay ? '<div class="row-btns"><button class="btn text" id="close">' + t('close') + '</button></div>' : '') + '</div>';
     wire();
-    if (prefill && tab === 'import' && $('#k0in', host)) $('#k0in', host).value = prefill;
+    if (prefill && tab === 'one' && $('#k0in', host)) $('#k0in', host).value = prefill;
     if (!cached && tab === 'nostr') startQr();
   };
 
@@ -154,7 +184,7 @@ function keysScreen({ overlay = false, prefill = null } = {}) {
       toast(t('nostr.signed_in', { npub: npubShort(nip19.npubEncode(signer.pubkey)) }) + ' · ' + t('unlock.restored', { n: added.length }));
       done();
     } catch (e) {
-      msg(t(e?.message === 'nip44 missing' ? 'nostr.ext_nip44' : 'nostr.failed'), true);
+      msg(t({ 'nip44 missing': 'nostr.ext_nip44', 'no relay': 'unlock.offline' }[e?.message] ?? 'nostr.failed'), true);
     } finally { lock(false); }
   };
 
@@ -213,7 +243,7 @@ function keysScreen({ overlay = false, prefill = null } = {}) {
           toast(t('unlock.restored', { n: added.length }));
           return done();
         }
-        msg(t({ none: 'unlock.none', deleted: 'unlock.deleted', unreadable: 'unlock.unreadable' }[r.state] ?? 'unlock.none'), true);
+        msg(t({ none: 'unlock.none', deleted: 'unlock.deleted', unreadable: 'unlock.unreadable', offline: 'unlock.offline' }[r.state] ?? 'unlock.none'), true);
       } catch { msg(t('unlock.none'), true); } finally { lock(false); }
     });
 
@@ -222,9 +252,11 @@ function keysScreen({ overlay = false, prefill = null } = {}) {
       if (!parsed) return msg(t('keys.import_bad'), true);
       lock(true);
       try {
+        const have = app.holds(parsed);
         const [added] = app.addFromParsed(parsed);
         await keepStay();
         if (added) toast(t('keys.added', { name: added.name }));
+        else if (have) toast(t('keys.have', { name: have.name }));
         done();
       } finally { lock(false); }
     });
@@ -290,21 +322,36 @@ function renderApp() {
 app.subscribe(() => { if ($('#app')) paint(); });
 window.addEventListener('hashchange', () => { if ($('#app')) { focusN = null; paint(); } });
 
+const UTC_NOTE = showsUtc();
+let onScreen = null; // the route on screen: 'home' or a tag id
+let homeScroll = 0;
+
 function paint() {
   parseHash();
   const now = Date.now();
+  const focused = $('#app').contains(document.activeElement) ? focusKey(document.activeElement) : null;
+  const panes = $('.panes'); // on a phone the list and the tag scroll in the same box
+  const key = route.id ?? 'home';
+  if (onScreen === 'home' && key !== 'home') homeScroll = panes.scrollTop;
   $('#main').dataset.route = route.page;
   paintBar();
   paintNote();
   paintList(now);
   paintDetail(now);
   paintMap(now);
+  if (key !== onScreen) {
+    // another tag opens at its top
+    $('#detail').scrollTop = 0;
+    panes.scrollTop = key === 'home' ? homeScroll : 0;
+    onScreen = key;
+  }
+  refocus(focused);
 }
 
 function paintNote() {
   const el = $('#signote');
   if (!el) return;
-  el.textContent = app.signerOffline ? t('signer.offline') : '';
+  el.textContent = app.backupNote ? t(app.backupNote) : '';
 }
 
 function connState() {
@@ -315,10 +362,9 @@ function connState() {
 
 function paintBar() {
   const c = connState();
-  const inTag = route.page === 'tag';
-  const label = c.ok === 0 && app.tags.length === 0 ? t('conn.connecting') : t('conn.relays', { ok: c.ok, n: c.n });
-  $('#bar').className = 'bar ' + (inTag ? 'nav' : '');
-  $('#bar').innerHTML = '<h1>' + (inTag ? '' : blaze('yellow', 'stripe', 28)) + '<span>LibreTag</span><small>' + t('app.web') + '</small></h1>'
+  const starting = c.ok === 0 && (app.tags.length === 0 || (app.syncing.size > 0 && !app._unanswered));
+  const label = starting ? t('conn.connecting') : t('conn.relays', { ok: c.ok, n: c.n });
+  $('#bar').innerHTML = '<h1>' + blaze('yellow', 'stripe', 28) + '<span>LibreTag</span><small>' + t('app.web') + '</small></h1>'
     + '<button class="conn" data-a="relays" aria-label="' + esc(t('a11y.connection', { s: label })) + '"><span class="dotc ' + c.cls + '"></span>' + esc(label) + '</button>'
     + '<button class="ib" data-a="menu" aria-haspopup="dialog" aria-label="' + esc(t('a11y.menu')) + '">' + ic('more') + '</button>';
 }
@@ -414,7 +460,7 @@ function paintDetail(now) {
   const primary = mode !== 'IDLE' ? 'NORMAL' : s.kind === 'ALARM' || s.kind === 'SILENT' ? 'LOST' : 'BEEP';
   // in Lost or Track a fourth button ends it, and it is the primary action (as in the Android app)
   const label = (k) => (k === 'NORMAL' ? t(mode === 'LOST' ? 'cmd.stop_lost' : 'cmd.stop_track') : cmdName(k));
-  const keyed = (k) => '<button class="btn ' + (k === primary ? (k === 'LOST' ? 'critf' : 'filled') : 'outlined') + '" data-a="cmd" data-v="' + k + '"' + (can ? '' : ' disabled') + '>' + esc(label(k)) + '</button>';
+  const keyed = (k) => '<button class="btn ' + (k !== primary ? 'outlined' : { LOST: 'critf', BEEP: 'tonal' }[k] ?? 'filled') + '" data-a="cmd" data-v="' + k + '"' + (can ? '' : ' disabled') + '>' + esc(label(k)) + '</button>';
   const cmdKinds = mode !== 'IDLE' ? ['NORMAL', 'LOST', 'TRACK', 'BEEP'] : COMMAND_KINDS.filter((k) => k !== 'NORMAL');
   const when = quietTimes(s, now);
   const posParts = p ? positionText(p, true, now).split(' · ') : [];
@@ -423,20 +469,22 @@ function paintDetail(now) {
   if (p && p.hasFix) whereSub = esc(coord(p.lat, p.lon));
   else if (p && p.fixTime > 0) whereSub = esc(t('where.last_gps', { ago: agoAt(p.fixTime * 1000, now), coord: coord(p.lat, p.lon) }));
   else if (p) whereSub = esc(t('where.web_area_sub'));
-  const markName = (t('mark.' + tag.mark.color) + ' ' + t('mark.' + tag.mark.symbol)).toLowerCase();
+  // inside a line of text; German nouns keep their capital
+  const markName = getLang() === 'de' ? markText(tag.mark) : markText(tag.mark).toLowerCase();
   let whenSub = [];
   if (s.kind === 'QUIET' || s.nextCheckAt || (s.approx && s.nextAt)) whenSub = when;
   else if (s.kind === 'SILENT') {
     if (!(d && causeShown(d, s) && d.level !== 'WARN')) whenSub = [t('when.overdue', { t: clock(p.receivedAt + (s.intervalS || 3600) * 1000, now) })];
   } else if (s.nextAt) whenSub = [t('when.next', { t: (s.missed ? '~' : '') + clock(s.nextAt, now) })];
+  if (UTC_NOTE && p) whenSub = [...whenSub, t('when.utc')];
 
   const subTxt = statusSub(tag, s, now, causeShown(d, s) ? d : null);
   el.innerHTML = '<header class="dbar"><button class="ib back-only" data-a="home" aria-label="' + esc(t('a11y.back')) + '">' + ic('back') + '</button>'
     + '<div class="ttl">' + blaze(tag.mark.color, tag.mark.symbol, 30) + '<div style="min-width:0"><h2>' + esc(tag.name) + '</h2><small>' + esc(t('detail.sub', { type: t('type.' + tag.type), mark: markName, i: i + 1, n: tags.length })) + '</small>' + (tag.share ? '<small class="sharedby">' + esc(sharedLabel(tag)) + '</small>' : '') + '</div></div>'
     + '<button class="ib" data-a="share" aria-label="' + esc(t('share.btn')) + '">' + ic('share') + '</button>'
     + '<button class="ib" data-a="edit" aria-label="' + esc(t('edit.title')) + '">' + ic('edit') + '</button>'
-    + '<button class="ib" data-a="step" data-v="-1" aria-label="' + esc(t('a11y.prev')) + '"' + (i <= 0 ? ' disabled' : '') + '>' + ic('chevL') + '</button>'
-    + '<button class="ib" data-a="step" data-v="1" aria-label="' + esc(t('a11y.next')) + '"' + (i >= tags.length - 1 ? ' disabled' : '') + '>' + ic('chevR') + '</button></header>'
+    + '<button class="ib step" data-a="step" data-v="-1" aria-label="' + esc(t('a11y.prev')) + '"' + (i <= 0 ? ' disabled' : '') + '>' + ic('chevL') + '</button>'
+    + '<button class="ib step" data-a="step" data-v="1" aria-label="' + esc(t('a11y.next')) + '"' + (i >= tags.length - 1 ? ' disabled' : '') + '>' + ic('chevR') + '</button></header>'
     + '<div class="pad"><div class="bigpost ' + lvl + '"><span class="plate"><p class="bstx">' + (ico ? ic(ico) : '') + '<span>' + esc(causeText(tag, s, d, now) ?? statusText(tag, s, now)) + '</span></p>' + (subTxt ? '<p class="bsub">' + esc(subTxt) + '</p>' : '') + '</span>' + tipSvg + '</div>'
     + whyHTML(tag, s, d, now) + guardHTML(tag, s, now)
     + '<div class="rows">'
@@ -479,7 +527,7 @@ function timelineHTML(tag, now) {
       const sub = t('stn.sub', { n: p.n, b: p.battery != null ? t('batt.value', { n: p.battery }) : t('batt.unknown') });
       const tt = p.quiet ? quietName(p.quietReason, zoneName(tag, p))
         : p.mode === 'LOST' ? t('stn.lost') + ' · ' + stationText(p) : p.mode === 'TRACK' ? t('stn.track') + ' · ' + stationText(p) : stationText(p);
-      return '<button class="stn ' + (focusN === p.n ? 'on' : '') + '" data-a="focus" data-v="' + p.n + '"><span class="tm">' + time(p.receivedAt) + '</span><span><span class="tt">' + esc(tt) + '</span><br><span class="ts2">' + esc(sub) + '</span></span></button>';
+      return '<button class="stn ' + (focusN === p.n ? 'on' : '') + '" data-a="focus" data-v="' + p.n + '"><span class="tm">' + (p.approxUntil != null ? '~' : '') + time(p.receivedAt) + '</span><span><span class="tt">' + esc(tt) + '</span><br><span class="ts2">' + esc(sub) + '</span></span></button>';
     }
     if (it.type === 'quiet') {
       return '<div class="stn fold"><span class="tt">' + esc(quietName(it.reason, it.zone)) + '<br><span class="ts2">' + esc(it.to ? t('stn.gap_sub', { a: time(it.from), b: time(it.to) }) : t('stn.since', { a: time(it.from) })) + '</span></span></div>';
@@ -569,7 +617,7 @@ function onClick(e) {
     case 'home': location.hash = '#/'; break;
     case 'step': { const tags = app.sorted(); const i = tags.findIndex((x) => x.id === route.id) + Number(v); if (tags[i]) location.hash = '#/t/' + tags[i].id; break; }
     case 'togglemap': hideMap = !hideMap; paint(); setTimeout(() => mapCtl.invalidate(), 50); break;
-    case 'fit': mapCtl.fit(); focusN = null; paintMap(Date.now()); break;
+    case 'fit': mapCtl.fit(true); focusN = null; paintMap(Date.now()); break;
     case 'zoomin': mapCtl.fit(); paintMap(Date.now()); break;
     case 'focus': focusN = Number(v); paint(); break;
     case 'add': keysScreen({ overlay: true }); break;
@@ -656,8 +704,8 @@ function trackSheet(tag) {
     + '<div class="setting"><label for="tdur">' + esc(t('track.how_long')) + '</label><select id="tdur">' + TRACK_DURATIONS_MIN.map((v) => opt(v, 60, duration(v * 60_000))).join('')
     + '<option value="custom">' + esc(t('track.custom')) + '</option></select></div>'
     // 0.6.4: longer runs, up to TRACK_MAX_MIN (duration_min is u16)
-    + '<div class="setting" id="tcrow" hidden><label for="tcn">' + esc(t('track.custom_title')) + '</label><span>'
-    + '<input id="tcn" type="number" min="1" max="47" step="1" value="7" inputmode="numeric" style="width:5em"> '
+    + '<div class="setting" id="tcrow" hidden><label for="tcn">' + esc(t('track.custom_title')) + '</label><span class="numrow">'
+    + '<input id="tcn" type="number" min="1" max="47" step="1" value="7" inputmode="numeric"> '
     + '<select id="tcu"><option value="60">' + esc(t('track.unit_hours')) + '</option><option value="1440" selected>' + esc(t('track.unit_days')) + '</option></select></span></div>'
     + '<p id="tsum"></p><p id="tcap" class="warn" hidden></p>'
     + '<div class="row-btns"><button class="btn filled" id="yes"></button><button class="btn text" id="no">' + t('cancel') + '</button></div>');
@@ -731,6 +779,7 @@ function shareDialog(tag) {
   const warn = () => {
     s.el.innerHTML = '<h2>' + esc(t('share.full_warn_title')) + '</h2><p>' + esc(t('share.full_warn')) + '</p>'
       + '<div class="row-btns"><button class="btn critf" id="wok">' + esc(t('share.full_warn_ok')) + '</button><button class="btn text" id="wno" autofocus>' + esc(t('cancel')) + '</button></div>';
+    s.focus();
     $('#wno', s.el).onclick = () => draw();
     $('#wok', s.el).onclick = () => { level = 'full'; draw(); };
   };
@@ -788,10 +837,12 @@ function sharedDialog(link) {
     + '<div class="row-btns"><button class="btn filled" id="shadd">' + t('shared.add') + '</button><button class="btn text" id="shno">' + t('cancel') + '</button></div>');
   $('#shno', s.el).onclick = s.close;
   $('#shadd', s.el).onclick = () => {
+    const have = app.holds(parsed);
     const by = $('#shby', s.el).value.trim();
     const [added] = app.addFromParsed({ ...parsed, name: $('#shn', s.el).value.trim() || parsed.name, sharedBy: by || t('shared.someone') });
     s.close();
     if (added) { toast(t('shared.added', { name: added.name })); location.hash = '#/t/' + added.id; }
+    else if (have) { toast(t('keys.have', { name: have.name })); location.hash = '#/t/' + have.id; }
   };
 }
 
@@ -815,13 +866,13 @@ function editDialog(tag) {
     + '<div class="field"><label for="emk">' + t('edit.mark') + '</label><select id="emk">' + MARKS.map((m) => {
       const used = app.tags.find((x) => x.id !== tag.id && x.mark.color === m.color && x.mark.symbol === m.symbol);
       return '<option value="' + m.color + '-' + m.symbol + '"' + (tag.mark.color === m.color && tag.mark.symbol === m.symbol ? ' selected' : '') + '>'
-        + esc(t('mark.' + m.color) + ' ' + t('mark.' + m.symbol) + (used ? ' (' + used.name + ')' : '')) + '</option>';
+        + esc(markText(m) + (used ? ' (' + used.name + ')' : '')) + '</option>';
     }).join('') + '</select></div>'
     + (tag.imported || !tag.k0 ? '' : '<p class="pl">' + esc(app.canSaveBackup ? '' : t('edit.not_saved')) + '</p>')
+    + '<div class="row-btns" style="margin:0 0 20px"><button class="btn filled" id="esave">' + t('edit.save') + '</button><button class="btn text" id="ecancel">' + t('cancel') + '</button></div>'
     + (tag.imported ? '<div class="row-btns" style="margin:0 0 8px"><button class="btn tonal" id="eadd">' + t('edit.add_backup') + '</button></div>' : '')
     + (tag.k0 ? '<div class="row-btns" style="margin:0 0 8px"><button class="btn tonal" id="ewelcome">' + t('welcome.send') + '</button></div>' : '')
-    + '<div id="emsg"></div>' + followBox(tag) + '<div class="row-btns"><button class="btn filled" id="esave">' + t('edit.save') + '</button><button class="btn text" id="ecancel">' + t('cancel') + '</button>'
-    + '<button class="btn crito" id="eremove" style="margin-left:auto">' + t('edit.remove') + '</button></div>');
+    + '<div id="emsg"></div>' + followBox(tag) + '<div class="row-btns"><button class="btn crito" id="eremove">' + t('edit.remove') + '</button></div>');
   const report = (r) => {
     if (!r || r.skipped) return r?.skipped ? toast(t('edit.not_saved'), 6000) : null;
     const ok = (r.a ?? 0) + (r.b ?? 0);
@@ -859,6 +910,7 @@ function editDialog(tag) {
   };
   $('#eremove', s.el).onclick = () => {
     s.el.innerHTML = '<h2>' + esc(t('edit.remove')) + '</h2><p>' + esc(t('edit.remove_text', { name: tag.name })) + '</p><div class="row-btns"><button class="btn critf" id="eyes">' + t('edit.remove') + '</button><button class="btn text" id="eno" autofocus>' + t('cancel') + '</button></div>';
+    s.focus();
     $('#eno', s.el).onclick = s.close;
     $('#eyes', s.el).onclick = async () => { s.close(); location.hash = '#/'; report(await app.removeTag(tag.id)); };
   };
@@ -872,12 +924,15 @@ function backupDialog() {
   const step1 = () => {
     s.el.innerHTML = '<h2>' + t('bk.title') + '</h2><p>' + t('bk.lead') + '</p><div class="msg">' + t('phrase.warn') + '</div>'
       + '<div class="row-btns"><button class="btn filled" id="gen">' + t('bk.generate') + '</button><button class="btn text" id="no">' + t('cancel') + '</button></div>';
+    s.focus();
     $('#no', s.el).onclick = s.close;
     $('#gen', s.el).onclick = () => { phrase = app.newPhrase(); words = phrase.split(' '); step2(); };
   };
   const step2 = () => {
     s.el.innerHTML = '<h2>' + t('bk.title') + '</h2><ol class="words">' + words.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ol><p>' + t('bk.shown') + '</p>'
       + '<div class="row-btns"><button class="btn filled" id="next">' + t('bk.next') + '</button></div>';
+    s.hold(); // the words are shown once: an update must not take them away
+    s.focus();
     $('#next', s.el).onclick = step3;
   };
   const step3 = () => {
@@ -885,6 +940,7 @@ function backupDialog() {
     s.el.innerHTML = '<h2>' + t('bk.title') + '</h2><p>' + t('bk.confirm', { a: 3, b: 7, c: 11 }) + '</p>'
       + idx.map((i) => '<div class="field"><label for="w' + i + '">' + t('bk.word', { n: i + 1 }) + '</label><input id="w' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></div>').join('')
       + '<div id="bmsg"></div><div class="row-btns"><button class="btn filled" id="save">' + t('edit.save') + '</button><button class="btn text" id="no">' + t('cancel') + '</button></div>';
+    $('#w2', s.el).focus();
     $('#no', s.el).onclick = s.close;
     $('#save', s.el).onclick = async () => {
       if (!idx.every((i) => $('#w' + i, s.el).value.trim().toLowerCase() === words[i])) { $('#bmsg', s.el).innerHTML = '<div class="msg err">' + t('bk.wrong') + '</div>'; return; }
@@ -908,29 +964,29 @@ function menu() {
   const bk = (bi.b ? '<p class="pl" style="margin:0 0 4px">' + esc(t('bk.from_b', { t: at(bi.b * 1000) })) + '</p>' : '')
     + (bi.a ? '<p class="pl" style="margin:0 0 4px">' + esc(t('bk.from_a', { t: at(bi.a * 1000) })) + '</p>' : '');
   const s = sheet('<h2>' + t('menu.title') + '</h2>' + who + bk
-    + '<div class="menu-row"><span>' + t('menu.language') + '</span><span class="seg">' + LANGS.map(([c, n]) => '<button data-lang="' + c + '" aria-pressed="' + (getLang() === c) + '">' + n + '</button>').join('') + '</span></div>'
+    + '<div class="menu-row"><span>' + t('menu.language') + '</span><select id="mlang" aria-label="' + esc(t('menu.language')) + '">' + LANGS.map(([c, n]) => '<option value="' + c + '" lang="' + c + '"' + (getLang() === c ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></div>'
     + '<div class="menu-row"><span>' + t('menu.units') + '</span><span class="seg">' + ['metric', 'imperial'].map((x) => '<button data-units="' + x + '" aria-pressed="' + (getUnits() === x) + '">' + t('menu.' + x) + '</button>').join('') + '</span></div>'
     + '<div class="menu-row"><span>' + t('menu.theme') + '</span><span class="seg">' + ['system', 'light', 'dark'].map((x) => '<button data-theme="' + x + '" aria-pressed="' + (th === x) + '">' + t('menu.theme_' + x) + '</button>').join('') + '</span></div>'
     + '<button class="menu-item" data-m="add">' + ic('plus') + t('keys.add_more') + '</button>'
-    + '<button class="menu-item" data-m="backup">' + ic('check') + t('bk.menu') + '</button>'
-    + (app.canSaveBackup ? '<button class="menu-item" data-m="bcheck">' + ic('check') + t('bk.check') + '</button>' : '')
+    + '<button class="menu-item" data-m="backup">' + ic('backup') + t('bk.menu') + '</button>'
+    + (app.canSaveBackup ? '<button class="menu-item" data-m="bcheck">' + ic('download') + t('bk.check') + '</button>' : '')
     + '<button class="menu-item" data-m="relays">' + ic('wifi') + t('menu.relays') + '</button>'
     + '<a class="menu-item" href="' + SUPPORT(REF_MENU) + '" target="_blank" rel="noopener noreferrer">' + ic('heart') + t('menu.support') + '</a>'
     + '<button class="menu-item" data-m="about">' + ic('info') + t('menu.about') + '</button>'
-    + '<button class="menu-item" data-m="update">' + ic('check') + t('menu.refresh') + '</button>'
-    + '<button class="menu-item" data-m="forget" style="color:var(--crit)">' + ic('close') + t('menu.signout') + '</button>');
+    + '<button class="menu-item" data-m="update">' + ic('refresh') + t('menu.refresh') + '</button>'
+    + '<button class="menu-item" data-m="forget" style="color:var(--crit-text)">' + ic('exit') + t('menu.signout') + '</button>');
+  $('#mlang', s.el).addEventListener('change', async (e) => { await setLang(e.target.value, { save: true }); s.close(); paint(); });
   s.el.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.lang) { setLang(b.dataset.lang); s.close(); paint(); }
-    else if (b.dataset.units) { setUnits(b.dataset.units); s.close(); paint(); }
+    if (b.dataset.units) { setUnits(b.dataset.units); s.close(); paint(); }
     else if (b.dataset.theme) { try { localStorage.setItem('lt.theme', b.dataset.theme); } catch { /* ignore */ } applyTheme(); s.close(); menu(); }
     else if (b.dataset.m === 'add') { s.close(); keysScreen({ overlay: true }); }
     else if (b.dataset.m === 'backup') { s.close(); backupDialog(); }
     else if (b.dataset.m === 'bcheck') {
       b.disabled = true; b.lastChild.textContent = t('bk.checking');
-      const r = await app.checkBackup().catch(() => ({ offline: true, changes: 0 }));
+      const r = await app.checkBackup().catch(() => ({ offline: true, why: 'signer', changes: 0 }));
       s.close();
-      toast(!r || r.offline ? t('bk.check_offline') : r.changes ? t('bk.updated', { n: r.changes }) : t('bk.uptodate'), 5000);
+      toast(!r || r.offline ? t(r?.why === 'relays' ? 'unlock.offline' : 'bk.check_offline') : r.changes ? t('bk.updated', { n: r.changes }) : t('bk.uptodate'), 5000);
     }
     else if (b.dataset.m === 'relays') { s.close(); relaysDialog(); }
     else if (b.dataset.m === 'about') { s.close(); aboutDialog(); }
@@ -948,10 +1004,19 @@ function aboutDialog() {
 
 function relaysDialog() {
   const s = sheet('');
+  const list = () => {
+    const at = document.activeElement?.dataset?.rm;
+    $('#rlist', s.el).innerHTML = app.relayStatus().map((r) => '<div class="relay"><span class="dotc ' + (r.ok ? '' : 'off') + '"></span><span class="u">' + esc(r.url) + '</span><span>' + t(r.ok ? 'relay.working' : 'relay.failing') + '</span><button class="ib" data-rm="' + esc(r.url) + '" aria-label="' + esc(t('relay.remove', { u: r.url })) + '">' + ic('close') + '</button></div>').join('');
+    $$('[data-rm]', s.el).forEach((b) => {
+      if (b.dataset.rm === at) b.focus({ preventScroll: true });
+      b.onclick = () => {
+        if (app.relays.length <= 1) { $('#rmsg', s.el).innerHTML = '<div class="msg err">' + t('relay.last') + '</div>'; return; }
+        app.setRelays(app.relays.filter((x) => x !== b.dataset.rm)); list();
+      };
+    });
+  };
   const draw = () => {
-    const rs = app.relayStatus();
-    s.el.innerHTML = '<h2>' + t('menu.relays') + '</h2>'
-      + rs.map((r) => '<div class="relay"><span class="dotc ' + (r.ok ? '' : 'off') + '"></span><span class="u">' + esc(r.url) + '</span><span>' + t(r.ok ? 'relay.working' : 'relay.failing') + '</span><button class="ib" style="width:40px;height:40px" data-rm="' + esc(r.url) + '" aria-label="' + esc(t('relay.remove', { u: r.url })) + '">' + ic('close') + '</button></div>').join('')
+    s.el.innerHTML = '<h2>' + t('menu.relays') + '</h2><div id="rlist"></div>'
       + '<div class="field" style="margin-top:14px"><label for="ru">' + t('relay.url') + '</label><input id="ru" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="wss://"></div><div id="rmsg"></div>'
       + '<div class="row-btns"><button class="btn filled" id="radd">' + t('relay.add') + '</button><button class="btn text" id="rreset">' + t('relay.reset') + '</button><button class="btn text" id="rclose">' + t('close') + '</button></div>';
     $('#radd', s.el).onclick = () => {
@@ -962,24 +1027,22 @@ function relaysDialog() {
     };
     $('#rreset', s.el).onclick = () => { app.setRelays([...DEFAULT_RELAYS]); draw(); };
     $('#rclose', s.el).onclick = () => s.close();
-    $$('[data-rm]', s.el).forEach((b) => {
-      b.onclick = () => {
-        if (app.relays.length <= 1) { $('#rmsg', s.el).innerHTML = '<div class="msg err">' + t('relay.last') + '</div>'; return; }
-        app.setRelays(app.relays.filter((x) => x !== b.dataset.rm)); draw();
-      };
-    });
+    list();
   };
   draw();
-  const iv = setInterval(() => { if (!s.el.isConnected) clearInterval(iv); else if (document.activeElement?.id !== 'ru') draw(); }, 2500);
+  s.focus();
+  // only the list: an address being typed stays
+  const iv = setInterval(() => { if (!s.el.isConnected) clearInterval(iv); else list(); }, 2500);
 }
 
 // ------------------------------------------------------------------ boot
 
-setLang(detectLang());
+await setLang(detectLang());
 applyTheme();
 
 const updates = initUpdates({
   canReload: () => {
+    if ($$('.scrim').some((x) => x.dataset.hold || Date.now() - x.dataset.since < DIALOG_WAIT_MS)) return false;
     const a = document.activeElement;
     return !(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.value);
   },
@@ -996,11 +1059,17 @@ window.addEventListener('hashchange', () => {
   if (l && $('#app')) { history.replaceState(null, '', location.pathname + location.search); sharedDialog(l); }
 });
 
+// signed out in another tab: this one has dropped its keys, show what is stored now
+app.onSignedOut = () => { location.hash = ''; location.reload(); };
+
 support.launch();
 if (await app.restoreStay() || app.takeStash()) { renderApp(); if (incomingShare) sharedDialog(incomingShare); }
 else keysScreen({ prefill: incomingShare });
-const wake = () => { app.expireCommands(); app.retryPending(); app.autoCheckBackup(); app.catchUp(); };
+app.retryDeletions();
+const wake = () => { app.checkSession(); app.retryDeletions(); app.expireCommands(); app.retryPending(); app.autoCheckBackup(); app.catchUp(); };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 window.addEventListener('online', wake);
-setInterval(() => { if (document.visibilityState === 'visible') wake(); }, 60_000);
+window.addEventListener('pagehide', () => { app.persistNow(); });
+// a cancelled command must leave the relays also while the page is in the background
+setInterval(() => { if (document.visibilityState === 'visible') wake(); else app.retryDeletions(); }, 60_000);
 if (location.search.includes('debug')) window.__ltDebug = app;

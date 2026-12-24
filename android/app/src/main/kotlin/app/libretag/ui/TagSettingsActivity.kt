@@ -14,6 +14,7 @@ import app.libretag.R
 import app.libretag.data.BatteryModel
 import app.libretag.data.BatterySample
 import app.libretag.data.CritBattery
+import app.libretag.data.KnownList
 import app.libretag.data.SilentNotify
 import app.libretag.data.Status
 import app.libretag.data.StatusLines
@@ -127,7 +128,8 @@ class TagSettingsActivity : ScreenActivity() {
             val (w, e) = Status.wakeSplit(periodMin, c)
             setInterval(t, w, e)
         })
-        small(getString(R.string.ts_cmd_waits, Format.duration(this, (if (listensAt) wakeMin else periodMin) * 60_000L)))
+        // German units end in a full stop already ("1 Std.")
+        small(getString(R.string.ts_cmd_waits, Format.duration(this, (if (listensAt) wakeMin else periodMin) * 60_000L)).replace("..", "."))
         if (t.canCommand) wider(t)
     }
 
@@ -140,7 +142,7 @@ class TagSettingsActivity : ScreenActivity() {
         label(getString(R.string.ts_mesh_after), null)
         pad(chips(QuietMesh.HOLD_CHOICES, if (t.guarding) 0 else t.holdUnits, {
             if (it == 0) getString(R.string.ts_mesh_after_every) else Format.duration(this, it * QuietMesh.HOLD_UNIT_S * 1000)
-        }) { v -> if (!t.guarding) app.store.updateTracker(t.id) { it.copy(holdUnits = v) } }.apply { isEnabled = !t.guarding })
+        }, enabled = !t.guarding) { v -> app.store.updateTracker(t.id) { it.copy(holdUnits = v) } })
         small(getString(if (t.guarding) R.string.ts_mesh_after_guard else R.string.ts_mesh_after_sub))
         pad(switchItem(R.drawable.ic_track, getString(R.string.ts_at_once), getString(R.string.ts_at_once_sub), t.reportAtOnce || t.guarding,
             enabled = !t.guarding) { on -> setReportAtOnce(t, on) })
@@ -184,7 +186,7 @@ class TagSettingsActivity : ScreenActivity() {
         // the owner's devices: on = Things (quiet while one is near), off = People
         val near = !t.people
         val devices = t.knownDevices.map { it.name.ifBlank { it.address } }
-        val devWait = near && (t.cableDirty || (devices.isNotEmpty() && !t.knownOnTag))
+        val devWait = near && (t.cableDirty || KnownList.waits(t))
         val devSub = when {
             !near && t.type == "person" -> getString(R.string.ts_devices_people_note)
             else -> withState(devices.joinToString(", ").ifEmpty { getString(R.string.ts_devices_none) }, if (devWait) waits else null)
@@ -278,7 +280,7 @@ class TagSettingsActivity : ScreenActivity() {
         val n = listOf(
             t.cableDirty,
             !t.wifiTag && t.zones.isNotEmpty() && !t.zonesOnTag,
-            !t.people && t.knownDevices.isNotEmpty() && !t.knownOnTag,
+            KnownList.waits(t),
         ).count { it }
         val connected = app.usb.tagFor(t)
         // a connection that just came (cable or Bluetooth) takes the settings that wait for it
@@ -320,10 +322,11 @@ class TagSettingsActivity : ScreenActivity() {
         return row
     }
 
-    private fun chips(values: List<Int>, cur: Int, label: (Int) -> String, onPick: (Int) -> Unit) = ChipGroup(this).apply {
-        isSingleSelection = true; isSelectionRequired = true
+    private fun chips(values: List<Int>, cur: Int, label: (Int) -> String, enabled: Boolean = true, onPick: (Int) -> Unit) = ChipGroup(this).apply {
+        // the chips' touch areas already keep the lines apart
+        isSingleSelection = true; isSelectionRequired = true; chipSpacingVertical = 0
         for (v in values) addView(Chip(this@TagSettingsActivity).apply {
-            text = label(v); isCheckable = true; isChecked = v == cur; id = View.generateViewId()
+            text = label(v); isCheckable = true; isChecked = v == cur; id = View.generateViewId(); isEnabled = enabled
             setOnClickListener { onPick(v) }
         })
     }
@@ -361,7 +364,9 @@ class TagSettingsActivity : ScreenActivity() {
             if (same && t.pending?.kind != CommandKind.INTERVAL.name) return
             lifecycleScope.launch {
                 if (TagOps.setInterval(min, every)) {
-                    app.store.updateTracker(t.id) { it.copy(intervalMin = min, reportEvery = every, pending = it.pending?.takeIf { p -> p.kind != CommandKind.INTERVAL.name }) }
+                    app.store.updateTracker(t.id) { it.copy(intervalMin = min, reportEvery = every) }
+                    // an earlier choice on its way by radio must not undo this one: its mailbox entries go too
+                    if (app.store.get(t.id)?.pending?.kind == CommandKind.INTERVAL.name) app.cancelCommand(t.id)
                     content.snack(getString(R.string.set_written))
                 } else content.snack(getString(R.string.svc_write_failed))
             }

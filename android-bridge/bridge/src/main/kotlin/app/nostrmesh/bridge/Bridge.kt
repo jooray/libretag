@@ -201,13 +201,18 @@ interface MeshLink {
 
 interface Publisher {
     suspend fun publish(event: JsonObject): Boolean
+    /** As [publish], one try per relay: for the outbox, which has its own retries. */
+    suspend fun publishOneTry(event: JsonObject): Boolean = publish(event)
+    /** True once a subscribe relay is connected (false: none within [timeoutMs]). */
+    suspend fun awaitConnected(timeoutMs: Long): Boolean = true
     fun subscribe(subId: String, filters: List<JsonObject>)
     /** Relays [publish] writes to. */
     val publishUrls: List<String> get() = emptyList()
     /** One-shot query (until EOSE or a timeout) on the subscribe relays. */
     suspend fun query(filters: List<JsonObject>): List<JsonObject> = emptyList()
     /**
-     * As [query], and true only when every connected subscribe relay answered with EOSE and none hit [maxEvents]
+     * As [query], and true only when a connected subscribe relay answered with EOSE, every other one did too or refuses
+     * queries (CLOSED, or no answer several times in a row), and none hit [maxEvents]
      * (PROTOCOL.md 4, deletions). A publisher that cannot tell says false: commands then wait for the check.
      */
     suspend fun queryEose(filters: List<JsonObject>, maxEvents: Int = 64): Pair<List<JsonObject>, Boolean> = query(filters) to false
@@ -341,9 +346,10 @@ class Bridge(
     @Volatile private var lastAnnounceMs: Long? = null
     @Volatile private var lastCommandAt = 0L
     // PROTOCOL.md 4, "Cancelling": after a start, and once the deletion memory overflowed, no command entry goes out
-    // before the relays were asked for its deletions (EOSE). delLoaded: the 48 h of deletions were read at start.
+    // before the relays were asked for its deletions (EOSE). delLoaded: the 48 h of deletions were read.
     @Volatile private var delLoaded = false
     @Volatile private var delLoadStarted = false
+    private val delLoading = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var delOverflow = false
     private var delEvictedSeen = 0L
     private val delChecked = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
@@ -948,8 +954,9 @@ class Bridge(
     }
 
     /**
-     * Another bridge's radio took a command frame (PROTOCOL.md 4.1): the runner-up stays silent, the group knows
-     * the report it went for (answer wait), and a fallback flood ("2") of the same entry is not sent twice.
+     * Another bridge says its radio took a command frame (PROTOCOL.md 4.1): the group knows the report it went for
+     * (answer wait). From a trusted key ([noteTrusted]) the runner-up stays silent, and a fallback flood ("2") of the
+     * same entry is not sent twice. From a key that is only announced it is a hint ([cmdHint]).
      */
     private fun onCmdNote(ev: NostrEvent, form: String, now: Long) {
         if (form != "1" && form != "2") return
@@ -969,6 +976,32 @@ class Bridge(
     private fun noteCounts(cmd: Mailbox.Command, pubkey: String, now: Long) =
         pubkey in peerKeys || isAnnounced(pubkey, now) || pubkey in cmd.p
 
+    /** A "command sent" note that settles the entry: from a configured peer, or a key the owner named in p. */
+    private fun noteTrusted(cmd: Mailbox.Command, pubkey: String) = pubkey in peerKeys || pubkey in cmd.p
+
+    /**
+     * When the first "command sent" note of a key that is only announced came since the report was heard, or null.
+     * Anyone can announce a key, and the note carries no proof, so it delays this bridge's send
+     * ([Market.cmdRoundStep]) and does not end it. A note from before the hearing is worth nothing: no bridge can
+     * have sent for the report then.
+     */
+    private fun cmdHint(cmd: Mailbox.Command, heardAtMs: Long, now: Long): Long? =
+        synchronized(lock) { cmdNotes[cmd.id]?.toList() }.orEmpty()
+            .filter { it.at >= heardAtMs && noteCounts(cmd, it.pubkey, now) }.minOfOrNull { it.at }
+
+    /**
+     * This bridge's radio heard another report of the entry's group, not a copy of report [y], since [y] was heard:
+     * the tag's answer to a send of the group (R34), whichever bridge made it. A kind 4243 from a relay does not count
+     * here: its x is public in the group's entries, so the author of a false hint could make one too.
+     */
+    private fun answerHeard(cmd: Mailbox.Command, y: String, heardAtMs: Long): Boolean {
+        val g = cmd.group ?: return false
+        val own = mailbox.groupEntryOf(g, y)
+        return mailbox.groupYsOf(g).any { (x, e) ->
+            e != own && synchronized(lock) { (groupHeard[g]?.get(x) ?: 0L) > heardAtMs }
+        }
+    }
+
     /** An entry that arrives after another bridge's "command sent" note for it: the note counts now. */
     private fun applyCmdNotes(cmd: Mailbox.Command, now: Long) {
         for (n in synchronized(lock) { cmdNotes[cmd.id]?.toList() }.orEmpty()) applyCmdNote(cmd, n.pubkey, n.y, n.form, now)
@@ -980,6 +1013,9 @@ class Bridge(
         count("lt_cmd_note_seen")
         // either form: the group's Pc went on air for report y, a later report may be the answer (F10)
         cmdRef(cmd, y, reportPaths.get(y, now)?.heardAtMs ?: now)
+        if (!noteTrusted(cmd, pubkey)) return
+        // after a lost round the entry waits for the next copy of the report: that copy needs no send any more
+        if (form == "1" && synchronized(lock) { id in lostRounds }) mailbox.release(cmd, now)
         if (form == "2") {
             val f = synchronized(lock) { fallbacks.remove(id) } ?: return
             f.job?.cancel()
@@ -1032,7 +1068,7 @@ class Bridge(
         for (a in mailbox.match(y, now + 1, now, setOf(pubkey), ack = true)) sendAck(a, y, rec, now)
         val cmd = mailbox.match(y, now + 1, now, setOf(pubkey)) { planFor(it, rec, now).send != "none" }.firstOrNull() ?: return
         count("lt_cmd_late")
-        deliver(cmd, y, rec, now)
+        deliver(cmd, y, rec, now, late = true)
     }
 
     // ------------------------------------------------------------------ ACK entries (PROTOCOL.md 4.3)
@@ -1075,7 +1111,7 @@ class Bridge(
             fl("tx_skip", "xa" to a.payload.copyOf(4), "what" to "ack", "reason" to "hourly_cap")
             return false
         }
-        mailbox.take(a, now) // one live ACK per locked key and report
+        mailbox.take(a) // one live ACK per locked key and report
         mailboxChanged()
         busyCount.incrementAndGet()
         ackJob(y, scope.launch {
@@ -1105,7 +1141,7 @@ class Bridge(
     private suspend fun ackSend(a: Mailbox.Command, y: String, rec: ReportPaths.Entry, planned: Planned, atMs: Long?): Tx {
         val plan = planned.plan
         val hs = planned.hashSize
-        val dg = ackDatagram(a, plan, hs) ?: run { mailbox.release(a); return Tx.CANCELLED }
+        val dg = ackDatagram(a, plan, hs) ?: run { mailbox.release(a, clock()); return Tx.CANCELLED }
         val pa = dg.copyOf(QuietMesh.ACK_LEN).hex()
         val xa = dg.copyOf(4)
         if (plan.form == "near") {
@@ -1135,7 +1171,7 @@ class Bridge(
                 else -> "lost_claim"
             }
             if (skip != null) {
-                mailbox.release(a)
+                mailbox.release(a, clock())
                 fl("tx_skip", "xa" to xa, "what" to "ack_routed", "reason" to skip)
                 return Tx.CANCELLED
             }
@@ -1145,7 +1181,7 @@ class Bridge(
         val r = transmit(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, dg, route, "libretag", ack = true,
             what = what, idKey = "xa", id = xa, atMs = atMs, entry = a)
         if (r != Tx.OK) {
-            if (atMs == null || r != Tx.RADIO) mailbox.release(a)
+            if (atMs == null || r != Tx.RADIO) mailbox.release(a, clock())
             return r
         }
         val t = clock()
@@ -1210,12 +1246,12 @@ class Bridge(
     }
 
     /**
-     * A "command sent" note (either form) for entry [cmd] that counts (the trust rule of ACK claims), whenever it
+     * A "command sent" note (either form) for entry [cmd] from a trusted key ([noteTrusted]), whenever it
      * came: before this bridge's round, or before the entry reached it. The entry is for one report, so it went
      * on air for that report.
      */
-    private fun cmdNoted(cmd: Mailbox.Command, now: Long): Boolean =
-        synchronized(lock) { cmdNotes[cmd.id]?.toList() }.orEmpty().any { noteCounts(cmd, it.pubkey, now) }
+    private fun cmdNoted(cmd: Mailbox.Command): Boolean =
+        synchronized(lock) { cmdNotes[cmd.id]?.toList() }.orEmpty().any { noteTrusted(cmd, it.pubkey) }
 
     /** "Miss" note: a timed entry fell due and was not sent (radio, blocked, late, no_path). */
     private fun missNote(cmd: Mailbox.Command, reason: String) {
@@ -1237,7 +1273,8 @@ class Bridge(
         else -> rec?.hops ?: 255
     }
 
-    private fun deliver(cmd: Mailbox.Command, y: String, rec: ReportPaths.Entry, now: Long) {
+    /** [late]: the entry came after its report ([Market.cmdRoundStep]). */
+    private fun deliver(cmd: Mailbox.Command, y: String, rec: ReportPaths.Entry, now: Long, late: Boolean = false) {
         val plan = planFor(cmd, rec, now)
         val route = routeOf(plan) ?: return
         stat { it.copy(recognised = it.recognised + 1) }
@@ -1246,49 +1283,39 @@ class Bridge(
             return drop("libretag", "command for $y: open flood limit per hour")
         }
         val answerWait = answerWait(cmd, y)
-        mailbox.take(cmd, now) // once per x and key, whatever the election says
+        mailbox.take(cmd) // one delivery at a time per x and key
         mailboxChanged()
         val region = if (plan.send == "flood") floodRegion(plan.plan.scope, rec, plan.viaScope) else null
         scope.launch {
-            if (!deletionGate(cmd, y)) { mailbox.release(cmd); return@launch }
-            if (cmdNoted(cmd, clock())) {
+            if (!deletionGate(cmd, y)) { mailbox.reopen(cmd, clock()); return@launch }
+            if (cmdNoted(cmd)) {
                 // another bridge already put this entry on air (its note came before our round, or before the
-                // entry reached us): the report is answered for this key, the entry stays taken
+                // entry reached us): the report is answered for this key
+                mailbox.release(cmd, clock())
                 count("lt_cmd_noted_skip")
                 fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "noted")
                 return@launch
             }
             // the claim round before every untimed send (1.5 s, PROTOCOL.md 4.1), zero-hop included
             val place = claimPlace(y, planHops(plan, rec), config.electionMs, cmd, rec.p?.unhex())
-            val takeover = place == 1 && run {
-                // the runner-up: the winner's radio refused or it went silent (no "command sent" note in time).
-                // With a known send of the group the winner may be in its answer wait: no takeover before
-                // CMD_TAKEOVER_MS after that wait ended (PROTOCOL.md 4.3)
-                delay(QuietMesh.CMD_TAKEOVER_MS)
-                var aw = answerWait
-                var step: String
-                do {
-                    val t = clock()
-                    step = Market.cmdRoundStep("takeover", 1, cmdNoted(cmd, t), mailbox.pending(cmd.id),
-                        t - rec.heardAtMs, config.lateMaxMs, aw, QuietMesh.CMD_TAKEOVER_MS)
-                    if (step == "wait") {
-                        count("lt_cmd_takeover_waits")
-                        delay(maxOf(0, rec.heardAtMs + aw + QuietMesh.CMD_TAKEOVER_MS - t))
-                        aw = 0
-                    }
-                } while (step == "wait")
-                step == "send"
+            var step = roundStep("round", place, cmd, y, rec, 0, late)
+            if (step == "takeover" || step == "wait") {
+                step = takeover(cmd, y, rec, if (place == 0) 0 else answerWait, late, place)
+                if (step == "send" && place != 0) {
+                    count("lt_cmd_takeover")
+                    fl("cmd_takeover", "xc" to cmd.payload.copyOf(4), "y" to y)
+                }
             }
-            if (takeover) {
-                count("lt_cmd_takeover")
-                fl("cmd_takeover", "xc" to cmd.payload.copyOf(4), "y" to y)
-            } else if (place != 0) {
-                // the winner's note sets the group's ref ([onCmdNote]); the tags of this report stay closed
-                mailbox.release(cmd)
+            if (step != "send") {
+                // a trusted note or the tag's answer settles the report; without either its next copy gets another
+                // round, and a note that comes later still closes the entry ([applyCmdNote])
                 synchronized(lock) { lostRounds[cmd.id] = cmd }
-                if (cmdNoted(cmd, clock())) cmdRef(cmd, y, rec.heardAtMs)
+                if (step == "noted" || step == "gone") mailbox.release(cmd, clock()) else mailbox.reopen(cmd, clock())
+                if (step == "noted") cmdRef(cmd, y, rec.heardAtMs)
                 log(Activity.Direction.INFO, "libretag", "príkaz pre $y vyšle iný most")
-                fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "lost_claim", "place" to place)
+                val reason = if (place != 0) "lost_claim" else if (step == "noted") "noted" else "answered"
+                if (place == 0) count("lt_cmd_${reason}_skip")
+                fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to reason, "place" to place)
                 return@launch
             }
             if (answerWait > 0) {
@@ -1304,13 +1331,52 @@ class Bridge(
                 }
             }
             afterAck(y) // the ACK for this report goes first, the command 300 ms after it
-            if (send(cmd, route, region, null) == Tx.OK) {
+            val tx = send(cmd, route, region, null)
+            if (tx == Tx.RADIO || tx == Tx.BUDGET) mailbox.reopen(cmd, clock()) // open for the report's next copy
+            if (tx == Tx.OK) {
                 log(Activity.Direction.DOWN, "libretag", "príkaz pre $y (${routeText(route)})")
                 sendRef(cmd, y, rec.heardAtMs)
                 cmdRef(cmd, y, rec.heardAtMs)
                 cmdSentNote(cmd, y, 1)
                 afterCommandSend(cmd, plan, rec, null)
             }
+        }
+    }
+
+    private fun hintWait(place: Int) = Market.HINT_WAIT_MS + if (place == 0) 0 else QuietMesh.CMD_TAKEOVER_MS
+
+    private fun roundStep(stage: String, place: Int, cmd: Mailbox.Command, y: String, rec: ReportPaths.Entry,
+                          answerWaitMs: Long, late: Boolean, hintOver: Boolean = false): String {
+        val t = clock()
+        val hint = cmdHint(cmd, rec.heardAtMs, t)
+        val pending = mailbox.pending(cmd.id) && !(hint != null && answerHeard(cmd, y, rec.heardAtMs))
+        return Market.cmdRoundStep(stage, place, cmdNoted(cmd), pending, t - rec.heardAtMs, config.lateMaxMs, answerWaitMs,
+            QuietMesh.CMD_TAKEOVER_MS, hint?.let { if (hintOver) hintWait(place) else t - it }, late)
+    }
+
+    /**
+     * The runner-up: "send" when the winner's radio refused or it went silent (no "command sent" note in time). With
+     * a known send of the group the winner may be in its answer wait: no takeover before [QuietMesh.CMD_TAKEOVER_MS]
+     * after that wait ended (PROTOCOL.md 4.3). A note of a key that is only announced holds back the runner-up, and
+     * also the winner ([place] 0), for [hintWait].
+     */
+    private suspend fun takeover(cmd: Mailbox.Command, y: String, rec: ReportPaths.Entry, answerWaitMs: Long, late: Boolean,
+                                 place: Int): String {
+        if (place != 0) delay(QuietMesh.CMD_TAKEOVER_MS)
+        var aw = answerWaitMs
+        var hintOver = false
+        while (true) {
+            val hint = cmdHint(cmd, rec.heardAtMs, clock())
+            val step = roundStep("takeover", place, cmd, y, rec, aw, late, hintOver)
+            if (step != "wait") return step
+            count("lt_cmd_takeover_waits")
+            var until = if (aw > 0) rec.heardAtMs + aw + QuietMesh.CMD_TAKEOVER_MS else 0L
+            if (hint != null) {
+                until = maxOf(until, hint + hintWait(place))
+                hintOver = true
+            }
+            delay(maxOf(0, until - clock()))
+            aw = 0
         }
     }
 
@@ -1513,11 +1579,19 @@ class Bridge(
 
     enum class Tx { OK, RADIO, BUDGET, CANCELLED }
 
-    /** Transmits a taken mailbox entry unless it was cancelled or heard on air meanwhile. */
+    /**
+     * Transmits a taken mailbox entry unless it was cancelled or heard on air meanwhile. After [Tx.RADIO] the entry
+     * is still in flight, and after [Tx.BUDGET] an untimed one: the caller retries, releases or reopens it.
+     */
     private suspend fun send(cmd: Mailbox.Command, route: Route, region: String?, atMs: Long?): Tx {
         if (!mailbox.pending(cmd.id)) {
             if (!mailbox.wasSent(cmd.id)) log(Activity.Direction.INFO, "libretag", "príkaz ${cmd.ys.first()} zrušený, nevysielam")
             fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "cancelled")
+            return Tx.CANCELLED
+        }
+        if (mailbox.dropReplaced(cmd)) {
+            count("lt_cmd_replaced_skip")
+            fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "replaced")
             return Tx.CANCELLED
         }
         val now = clock()
@@ -1529,12 +1603,12 @@ class Bridge(
             return Tx.CANCELLED
         }
         if (cmd.group != null && cmd.timed && mailbox.groupDone(cmd.group)) {
-            mailbox.release(cmd)
+            mailbox.release(cmd, clock())
             fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "group_done")
             return Tx.CANCELLED
         }
         if (openFloodBlocked(cmd, route, now)) {
-            mailbox.release(cmd)
+            if (cmd.timed) mailbox.release(cmd, clock())
             count("lt_open_floods_limited")
             drop("libretag", "command ${cmd.ys.first()}: open flood limit per hour")
             fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "reason" to "hourly_cap")
@@ -1543,7 +1617,7 @@ class Bridge(
         val r = transmit(Frames.CHANNEL_LIBRETAG, Frames.DATA_TYPE_LIBRETAG, cmd.payload, route, "libretag", timed = cmd.timed,
             region = region, what = "cmd", idKey = "xc", id = cmd.payload.copyOf(4), atMs = atMs, entry = cmd)
         if (r != Tx.OK) {
-            if (r == Tx.BUDGET || !cmd.timed) mailbox.release(cmd)
+            if (r == Tx.BUDGET && cmd.timed) mailbox.release(cmd, clock())
             return r
         }
         val t = clock()
@@ -1638,12 +1712,12 @@ class Bridge(
             }
             if (rec == null && ownSlot(cmd)) {
                 // the owner's own node (PROTOCOL.md 4.1): its app's command goes zero-hop at the slot even unheard
-                mailbox.take(cmd, now)
+                mailbox.take(cmd)
                 mailboxChanged()
-                if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS || mailbox.payloadSent(cmd.payload)) { mailbox.release(cmd); continue }
+                if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS || mailbox.payloadSent(cmd.payload)) { mailbox.release(cmd, clock()); continue }
                 val blocked = timedBlocked(cmd, now)
                 if (blocked != null) {
-                    mailbox.release(cmd)
+                    mailbox.release(cmd, clock())
                     fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "at" to cmd.at, "reason" to blocked)
                     continue
                 }
@@ -1678,10 +1752,10 @@ class Bridge(
                 log(Activity.Direction.INFO, "libretag", "timed entry for $y asks for a nearer bridge, not sending")
                 continue
             }
-            mailbox.take(cmd, now) // one delivery per event and per tag
+            mailbox.take(cmd) // one delivery per event and per tag
             mailboxChanged()
             if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS) {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 missNote(cmd, "late") // the bridge was not running at `at`
                 continue
             }
@@ -1695,13 +1769,13 @@ class Bridge(
                 answeredSince(cmd.group, rec, now)?.let { x -> closeGroup(cmd.group, x, null, now, "ďalšie hlásenie trackera pred slotom") }
             }
             if (cmd.group != null && mailbox.groupDone(cmd.group)) {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "at" to cmd.at, "reason" to "group_done")
                 continue
             }
             val blocked = timedBlocked(cmd, now)
             if (blocked != null) {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 drop("libretag", "časovaný príkaz pre $y: $blocked") // no claim either: we would not send
                 fl("tx_skip", "xc" to cmd.payload.copyOf(4), "what" to "cmd", "at" to cmd.at, "reason" to blocked)
                 missNote(cmd, "blocked")
@@ -1709,12 +1783,12 @@ class Bridge(
             }
             val route = routeOf(plan)!!
             if (cmd.ack && !ackReserve(now)) { // the ACK budget (120 an hour) holds for timed ACKs too
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 missNote(cmd, "blocked")
                 continue
             }
             if (!cmd.ack && openFloodBlocked(cmd, route, now)) {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 count("lt_open_floods_limited")
                 missNote(cmd, "blocked")
                 continue
@@ -1736,17 +1810,17 @@ class Bridge(
             // an ACK at a slot: no claim, sent at `at` (never more than 2 s early)
             delay(maxOf(atMs - clock(), 0L))
             if (!timedRetry(cmd, atMs) { ackSend(cmd, y, rec, plan, atMs) != Tx.RADIO }) {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 missNote(cmd, "radio")
             }
             return
         }
         // the claim goes out the lead before `at` (without waiting for a relay, R23); decided at `at`
         delay(maxOf(atMs - config.timedClaimLeadMs - clock(), 0L))
-        if (!deletionGate(cmd, y)) { mailbox.release(cmd); return }
+        if (!timedGate(cmd, y, atMs)) return
         val wait = maxOf(atMs - clock(), 0L)
         if (!claimAndWait(y, planHops(plan, rec), maxOf(wait, config.electionMs), cmd, null)) {
-            mailbox.release(cmd)
+            mailbox.release(cmd, clock())
             log(Activity.Direction.INFO, "libretag", "príkaz pre $y vyšle iný most")
             return
         }
@@ -1767,7 +1841,7 @@ class Bridge(
             }
             result == Tx.BUDGET -> missNote(cmd, "blocked")
             !ok -> {
-                mailbox.release(cmd)
+                mailbox.release(cmd, clock())
                 missNote(cmd, "radio")
             }
         }
@@ -1794,7 +1868,19 @@ class Bridge(
             log(Activity.Direction.DOWN, "libretag", "časovaný príkaz pre ${cmd.ys.first()} z vlastného uzla (zero-hop)")
             cmd.via?.let { v -> cmdRef(cmd, v, reportPaths.get(v, clock())?.heardAtMs ?: clock()) } // F10
             cmdSentNote(cmd, cmd.via ?: cmd.ys.first(), 1)
-        } else if (!ok) mailbox.release(cmd)
+        } else if (!ok) mailbox.release(cmd, clock())
+    }
+
+    /**
+     * The deletion gate of a timed entry, asked again until the end of the slot's retry window. False: the entry is
+     * given up, with a miss note when the relays did not answer (none when a deletion was found).
+     */
+    private suspend fun timedGate(cmd: Mailbox.Command, y: String, atMs: Long): Boolean {
+        if (timedRetry(cmd, atMs) { deletionGate(cmd, y) }) return true
+        val unchecked = mailbox.pending(cmd.id)
+        mailbox.release(cmd, clock())
+        if (unchecked) missNote(cmd, "blocked")
+        return false
     }
 
     /** Runs [attempt] at once and after a radio error every 2 s until `at + 20 s`; true when it settled. */
@@ -1819,14 +1905,14 @@ class Bridge(
             count("lt_mailbox_open_off")
             return
         }
-        mailbox.take(cmd, now)
+        mailbox.take(cmd)
         mailboxChanged()
         val atMs = cmd.at!! * 1000
-        if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS) { mailbox.release(cmd); missNote(cmd, "late"); return }
+        if (now > atMs + QuietMesh.TIMED_RETRY_UNTIL_MS) { mailbox.release(cmd, clock()); missNote(cmd, "late"); return }
         if (mailbox.blindTxSince(via, now - 86400_000L) >= QuietMesh.BLIND_PER_DAY ||
             mailbox.blindTxSince("pk:${cmd.pubkey}", now - 86400_000L) >= QuietMesh.BLIND_PER_DAY ||
             mailbox.blindTxTotalSince(now - 86400_000L) >= QuietMesh.BLIND_PER_24H) {
-            mailbox.release(cmd)
+            mailbox.release(cmd, clock())
             missNote(cmd, "blocked")
             return
         }
@@ -1835,7 +1921,7 @@ class Bridge(
         scope.launch {
             try {
                 delay(maxOf(atMs - clock(), 0L))
-                if (!deletionGate(cmd, cmd.ys.first())) { mailbox.release(cmd); return@launch }
+                if (!timedGate(cmd, cmd.ys.first(), atMs)) return@launch
                 var result = Tx.RADIO
                 val ok = timedRetry(cmd, atMs) {
                     result = send(cmd, Route.Flood, floodRegion(plan.plan.scope, null), atMs)
@@ -1848,7 +1934,7 @@ class Bridge(
                     cmdRef(cmd, via, t) // F10
                     cmdSentNote(cmd, via, 1)
                     log(Activity.Direction.DOWN, "libretag", "slepý LOST pre ${cmd.ys.first()} (flood)")
-                } else if (result == Tx.BUDGET) missNote(cmd, "blocked") else if (!ok) { mailbox.release(cmd); missNote(cmd, "radio") }
+                } else if (result == Tx.BUDGET) missNote(cmd, "blocked") else if (!ok) { mailbox.release(cmd, clock()); missNote(cmd, "radio") }
             } finally { busyCount.decrementAndGet() }
         }
     }
@@ -1884,7 +1970,7 @@ class Bridge(
             out["nm-del"] = listOf(deletionFilter(nowS))
             if (!delLoadStarted) {
                 delLoadStarted = true
-                scope.launch { loadDeletions() }
+                loadDeletions()
             }
         }
         dmSubscription()?.let { out["nm-dm"] = it }
@@ -2096,7 +2182,8 @@ class Bridge(
             if (rp != null && !atPlausible(cmd.at!! * 1000, rp)) return drop("libretag", "časovaný príkaz mimo okna hlásenia ${rp.x}")
         }
         if (!ev.verify()) return
-        lastCommandAt = maxOf(lastCommandAt, ev.createdAt)
+        // the cursor of the relay subscription: this app's own events say nothing about what the relays hold
+        if (relay != LOCAL) lastCommandAt = maxOf(lastCommandAt, ev.createdAt)
         if (mailbox.isCancelled(ev.id, ev.pubkey)) return // the deletion came first
         if (cmd.timed && cmd.group != null && mailbox.groupDone(cmd.group)) return // the tracker already answered
         if (entry.anchor) {
@@ -2148,10 +2235,17 @@ class Bridge(
     private fun atPlausible(atMs: Long, rec: ReportPaths.Entry) =
         atMs >= rec.heardAtMs - config.timedMaxLateMs && atMs <= rec.lastUseMs + config.timedMaxAfterReportMs
 
-    private fun deletionFilter(nowS: Long, id: String? = null) = buildJsonObject {
+    /**
+     * All deletions of mailbox entries, or those of [cmd]. These name the author: only the entry's own key can delete
+     * it, and other keys' deletions must not fill the answer.
+     */
+    private fun deletionFilter(nowS: Long, cmd: Mailbox.Command? = null) = buildJsonObject {
         put("kinds", buildJsonArray { add(JsonPrimitive(Lt2.KIND_DELETION)) })
-        if (id == null) put("#k", buildJsonArray { add(JsonPrimitive(Lt2.KIND_COMMAND.toString())) })
-        else put("#e", buildJsonArray { add(JsonPrimitive(id)) })
+        if (cmd == null) put("#k", buildJsonArray { add(JsonPrimitive(Lt2.KIND_COMMAND.toString())) })
+        else {
+            put("authors", buildJsonArray { add(JsonPrimitive(cmd.pubkey)) })
+            put("#e", buildJsonArray { add(JsonPrimitive(cmd.id)) })
+        }
         put("since", nowS - Lt2.COMMAND_MAX_TTL_MS / 1000)
     }
 
@@ -2162,22 +2256,40 @@ class Bridge(
         }
     }
 
-    /** At start: every deletion of a mailbox entry of the last 48 h, from every connected relay, until EOSE. */
-    private suspend fun loadDeletions() {
-        val (evs, ok) = relays.queryEose(listOf(deletionFilter(clock() / 1000)), maxEvents = 20_000)
-        applyDeletions(evs)
-        delLoaded = ok
-        count(if (ok) "lt_deletions_loaded" else "lt_deletions_load_incomplete")
+    /**
+     * After a start: every deletion of a mailbox entry of the last 48 h, from every connected relay, until EOSE. The
+     * relays connect in the background, so it first waits for one. One load at a time.
+     */
+    private fun loadDeletions() {
+        if (!delLoading.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                if (!relays.awaitConnected(10_000)) return@launch
+                val (evs, ok) = relays.queryEose(listOf(deletionFilter(clock() / 1000)), maxEvents = 20_000)
+                applyDeletions(evs)
+                delLoaded = ok
+                count(if (ok) "lt_deletions_loaded" else "lt_deletions_load_incomplete")
+            } finally {
+                delLoading.set(false)
+            }
+        }
+    }
+
+    /** Once a minute while the relays are in use: the load again, until one was complete. */
+    fun retryDeletionLoad() {
+        if (delLoadStarted && !delLoaded) loadDeletions()
     }
 
     /**
      * True when no stored deletion can be missing for [cmd]. After a start (before the 48 h of deletions were read)
      * and after the deletion memory overflowed, it asks the relays for deletions of this very event and needs EOSE.
+     * Not for the host app's own entries: they and their deletions come from this app, also without any relay.
      */
     private suspend fun deletionsChecked(cmd: Mailbox.Command): Boolean {
+        if (cmd.relay == LOCAL) return true
         if (delLoaded && !delOverflow) return true
         if (synchronized(lock) { cmd.id in delChecked }) return true
-        val (evs, ok) = relays.queryEose(listOf(deletionFilter(clock() / 1000, cmd.id)))
+        val (evs, ok) = relays.queryEose(listOf(deletionFilter(clock() / 1000, cmd)))
         applyDeletions(evs)
         if (ok) synchronized(lock) { delChecked[cmd.id] = clock() }
         count(if (ok) "lt_cmd_deletions_checked" else "lt_cmd_deletions_unchecked")
@@ -2424,7 +2536,7 @@ class Bridge(
         for (e in due) {
             val json = runCatching { Json.parseToJsonElement(e.event) as? JsonObject }.getOrNull()
             if (json == null) { outbox.done(e.id); continue }
-            if (relays.publish(json)) {
+            if (relays.publishOneTry(json)) {
                 outbox.done(e.id)
                 published(e.key, "outbox_published")
                 log(Activity.Direction.UP, e.profile, "published from the outbox (retry ${e.tries + 1})")

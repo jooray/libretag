@@ -457,14 +457,19 @@ bool lt_bridge_cmd_claim_counts(bool peer, bool announced, bool named, bool time
 }
 
 lt_cmd_step_t lt_bridge_cmd_round_step(int stage, size_t place, bool noted, bool pending, uint32_t age_ms,
-				       uint32_t answer_wait_ms)
+				       uint32_t answer_wait_ms, uint32_t hint_age_ms, bool late_entry)
 {
-	if (stage == LT_CMD_STAGE_ROUND) {
-		return place == 0 ? LT_CMD_STEP_SEND : place == 1 ? LT_CMD_STEP_TAKEOVER : LT_CMD_STEP_LOST;
-	}
+	bool hint = hint_age_ms != LT_HINT_NONE;
+
 	if (noted) return LT_CMD_STEP_NOTED;
+	if (stage == LT_CMD_STAGE_ROUND) {
+		if (place == 0) return hint && !late_entry ? LT_CMD_STEP_WAIT : LT_CMD_STEP_SEND;
+		return place == 1 ? LT_CMD_STEP_TAKEOVER : LT_CMD_STEP_LOST;
+	}
 	if (!pending) return LT_CMD_STEP_GONE;
+	if (hint && late_entry) return LT_CMD_STEP_LOST;
 	if (answer_wait_ms > 0 && age_ms < answer_wait_ms + LT_CMD_TAKEOVER_MS) return LT_CMD_STEP_WAIT;
+	if (hint && hint_age_ms < lt_hint_wait_ms(place)) return LT_CMD_STEP_WAIT;
 	return age_ms <= LT_CMD_LATE_MAX_MS ? LT_CMD_STEP_SEND : LT_CMD_STEP_LATE;
 }
 
@@ -490,7 +495,7 @@ void lt_note_ring_add(lt_note_ring_t *r, const uint8_t e8[8], const uint8_t y[4]
 }
 
 const lt_cmd_note_t *lt_note_ring_find(const lt_note_ring_t *r, const uint8_t e8[8],
-				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, int fallback,
+				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, bool hints, int fallback,
 				       uint32_t up_ms)
 {
 	const lt_cmd_note_t *best = NULL;
@@ -500,10 +505,68 @@ const lt_cmd_note_t *lt_note_ring_find(const lt_note_ring_t *r, const uint8_t e8
 		if (!(n->flags & LT_NOTE_F_USED) || memcmp(n->e8, e8, 8) != 0) continue;
 		if (up_ms - n->up_ms > LT_NOTE_KEEP_MS) continue;
 		if (fallback >= 0 && ((n->flags & LT_NOTE_F_FALLBACK) != 0) != (fallback != 0)) continue;
-		if (!lt_bridge_ack_claim_counts(false, (n->flags & LT_NOTE_F_KNOWN) != 0, n->id, p, p_count)) continue;
+		if (!lt_bridge_ack_claim_counts(false, hints && (n->flags & LT_NOTE_F_KNOWN), n->id, p, p_count)) continue;
 		if (!best || up_ms - n->up_ms < up_ms - best->up_ms) best = n;
 	}
 	return best;
+}
+
+uint32_t lt_note_ring_hint(const lt_note_ring_t *r, const uint8_t e8[8], uint32_t heard_ms, uint32_t up_ms)
+{
+	uint32_t age = LT_HINT_NONE;
+	if (!r || !e8) return LT_HINT_NONE;
+	for (size_t i = 0; i < LT_NOTE_RING; i++) {
+		const lt_cmd_note_t *n = &r->e[i];
+		uint32_t a = up_ms - n->up_ms;
+		if (!(n->flags & LT_NOTE_F_KNOWN) || memcmp(n->e8, e8, 8) != 0) continue;
+		if (a > LT_NOTE_KEEP_MS || a > up_ms - heard_ms) continue; /* too old, or from before the hearing */
+		if (age == LT_HINT_NONE || a > age) age = a;
+	}
+	return age;
+}
+
+void lt_eose_note(lt_eose_health_t *h, unsigned relay, lt_eose_t what)
+{
+	if (!h || relay >= LT_EOSE_RELAYS) return;
+	h->miss[relay] = what == LT_EOSE_ANSWERED ? 0
+			 : what == LT_EOSE_CLOSED || h->miss[relay] >= LT_EOSE_MISSES ? LT_EOSE_MISSES
+			 : (uint8_t)(h->miss[relay] + 1u);
+}
+
+bool lt_eose_complete(const lt_eose_health_t *h, uint8_t up_mask, uint8_t eose_mask)
+{
+	if (!h || !(up_mask & eose_mask)) return false;
+	for (unsigned i = 0; i < LT_EOSE_RELAYS; i++) {
+		if ((up_mask & (1u << i)) && !(eose_mask & (1u << i)) && h->miss[i] < LT_EOSE_MISSES) return false;
+	}
+	return true;
+}
+
+bool lt_hour_ring_full(const lt_hour_ring_t *r, uint32_t now_s)
+{
+	/* n < LT_OPEN_FLOODS_PER_HOUR: a free slot; else the oldest one decides (pos points to it) */
+	return r && r->n >= LT_OPEN_FLOODS_PER_HOUR && now_s - r->s[r->pos] < 3600u;
+}
+
+void lt_hour_ring_add(lt_hour_ring_t *r, uint32_t now_s)
+{
+	if (!r) return;
+	r->s[r->pos] = now_s;
+	r->pos = (uint8_t)((r->pos + 1u) % LT_OPEN_FLOODS_PER_HOUR);
+	if (r->n < LT_OPEN_FLOODS_PER_HOUR) r->n++;
+}
+
+uint32_t lt_relay_retry_ms(uint32_t *backoff_ms, bool was_up, uint32_t up_for_ms, bool other_up)
+{
+	if (was_up && up_for_ms >= LT_RELAY_STABLE_MS) {
+		*backoff_ms = LT_RELAY_BACKOFF_MS;
+		return LT_RELAY_RECONNECT_MS;
+	}
+	uint32_t cap = other_up ? LT_RELAY_BACKOFF_OTHER_MS : LT_RELAY_BACKOFF_MAX_MS;
+	uint32_t wait = *backoff_ms < LT_RELAY_BACKOFF_MS ? LT_RELAY_BACKOFF_MS : *backoff_ms;
+	if (wait > cap) wait = cap;
+	*backoff_ms = wait * 2u > cap ? cap : wait * 2u;
+	return wait;
 }
 
 static bool del_live(const lt_del_early_t *d, uint32_t now)

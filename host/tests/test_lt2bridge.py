@@ -16,6 +16,7 @@ from nostrmesh.ledger import Ledger
 from nostrmesh.localapi import LocalApiRadio
 from nostrmesh.nostr import Event, sign_event
 from nostrmesh.radio import Datagram, Ether, MemoryDirectRadio, MemoryRadio, RadioError
+from vloop import run
 
 T0 = 1_763_200_000
 KEYS = Keys(bytes(range(32)))
@@ -118,10 +119,6 @@ def make(radio=None, now=T0, ledger=None, key=None, auto_anchor=True, **lt):
 
         br.on_datagram = on_datagram
     return br
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 def mailbox_event(pc, ys, route="near", created_at=T0 - 100, exp=None, sk=None, binding=False, extra=()):
@@ -629,8 +626,12 @@ def test_refused_send_leaves_the_report_open_for_its_next_copy():
     assert [d.payload for d in br.radio.sent] == [pc]
 
 
-def test_two_bridges_over_shared_relay_one_transmits():
+@pytest.mark.parametrize("trusted", [True, False])
+def test_two_bridges_over_shared_relay_one_transmits(trusted):
+    """Peers: the winner's "command sent" note ends it. Bridges that know each other only by announcement: the note
+    is a hint, and without an answer of the tag the runner-up repeats the frame (PROTOCOL.md 4.1)."""
     p, pc = report(80), command(80)
+    peers = [secp.pubkey(k(i)).hex() for i in (901, 902)] if trusted else []
 
     class SharedPool(Pool):
         def __init__(self, hub):
@@ -646,7 +647,7 @@ def test_two_bridges_over_shared_relay_one_transmits():
     async def go():
         hub, ether = [], Ether()
         # each bridge has its own key and announces it; b proves it heard the report (PROTOCOL.md 4.1)
-        a, b = make(radio=MemoryDirectRadio(ether), key=k(901)), make(radio=MemoryDirectRadio(ether), key=k(902))
+        a, b = [make(radio=MemoryDirectRadio(ether), key=k(i), peers=peers) for i in (901, 902)]
         for br in (a, b):
             br.pool = SharedPool(hub)
             hub.append(br)
@@ -661,8 +662,9 @@ def test_two_bridges_over_shared_relay_one_transmits():
         return a, b
 
     a, b = run(go())
-    assert a.radio.sent == [] and [d.payload for d in b.radio.sent] == [pc]  # b heard it with fewer hops
-    assert a.stats.c["lt_cmd_lost_claim"] == 1
+    assert [d.payload for d in b.radio.sent] == [pc]  # b heard it with fewer hops
+    assert [d.payload for d in a.radio.sent] == ([] if trusted else [pc])
+    assert a.stats.c["lt_cmd_lost_claim"] == int(trusted) and a.stats.c["lt_cmd_takeover"] == int(not trusted)
 
 
 @pytest.mark.timeout(5)

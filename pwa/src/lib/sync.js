@@ -26,6 +26,7 @@ export function queryRelay(pool, url, filter, maxWait = 8000) {
     const timer = setTimeout(() => finish(false), maxWait);
     Promise.resolve().then(() => pool.ensureRelay(url, { connectionTimeout: Math.max(1000, maxWait - 1000) })).then((r) => {
       relay = r;
+      pool.onRelayConnectionSuccess?.(url);
       if (done) return;
       sub = r.subscribe([filter], {
         eoseTimeout: maxWait * 3, // our own timer decides; this one must not fake an EOSE first
@@ -111,4 +112,16 @@ export async function findBeyondWindow(chain, lastN, items, { cap = 65_536, bloc
     await pause();
   }
   return null;
+}
+
+/** One filter to every relay: the events, deduplicated, and whether at least one relay answered in full (a real EOSE). */
+export async function queryAll(pool, relays, filter, maxWait = 8000) {
+  const byId = new Map();
+  let answered = false;
+  await Promise.all([...new Set(relays)].map(async (url) => {
+    const q = await queryRelay(pool, url, filter, maxWait);
+    if (q.ok) answered = true;
+    for (const ev of q.events) byId.set(ev.id, ev);
+  }));
+  return { events: [...byId.values()], answered };
 }

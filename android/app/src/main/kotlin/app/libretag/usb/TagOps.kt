@@ -2,7 +2,9 @@ package app.libretag.usb
 
 import app.libretag.DiagLog
 import app.libretag.LibreTagApp
+import app.libretag.R
 import app.libretag.data.KnownDevice
+import app.libretag.data.KnownList
 import app.libretag.data.Tracker
 
 /** What a write over the cable did. */
@@ -58,13 +60,18 @@ object TagOps {
         if (t.people) return app.usb.session { c ->
             if (c.command(ConsoleCommands.ANCHOR_CLEAR).any { it.startsWith("OK") }) WriteResult.OK else WriteResult.FAILED
         } ?: WriteResult.FAILED
+        var adopt = emptyList<AnchorEntry>()
         val r = app.usb.session { c ->
             val list = c.command(ConsoleCommands.ANCHOR_LIST)
             if (unknown(list)) return@session WriteResult.UNSUPPORTED
-            // phones paired with blepair live on the tag as IRK anchors: keep them
-            val irks = ConsoleParsers.parseAnchors(list).filter { it.kind == "irk" && it.irkHex != null }
+            // no list, no write: the clear below would lose the phones the tag paired with
+            if (list.none { it.startsWith("END") }) return@session WriteResult.FAILED
+            // phones paired with blepair live on the tag as IRK anchors: the ones the owner did not remove stay
+            val plan = KnownList.plan(ConsoleParsers.parseAnchors(list), t)
+            adopt = plan.adopt
             if (!c.command(ConsoleCommands.ANCHOR_CLEAR).any { it.startsWith("OK") }) return@session WriteResult.FAILED
-            for (k in irks) c.command(ConsoleCommands.anchorAddIrk(k.irkHex!!, k.address))
+            for (k in plan.keep) if (c.command(ConsoleCommands.anchorAddIrk(k.irkHex!!, k.address)).none { it.startsWith("ANCHOR") || it.startsWith("OK") })
+                return@session WriteResult.FAILED
             for (d in t.knownDevices.filter { it.kind != "irk" }) {
                 val cmd = runCatching {
                     if (d.kind == "name") ConsoleCommands.anchorAddName(d.name) else ConsoleCommands.anchorAddAddress(d.address)
@@ -73,9 +80,50 @@ object TagOps {
             }
             WriteResult.OK
         } ?: WriteResult.FAILED
-        if (r == WriteResult.OK) app.store.updateTracker(t.id) { it.copy(knownOnTag = true) }
+        if (r == WriteResult.OK) app.store.updateTracker(t.id) { cur ->
+            // a removal made while this ran is still to be written
+            KnownList.adopted(cur, adopt, System.currentTimeMillis(), ::phoneName)
+                .copy(knownRemoved = cur.knownRemoved - t.knownRemoved.toSet(),
+                    knownOnTag = cur.knownDevices.map { it.address } == t.knownDevices.map { it.address } && cur.knownRemoved == t.knownRemoved)
+        }
         return r
     }
+
+    /** Phones the tag paired with that the app does not list (paired from another phone): shown from now on. */
+    suspend fun adoptPhones(t: Tracker) {
+        if (t.people || !app.usb.tagFor(t) || !app.usb.supports("anchor")) return
+        val add = KnownList.plan(readAnchors() ?: return, app.store.get(t.id) ?: return).adopt
+        if (add.isNotEmpty()) app.store.updateTracker(t.id) { KnownList.adopted(it, add, System.currentTimeMillis(), ::phoneName) }
+    }
+
+    /**
+     * A name for a newly paired phone. The tracker reports only the phone's identity address
+     * (`PAIR bonded with <addr> (public)`), and Android does not tell an app its own Bluetooth
+     * address, so the app cannot say whether it was this phone: "Phone", then "Phone 2", "Phone 3".
+     */
+    fun phoneName(known: List<KnownDevice>): String {
+        val taken = known.map { it.name }.toSet()
+        val first = app.getString(R.string.kd_phone)
+        if (first !in taken) return first
+        return (2..99).map { app.getString(R.string.kd_phone_n, it) }.firstOrNull { it !in taken } ?: first
+    }
+
+    /**
+     * `newkey`: a new K0 on the tag, its counter from 0. The key, or null when the tag did not give one other than
+     * [old]. The tag stays unlocked: [lock] comes once the app has stored the key.
+     */
+    suspend fun newKey(old: String): String? = app.usb.session { c ->
+        val said = TrackerStatus.parse(c.cmd("newkey")).keyHex
+        (said ?: c.status().keyHex)?.takeIf { !it.equals(old, ignoreCase = true) }
+    }
+
+    /** K0 leaves the tag; from now on its console asks for our key (PROTOCOL.md 6). */
+    suspend fun lock(): Boolean = app.usb.session { c -> c.command("lock").any { it.startsWith("OK locked") } } ?: false
+
+    /** `unpair`: true once the tag shows a K0 other than [old], so the old pairing is really gone. */
+    suspend fun unpair(old: String): Boolean = app.usb.session { c ->
+        TrackerStatus.unpaired(c.command("unpair", maxMs = 5000), old) || TrackerStatus.unpaired(c.command("status"), old)
+    } ?: false
 
     /**
      * `blescan <s>`: the tag scans Bluetooth around it; the list comes after [seconds]. Active by
@@ -118,7 +166,7 @@ object TagOps {
             if (t.people && !c.command(ConsoleCommands.ANCHOR_CLEAR).any { it.startsWith("OK") || it.startsWith("ERR unknown") }) return@session WriteResult.FAILED
             WriteResult.OK
         } ?: WriteResult.FAILED
-        if (r == WriteResult.OK && !t.people && t.knownDevices.isNotEmpty() && app.usb.supports("anchor")) {
+        if (r == WriteResult.OK && !t.people && (t.knownDevices.isNotEmpty() || KnownList.waits(t)) && app.usb.supports("anchor")) {
             val k = writeKnown(t)
             if (k != WriteResult.OK) return k
         }

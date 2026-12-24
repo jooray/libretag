@@ -657,4 +657,18 @@ theorem requeue_only_without_gap (q : Nat) (seen : List Nat) (n : Nat) (rq : Boo
         simpa using this
     · rw [ite_eq_right h2] at h; cases h
 
+/-! ### Fingerprint bytes and old firmware -/
+
+/-- `report_fp24`: the 24-bit fingerprint from byte 38 and bytes 44 and 45 of a report. -/
+def reportFp (b38 b44 b45 : Nat) : Nat := b38 + 256 * (b44 + 256 * b45)
+
+/-- `mayRunOlder` (QuietPlan.kt, cmdorder.js): the tag may still run a command older than its last one, so the
+    app must not offer to send again. A report with a command shows it by its fingerprint: 8 bits up to 0.11.x.
+    Without one the firmware version from USB decides, `(major, minor)`; unknown counts as old. -/
+def mayRunOlder (firmware : Option (Nat × Nat)) (cmdSeq cmdFp : Nat) : Bool :=
+  if cmdSeq ≠ 0 then cmdFp / 256 % 65536 == 0
+  else match firmware with
+    | some (major, minor) => major == 0 && decide (minor < 12)
+    | none => true
+
 end LibreTag.CmdOrder

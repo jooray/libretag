@@ -35,7 +35,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-en.png">
 <link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../style.css?v=3">
+<link rel="stylesheet" href="../style.css?v=4">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -53,7 +53,7 @@
       <a href="#agents">AI agents</a>
     </nav>
     <div class="top-r">
-      <details class="langs"><summary aria-label="Language: English">EN</summary><ul><li><a href="../bridge/" hreflang="en" lang="en" aria-current="true"><b>EN</b> English</a></li><li><a href="../sk/bridge/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/bridge/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/bridge/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/bridge/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/bridge/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
+      <details class="langs"><summary aria-label="EN English">EN</summary><ul><li><a href="../bridge/" hreflang="en" lang="en" aria-current="true"><b>EN</b> English</a></li><li><a href="../sk/bridge/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/bridge/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/bridge/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/bridge/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/bridge/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
     </div>
   </div>
 </header>
@@ -63,103 +63,107 @@
   <div class="wrap">
     <div>
       <p class="crumb"><a href="../">Back to LibreTag</a></p>
-      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h1>Run your own bridge</h1></div>
+      <h1>Run your own bridge</h1>
       <p class="lede">A bridge is a MeshCore radio node and a small program, or a standalone ESP32-S3 board that runs both. It carries LibreTag reports from the mesh to Nostr relays and brings the owner's confirmations and commands back to the tag. Anyone can run one, and every new bridge makes the network sturdier and the shared mesh quieter.</p>
       <div class="cta">
         <a class="btn" href="#phone">Set up on a phone</a>
         <a class="btn ghost" href="#computer">Set up on a computer</a>
         <a class="btn ghost" href="#standalone">Standalone ESP32-S3</a>
       </div>
-      <p class="status">Current versions: Android bridge 0.7.0, Python bridge 0.8.0 (both previews), and an experimental standalone ESP32-S3 firmware.</p>
+      <p class="status">Current versions: Nostr bridge app 0.8.1 and Python bridge 0.9.1 (both previews), and experimental firmware 0.18.0 for standalone Heltec boards. The LibreTag app has been a bridge since version 0.15.0.</p>
     </div>
   </div>
 </section>
 
 <section id="what" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>What a bridge does</h2></div>
+    <h2>What a bridge does</h2>
     <p class="sec-intro">It sits between the MeshCore LoRa mesh and the Nostr relays on the internet, and it passes traffic both ways.</p>
     <ul class="rows">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Listens on the mesh</h3><p>It listens on the <code>#libretag</code> channel. Reports are encrypted for the tag's owner, so the bridge can't read them. It publishes each one to Nostr relays, signed with a new random key.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Passes answers back</h3><p>When the owner's app confirms a report, the bridge that heard it sends the confirmation back zero-hop, so no repeater forwards it. For a tag one or two repeaters away it answers along that short path. Commands wait in a Nostr mailbox and go out when the tag listens.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Checks what it sends</h3><p>It sends only commands signed with the key the tag's own report points to, so a stranger can't use your bridge to talk to someone's tag. It keeps its own airtime limits. When several bridges hear the same report, one of them answers: before sending, each listens briefly for the same answer on air.</p></li>
+      <li><h3>Listens on the mesh</h3><p>It listens on the <code>#libretag</code> channel. Reports are encrypted for the tag's owner, so the bridge can't read them. It publishes each one to Nostr relays, signed with a new random key.</p></li>
+      <li><h3>Passes answers back</h3><p>When the owner's app confirms a report, the bridge that heard it sends the confirmation back zero-hop, so no repeater forwards it. For a tag a few repeaters away it answers along that short path. Commands wait in a Nostr mailbox and go out when the tag listens.</p></li>
+      <li><h3>Checks what it sends</h3><p>It sends only commands signed with the key the tag's own report points to, so a stranger can't use your bridge to talk to someone's tag. It keeps its own airtime limits. When several bridges hear the same report, one of them answers: before sending, each listens briefly for the same answer on air.</p></li>
     </ul>
     <div class="testing" id="why">
-      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Why run one</h3></div>
+      <h3 class="sub-h2">Why run one</h3>
       <ul class="feat">
-        <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>A quieter mesh</h3><p>Every bridge is one more place where a tag gets its answer without sending the report further through the repeaters. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Tags can be found</h3><p>Over Nostr the app hears a tag only where some bridge hears it. A bridge in your town means the tags in your town reach their owners, wherever the owners are.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Nothing to sign up for</h3><p>There is no account to create. The bridge holds no tag's keys and decrypts nothing. Its only identity is a bridge key it makes for itself, used to announce itself on Nostr and to agree with other bridges on who sends.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Anyone can run one</h3><p>No company runs the bridges. They announce themselves on Nostr, and the app addresses commands to the ones that heard a tag. If you have a MeshCore node and a phone or computer that stays on, you can add one.</p></div></li>
+        <li><h3>A quieter mesh</h3><p>Every bridge is one more place where a tag gets its answer without sending the report further through the repeaters. The more bridges there are, the less traffic tags put on the community mesh that everyone on MeshCore shares.</p></li>
+<li><h3>Tags can be found</h3><p>Over Nostr the app hears a tag only where some bridge hears it. A bridge in your town means the tags in your town reach their owners, wherever the owners are.</p></li>
+<li><h3>Nothing to sign up for</h3><p>The bridge holds no tag's keys and decrypts nothing. Its only identity is a bridge key it makes for itself, used to announce itself on Nostr and to agree with other bridges on who sends.</p></li>
+<li><h3>Anyone can run one</h3><p>No company runs the bridges. They announce themselves on Nostr, and the app addresses commands to the ones that heard a tag. If you have a MeshCore node and a phone or computer that stays on, you can add one.</p></li>
       </ul>
     </div>
   </div>
 </section>
 
-<section id="setup" class="tint">
+<section id="setup">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Pick a setup</h2></div>
+    <h2>Pick a setup</h2>
     <p class="sec-intro">All three follow the same bridge rules. A phone is quicker to set up. On a computer the bridge runs as a service that restarts itself after a failure. A standalone ESP32-S3 board needs no host computer or phone and is still experimental.</p>
     <div class="hw three">
       <article>
         <span class="role">Option A</span>
-        <h3>Android phone</h3>
-        <p>A MeshCore companion node over Bluetooth, an Android phone that stays on near it, MeshCore Hub and the Nostr bridge app. The radio stays in MeshCore Hub, so you can keep chatting.</p>
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Android phone</h3></div>
+        <p>A MeshCore companion node over Bluetooth and an Android phone near it, with MeshCore Hub and the LibreTag app. You don't need a tag of your own. The radio stays in MeshCore Hub, so you can keep chatting.</p>
         <a class="btn" href="#phone">Steps</a>
       </article>
       <article>
         <span class="role">Option B</span>
-        <h3>Computer</h3>
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Computer</h3></div>
         <p>A MeshCore companion node on USB and a computer that stays on: a Raspberry Pi, a home server or a Mac. The Python bridge runs as a service that restarts itself.</p>
         <a class="btn" href="#computer">Steps</a>
       </article>
       <article>
         <span class="role exp">Option C · Experimental</span>
-        <h3>Standalone ESP32-S3</h3>
-        <p>A single Heltec ESP32-S3 LoRa board (V4.3 or V3 / Wireless Stick Lite V3) running ZephCore directly on Wi-Fi. No Raspberry Pi or phone needed.</p>
+        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h3>Standalone ESP32-S3</h3></div>
+        <p>A single Heltec ESP32-S3 LoRa board (V4.3 or V3 / Wireless Stick Lite V3) running ZephCore directly on Wi-Fi. It doesn't need a Raspberry Pi or a phone.</p>
         <a class="btn" href="#standalone">Steps</a>
       </article>
     </div>
     <div class="own" id="firmware">
       <h3>First: the companion node</h3>
       <p>Options A and B need a MeshCore node with <b>companion</b> firmware, not repeater firmware. For a phone, flash the Bluetooth (BLE) companion build for your board. For a computer, flash the USB companion build. You can also use the companion role of <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a> (MeshCore on Zephyr), which LibreTag itself is built on. Option C skips this step and flashes its own ZephCore bridge firmware directly.</p>
-      <ul class="plain"><li>The easiest way to flash MeshCore is the <a href="https://meshcore.io/flasher" rel="noopener" target="_blank">MeshCore web flasher</a>, in a browser that supports Web Serial, such as Chrome. Pick your board and the companion firmware (USB or BLE).</li><li>Set the node's radio to the preset your local network uses. In Slovakia and Hungary that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia uses 869.432&nbsp;MHz with the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li><li>Give the bridge a node of its own. The Python bridge reads the node's whole message queue, so it can't share a node with the phone you chat on.</li></ul>
+      <ul class="plain"><li>The easiest way to flash MeshCore is the <a href="https://meshcore.io/flasher" rel="noopener" target="_blank">MeshCore web flasher</a>, in a browser that supports Web Serial, such as Chrome. Pick your board and the companion firmware (USB or BLE).</li><li>Set the node's radio to the preset your local network uses. In Slovakia and Hungary that is 869.618&nbsp;MHz, 62.5&nbsp;kHz, SF7, CR5; Czechia uses 869.432&nbsp;MHz with the same SF7 / 62.5&nbsp;kHz / CR5. Elsewhere, ask your local MeshCore community.</li><li>A bridge on a computer needs a node of its own. The Python bridge reads the node's whole message queue, so it can't share a node with the phone you chat on.</li></ul>
     </div>
   </div>
 </section>
 
-<section id="phone">
+<section id="phone" class="tint">
   <div class="wrap">
     <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Option A: a bridge on an Android phone</h2></div>
     <div class="own flush">
-      <p>The Nostr bridge app talks to your node through the <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a> of MeshCore Hub. MeshCore Hub is MeshCore Open with the Local API, a small change on top of MeshCore Open, built from <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">a pull request to MeshCore Open</a>.</p>
-      <ol><li>Install MeshCore Hub from <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, which keeps it updated, or as an APK from <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. It installs next to MeshCore Open, but only one of the two can be connected to the radio at a time.</li><li>In MeshCore Hub, connect to your companion node and in Settings turn on <i>Keep connected in the background</i>.</li><li>Download <code>nostrmesh-bridge-&lt;version&gt;.apk</code> from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest LibreTag release</a> and install it. Its signing certificate SHA-256 is the same as the LibreTag app's: <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Open the Nostr bridge and turn on its switch. When MeshCore Hub asks, allow the bridge and let it add the channels it needs.</li><li>Allow the battery optimisation exemption when the bridge asks for it. On Android 12 and newer also allow <i>Alarms &amp; reminders</i> (Settings &gt; Apps &gt; Special app access), or commands at a set time may go out late.</li><li>In the bridge's settings, fill in the flood region with the scopes this bridge serves, narrow first and separated by commas, for example <code>sk-ke, sk</code>. Left empty, the bridge uses the radio's setting in MeshCore Hub.</li></ol>
-      <p class="note">After a reboot or an app update the bridge starts again by itself if it was on. Its screen shows the MeshCore Hub and relay status, statistics and recent activity.</p>
+      <p>The LibreTag app is a bridge too. While it is connected to your node, it passes on the reports of every tag the node hears, not only yours. It reaches the node through the <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a> of MeshCore Hub. MeshCore Hub is MeshCore Open with that one small change, built from <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">a pull request to MeshCore Open</a>.</p>
+      <ol><li>Install MeshCore Hub from <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, which keeps it updated, or as an APK from <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. It installs next to MeshCore Open, but only one of the two can be connected to the radio at a time.</li><li>In MeshCore Hub, connect to your companion node. Then open <i>Settings</i> &gt; <i>App Settings</i> and turn on <i>Keep connected in the background</i>. The Local API is on from the start.</li><li>Install LibreTag from <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a> or as an APK from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest release</a>. Both apps are signed with the same certificate, SHA-256 <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Open LibreTag and allow it to run in the background. When MeshCore Hub asks, allow LibreTag and let it add the <code>#libretag</code> channel. If you don't see the question, switch to MeshCore Hub.</li><li>Check it. The top of LibreTag should say <i>mesh</i>, and the menu item <i>Bridge for other tags</i> should say it is on and how much it has sent. The bridge is on by default, and you can turn it off there.</li></ol>
+      <p class="note">The bridge works while the phone is online and the app is connected to your node. It stops 15 minutes after that connection drops and starts again when the node is back. It signs everything with new keys, so it has no npub of its own.</p>
+    </div>
+    <div class="guide" style="margin-top:28px">
+      <h3 class="sub-h">The separate Nostr bridge app</h3>
+      <p>The Nostr bridge app does the same job without LibreTag. It also carries messages of other devices on <code>#nostr</code>, and you can set its flood region yourself. Install <code>nostrmesh-bridge-&lt;version&gt;.apk</code> from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest release</a>, turn on its switch and allow it in MeshCore Hub. On Android 12 and newer also allow <i>Alarms &amp; reminders</i> (Settings &gt; Apps &gt; Special app access), or commands at a set time may go out late. If LibreTag is on the same phone, turn the bridge off in one of them: two bridges on one node send the same packets twice.</p>
     </div>
   </div>
 </section>
 
-<section id="computer" class="tint">
+<section id="computer">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h2>Option B: a bridge on a computer</h2></div>
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Option B: a bridge on a computer</h2></div>
     <div class="guide">
       <p>The Python bridge, <code>nostrmesh</code>, runs on Linux and macOS. It needs <code>git</code> and <a href="https://docs.astral.sh/uv/" rel="noopener" target="_blank">uv</a>, and it can reach the node in three ways:</p>
       <ul class="plain"><li><b>companion_serial</b>: a companion node on USB. The simplest choice. It answers tags zero-hop, but it can't answer along a path, because the companion doesn't tell it the path of what it heard. Its floods go in the node's own scope.</li><li><b>kiss</b>: a node with KISS modem firmware. The bridge then sees every raw packet, can answer along a short path and scopes its floods itself.</li><li><b>local_api</b>: MeshCore Hub on an Android phone connected over USB, through <code>adb forward</code>. The radio stays in MeshCore Hub.</li></ul>
       <ol class="steps">
-        <li><h3>Get the code</h3><div class="code"><pre><code>git clone https://github.com/jooray/libretag ~/libre-tag
+        <li><h3>Get the code</h3><div class="code"><pre tabindex="0"><code>git clone https://github.com/jooray/libretag ~/libre-tag
 cd ~/libre-tag/host
 uv sync --frozen</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>The service templates expect the checkout in <code>~/libre-tag</code>.</p></li>
-        <li><h3>Find the node's port</h3><div class="code"><pre><code># macOS
+        <li><h3>Find the node's port</h3><div class="code"><pre tabindex="0"><code># macOS
 ls /dev/cu.usbmodem*
 # Linux
 ls /dev/ttyACM* /dev/ttyUSB*
 
 # what the node hears (Ctrl-C to stop); adds #libretag if it is missing
 uv run nostrmesh listen -p /dev/ttyACM0 --add-channels</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>On Linux your user has to be in the group that owns the port, usually <code>dialout</code> or <code>uucp</code>. If it isn't, add it once with <code>sudo usermod -aG dialout $USER</code> and log in again. That is the only step that needs sudo.</p></li>
-        <li><h3>Make the config and the bridge key</h3><div class="code"><pre><code>mkdir -p ~/.config/nostrmesh
+        <li><h3>Make the config and the bridge key</h3><div class="code"><pre tabindex="0"><code>mkdir -p ~/.config/nostrmesh
 cp bridge.example.toml ~/.config/nostrmesh/bridge.toml
 uv run nostrmesh bridge-key -o ~/.config/nostrmesh/bridge.key</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p><code>bridge-key</code> writes the key with mode 600 and prints only its npub. Keep the key file to yourself.</p></li>
-        <li><h3>Set the radio, the regions and the relays</h3><p>Open <code>~/.config/nostrmesh/bridge.toml</code> and change these lines. <code>bridge.example.toml</code> explains every other setting, and the defaults are fine.</p><div class="code"><pre><code>[radio]
+        <li><h3>Set the radio, the regions and the relays</h3><p>Open <code>~/.config/nostrmesh/bridge.toml</code> and change these lines. <code>bridge.example.toml</code> explains every other setting, and the defaults are fine.</p><div class="code"><pre tabindex="0"><code>[radio]
 adapter = "companion_serial"    # or "kiss", or "local_api"
 port = "/dev/ttyACM0"           # macOS: /dev/cu.usbmodem1101
 add_channels = true
@@ -176,14 +180,14 @@ publish = ["wss://nostr.cypherpunk.today", "wss://relay.primal.net"]
 sf = 7
 bw_hz = 62500
 cr = 5</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><ul class="plain"><li><code>regions</code> lists the flood scopes the bridge serves, narrow first: your kraj and neighbouring kraje, the macro-region if the country has one, then the country. In Slovakia the kraj scopes are <code>sk-ba</code>, <code>sk-tt</code>, <code>sk-tn</code>, <code>sk-nr</code> (<code>sk-zapad</code>), <code>sk-za</code>, <code>sk-bb</code> (<code>sk-stred</code>), <code>sk-ke</code>, <code>sk-po</code> (<code>sk-vychod</code>), and the country is <code>sk</code>. In Czechia they are <code>cz-pha</code>, <code>cz-stc</code>, <code>cz-jhc</code>, <code>cz-plz</code>, <code>cz-kvk</code>, <code>cz-ulk</code>, <code>cz-lbk</code>, <code>cz-hkk</code>, <code>cz-pak</code>, <code>cz-vys</code>, <code>cz-jmk</code>, <code>cz-olk</code>, <code>cz-zlk</code> and <code>cz-msk</code>, and the country is <code>cz</code>. List your own kraj, neighbouring ones you hear tags from, your macro-region, and the country. The bridge lists them in its announcement and answers a report in that report's scope.</li><li><code>[airtime]</code> has to match the node's preset. The example is SF7 / 62.5&nbsp;kHz / CR&nbsp;4/5. With <code>local_api</code> the bridge reads the preset from the node and warns when the config differs.</li><li><code>[relays]</code>: the defaults are the same relays the app and the Android bridge use.</li></ul></li>
-        <li><h3>Run it once by hand</h3><div class="code"><pre><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Watch the log for a minute or two (what to look for is <a href="#check">below</a>), then stop it with Ctrl-C.</p></li>
-        <li><h3>Run it as a service</h3><p><code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge after a failure and never gives up. On Linux:</p><div class="code"><pre><code>mkdir -p ~/.config/systemd/user
+        <li><h3>Run it once by hand</h3><div class="code"><pre tabindex="0"><code>uv run nostrmesh run -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Watch the log for a minute or two (what to look for is <a href="#check">below</a>), then stop it with Ctrl-C.</p></li>
+        <li><h3>Run it as a service</h3><p><code>host/deploy/</code> has two templates; nothing installs them for you. The systemd unit restarts the bridge after a failure and never gives up. On Linux:</p><div class="code"><pre tabindex="0"><code>mkdir -p ~/.config/systemd/user
 cp ~/libre-tag/host/deploy/nostrmesh.service ~/.config/systemd/user/
 # check the uv path in ExecStart against: command -v uv
 systemctl --user daemon-reload
 systemctl --user enable --now nostrmesh
 loginctl enable-linger "$USER"      # keep it running after you log out
-journalctl --user -u nostrmesh -f   # the log</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>On macOS, with launchd (it doesn't expand <code>~</code>, so write the full path):</p><div class="code"><pre><code>cp ~/libre-tag/host/deploy/local.nostrmesh.plist ~/Library/LaunchAgents/
+journalctl --user -u nostrmesh -f   # the log</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>On macOS, with launchd (it doesn't expand <code>~</code>, so write the full path):</p><div class="code"><pre tabindex="0"><code>cp ~/libre-tag/host/deploy/local.nostrmesh.plist ~/Library/LaunchAgents/
 # replace /Users/YOU with your home directory, check the uv path (command -v uv)
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.nostrmesh.plist
 launchctl print gui/$(id -u)/local.nostrmesh   # state, last exit code
@@ -191,67 +195,68 @@ tail -f ~/Library/Logs/nostrmesh.log            # the log</code></pre><button cl
       </ol>
       <h3 class="sub-h">Through MeshCore Hub on a phone</h3>
       <p>Plug the phone into the computer and forward the Local API port. MeshCore Hub asks whether to allow the bridge and shows a fingerprint; <code>nostrmesh pairing</code> prints the same one.</p>
-      <div class="code"><pre><code>adb forward tcp:8787 tcp:8787
+      <div class="code"><pre tabindex="0"><code>adb forward tcp:8787 tcp:8787
 uv run nostrmesh pairing                      # the fingerprint MeshCore Hub will show
 uv run nostrmesh listen --adapter local_api   # then adapter = "local_api" in bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
     </div>
   </div>
 </section>
 
-<section id="standalone">
+<section id="standalone" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Option C: standalone ESP32-S3 board (Experimental)</h2></div>
+    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Option C: standalone ESP32-S3 board (experimental)</h2></div>
     <div class="guide">
-      <p>This experimental option runs the bridge directly on an ESP32-S3 + SX1262 LoRa board using the <code>nostr_bridge</code> role in <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. No Raspberry Pi, server or phone is needed: power the board over USB and give it Wi-Fi.</p>
-      <ul class="plain"><li><b>Supported boards.</b> Heltec WiFi LoRa 32 V4.3 (with 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 and Heltec Wireless Stick Lite V3.</li><li><b>Direct Wi-Fi and Nostr.</b> Connects straight to your Wi-Fi and to Nostr relays over <code>wss://</code>, with no companion host or phone in between.</li><li><b>What it bridges.</b> <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) and <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
+      <p>This experimental option runs the bridge directly on an ESP32-S3 + SX1262 LoRa board using the <code>nostr_bridge</code> role in <a href="https://github.com/liquidraver/ZephCore" rel="noopener" target="_blank">ZephCore</a>. The board needs only USB power and Wi-Fi.</p>
+      <ul class="plain"><li>It runs on the Heltec WiFi LoRa 32 V4.3 (with 2&nbsp;MB PSRAM), Heltec WiFi LoRa 32 V3 and Heltec Wireless Stick Lite V3.</li><li>The board joins your Wi-Fi and connects to the Nostr relays over <code>wss://</code> by itself.</li><li>It carries <code>#libretag</code> (LT2 Quiet Mesh), <code>#roadstr</code> (<code>0x0150</code>) and <code>#nostr</code> (<code>dm4x.full</code>).</li></ul>
       <ol class="steps">
-        <li><h3>Flash the firmware</h3><div class="code"><pre><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
+        <li><h3>Flash the firmware</h3><div class="code"><pre tabindex="0"><code># Image from the latest release (V4.3: /dev/cu.usbmodem*, V3: /dev/cu.usbserial-*)
 pip install esptool
 esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v43.bin
 esptool --chip esp32s3 -p &lt;port&gt; write-flash 0x0 libretag-bridge-&lt;version&gt;-heltec_wifi_lora32_v3.bin
 
-# Or build it yourself: Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
-west build -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge
+# Or build it yourself, in firmware/zephcore (setup: firmware/README.md)
+# Heltec WiFi LoRa 32 V4.3 (2 MB PSRAM)
+west build -p always -b heltec_wifi_lora32_v43/esp32s3/procpu zephcore -d build-esp-bridge-v43 -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
+west flash -d build-esp-bridge-v43
 
 # Heltec WiFi LoRa 32 V3 / Wireless Stick Lite V3
-west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
-west flash -d build-esp-bridge</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Download the bridge image for your board from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest release</a> and write it over USB with <code>esptool</code>: the <code>heltec_wifi_lora32_v43</code> file for the V4.3, the <code>heltec_wifi_lora32_v3</code> file for the Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3. If you prefer to build it yourself, the <code>west</code> commands are below.</p></li>
-        <li><h3>Configure Wi-Fi, preset and regions over USB</h3><div class="code"><pre><code>cd ~/libre-tag/host
+west build -p always -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -d build-esp-bridge-v3 -- -DEXTRA_CONF_FILE="boards/common/nostr_bridge.conf"
+west flash -d build-esp-bridge-v3</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>A Heltec WiFi LoRa 32 V3 doesn't need a computer. Plug it into an Android phone with a USB cable, open LibreTag, and when the app asks what the board should become, choose a bridge. For the other boards, or from a computer, download the bridge image from the <a href="https://github.com/jooray/libretag/releases/latest" rel="noopener" target="_blank">latest release</a> and write it over USB with <code>esptool</code>: the <code>heltec_wifi_lora32_v43</code> file for the V4.3, the <code>heltec_wifi_lora32_v3</code> file for the Heltec WiFi LoRa 32 V3 and Wireless Stick Lite V3. The <code>west</code> commands are for building it yourself.</p></li>
+        <li><h3>Set the Wi-Fi, radio and regions over USB</h3><div class="code"><pre tabindex="0"><code>cd ~/libre-tag/host
 uv run nostrmesh hw scan
 uv run nostrmesh hw wifi
 uv run nostrmesh hw setup --preset sk --regions sk-ba,sk-tt,sk-zapad,sk
-uv run nostrmesh hw status</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>Configure the board once over USB serial with <code>nostrmesh hw</code> from <code>~/libre-tag/host</code>: scan for Wi-Fi networks, save your Wi-Fi credentials, set the radio preset and flood regions, then check the live status. After that, unplug it and power it from any USB charger.</p></li>
+uv run nostrmesh hw status</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div><p>The easiest way is the LibreTag app. Plug the board into the phone and the app opens the bridge screen: pick the Wi-Fi network (2.4 GHz only) and enter its password, then choose the country and region under <i>Area and radio</i>. From a computer, use <code>nostrmesh hw</code> in <code>~/libre-tag/host</code> as above. After that, unplug the board and power it from any USB charger.</p></li>
       </ol>
-      <p class="note">Status: experimental. Expect rougher edges and firmware updates while this role matures. USB-OTG setup directly from the LibreTag Android app is planned, so you won't need a computer for initial setup either.</p>
+      <p class="note">This firmware is experimental. Expect rough edges and more firmware updates.</p>
     </div>
   </div>
 </section>
 
-<section id="check" class="tint">
+<section id="check">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Check that it works</h2></div>
+    <h2>Check that it works</h2>
     <div class="guide">
       <p>When the bridge starts, its log should show the node, the relays and the announcement:</p>
-      <div class="code"><pre><code>companion ready, channels {...'#libretag': ...}
+      <div class="code"><pre tabindex="0"><code>companion ready, channels {...'#libretag': ...}
 connected wss://nostr.cypherpunk.today
 connected wss://relay.primal.net
 bridge up: uplink on, downlink off, LT2 mailbox on, ...
 bridge key npub1..., networks ..., receipts on, ...
 announcement ... accepted by 2 relay(s)</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
-      <ul class="plain"><li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li><li><b>The relays.</b> <code>connected wss://…</code> for each one.</li><li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, regularly and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li><li><b>Warnings worth reading.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li></ul>
+      <ul class="plain"><li><b>The radio.</b> <code>companion ready, channels</code> with <code>#libretag</code> in the list. With the Local API you see the preset and the regions found in the node's catalogue instead.</li><li><b>The relays.</b> <code>connected wss://…</code> for each one.</li><li><b>The announcement.</b> <code>announcement … accepted by N relay(s)</code>. It is a Nostr event (kind 38244) signed by the bridge key, with your regions and the radio state. The bridge sends it at start, regularly and as soon as the radio goes down or comes back. The app reads it to tell an owner that the bridge near their tag is offline, before it raises an alarm.</li><li><b>Warnings.</b> <code>the node runs SF… but [airtime] says …</code> means the config doesn't match the node's preset. <code>radio down (…)</code> means the bridge lost the node. It keeps running, says so in its announcement and tries to bring the node back.</li></ul>
       <p>The bridge writes a regular heartbeat: what it heard and published, airtime used and the radio state. This prints it, and exits with 1 when it is stale, so a cron job can alert you:</p>
-      <div class="code"><pre><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
-      <p class="note">On Android the bridge app shows the same on its main screen: MeshCore Hub and relay status, statistics and an activity list. On a standalone ESP32-S3 board, plug it into USB and run <code>uv run nostrmesh hw status</code>.</p>
+      <div class="code"><pre tabindex="0"><code>uv run nostrmesh status -c ~/.config/nostrmesh/bridge.toml</code></pre><button class="btn small ghost" type="button" data-copy="" data-copied="Copied">Copy</button></div>
+      <p class="note">On Android, open <i>Bridge for other tags</i> in the LibreTag menu: it shows whether the bridge is on and how much it has sent. The Nostr bridge app shows the MeshCore Hub and relay status, statistics and an activity list on its main screen. Plug a standalone Heltec into the phone and LibreTag shows its state, or run <code>uv run nostrmesh hw status</code> on a computer.</p>
     </div>
   </div>
 </section>
 
-<section id="tell">
+<section id="tell" class="tint">
   <div class="wrap cols two">
     <div>
-      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Tell us you run one</h2></div>
-      <p>Once your bridge runs, let us know. We want to know which areas a bridge covers and where one is still missing, so we can tell people what to expect and ask for help where coverage is thin. Send the bridge's npub and the region scope it serves. The region is enough; don't send an exact address.</p>
+      <h2>Tell us you run one</h2>
+      <p>Once your bridge runs, let us know. We want to know which areas a bridge covers and where one is still missing, so we can tell people what to expect and ask for help where coverage is thin. Send the region scope it serves, and the bridge's npub if it has one. The region is enough; don't send an exact address.</p>
       <div class="cta">
         <a class="btn" href="https://njump.me/npub17a09su3mlphlf264ztkh9tc7esmexmqvuw3akttp3rr5735jhcmqucwudu" rel="noopener" target="_blank">Message the project on Nostr</a>
         <a class="btn ghost" href="https://github.com/jooray/libretag/issues" rel="noopener" target="_blank">Open a GitHub issue</a>
@@ -270,12 +275,12 @@ announcement ... accepted by 2 relay(s)</code></pre><button class="btn small gho
 
 <section id="agents" class="night">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>For AI agents</h2></div>
+    <h2>For AI agents</h2>
     <p class="sec-intro">If you use Claude Code or another coding agent, start it on the computer the node is plugged into and paste this prompt. It sets up the Python bridge with a USB companion node end to end, asks you only for what it can't detect and doesn't print secrets.</p>
     
     <div class="code prompt" lang="en">
       <div class="code-bar"><span>Prompt for a coding agent</span><button class="btn small ghost" type="button" data-copy="agent-prompt" data-copied="Copied">Copy</button></div>
-      <pre id="agent-prompt"><code>Set up a LibreTag bridge (the "nostrmesh" Python bridge) on this computer. A MeshCore companion node with USB companion firmware is plugged in. Work step by step, show me each command before you run it, and stop and ask when something is unclear.
+      <pre id="agent-prompt" tabindex="0"><code>Set up a LibreTag bridge (the "nostrmesh" Python bridge) on this computer. A MeshCore companion node with USB companion firmware is plugged in. Work step by step, show me each command before you run it, and stop and ask when something is unclear.
 
 Rules:
 - Use sudo only where a step really needs it, and ask me first with the reason. Never run "curl | bash" or any install script from the internet.
@@ -322,8 +327,8 @@ Rules:
 <footer>
   <div class="wrap">
     <p>LibreTag is built by jooray. MIT licence.</p>
-    <p>This page has no trackers, no cookies and no analytics. Fonts and images are hosted on this site.</p>
-    <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=en&amp;ref=web" rel="noopener" target="_blank">Support the project</a><a href="../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/bridge/" hreflang="cs" lang="cs">Čeština</a><a href="../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../es/bridge/" hreflang="es" lang="es">Español</a><a href="../nl/bridge/" hreflang="nl" lang="nl">Nederlands</a></div>
+    <p>Nothing on this page tracks you: it sets no cookies and runs no analytics. Fonts and images are hosted on this site, except in the news feed: when you scroll to it, posts and their pictures load from Nostr relays and image hosts.</p>
+    <div class="row"><span>The hardware, the firmware and the protocol are open.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=en&amp;ref=web" rel="noopener" target="_blank">Support the project</a><a href="../sk/bridge/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/bridge/" hreflang="cs" lang="cs">Čeština</a><a href="../de/bridge/" hreflang="de" lang="de">Deutsch</a><a href="../es/bridge/" hreflang="es" lang="es">Español</a><a href="../nl/bridge/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
 <script src="../main.js?v=3" defer></script>

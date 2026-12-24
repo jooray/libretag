@@ -21,7 +21,7 @@ abstract class ScreenActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        titleView = text(R.style.TextAppearance_LibreTag_TitleLarge).apply { ellipsize1(); androidx.core.view.ViewCompat.setAccessibilityHeading(this, true) }
+        titleView = text(R.style.TextAppearance_LibreTag_TitleLarge).apply { ellipsize1(); maxLines = 2; androidx.core.view.ViewCompat.setAccessibilityHeading(this, true) }
         subView = text(R.style.TextAppearance_LibreTag_LabelMedium, color = R.color.ink3).apply { ellipsize1(); visibility = View.GONE }
         bar = hbox {
             minimumHeight = dp(64)

@@ -661,6 +661,7 @@
     <string name="wz_flash_board_title">Which board is it?</string>
     <string name="wz_flash_confirm">Install LibreTag %1$s on the %2$s? This replaces the current firmware and its settings. Keep the cable plugged in until the app says it\'s done.</string>
     <string name="wz_flash_go">Install</string>
+    <string name="osm_credit" translatable="false">© OpenStreetMap</string>
     <string name="board_wio" translatable="false">Wio Tracker L1</string>
     <string name="board_x1" translatable="false">MeshTracker X1</string>
     <string name="board_m3" translatable="false">ThinkNode M3</string>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LibreTag: een open GPS-tracker op het MeshCore-mesh</title>
-<meta name="description" content="Een open GPS-tracker op infrastructuur die iedereen kan draaien: Nostr-bruggen en geen bedrijfsserver ertussen. Geen simkaart, geen cloud, geen account. Alleen jouw sleutels kunnen de posities lezen.">
+<meta name="description" content="Een open GPS-tracker die meldt via Nostr-bruggen die iedereen kan draaien. Hij heeft geen simkaart of account nodig en er zit geen bedrijfsserver tussen. Alleen jouw sleutels kunnen de posities lezen.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1C1E" media="(prefers-color-scheme: dark)">
@@ -22,7 +22,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LibreTag">
 <meta property="og:title" content="LibreTag: een open GPS-tracker op het MeshCore-mesh">
-<meta property="og:description" content="Een open GPS-tracker op infrastructuur die iedereen kan draaien: Nostr-bruggen en geen bedrijfsserver ertussen. Geen simkaart, geen cloud, geen account. Alleen jouw sleutels kunnen de posities lezen.">
+<meta property="og:description" content="Een open GPS-tracker die meldt via Nostr-bruggen die iedereen kan draaien. Hij heeft geen simkaart of account nodig en er zit geen bedrijfsserver tussen. Alleen jouw sleutels kunnen de posities lezen.">
 <meta property="og:url" content="https://cypherpunk.today/libretag/nl/">
 <meta property="og:locale" content="nl_NL">
 <meta property="og:image" content="https://cypherpunk.today/libretag/img/og-nl.png">
@@ -31,11 +31,11 @@
 <meta property="og:image:alt" content="LibreTag: een GPS-tracker op infrastructuur die iedereen kan draaien. Alleen jij kunt lezen waar hij is.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="LibreTag: een open GPS-tracker op het MeshCore-mesh">
-<meta name="twitter:description" content="Een open GPS-tracker op infrastructuur die iedereen kan draaien: Nostr-bruggen en geen bedrijfsserver ertussen. Geen simkaart, geen cloud, geen account. Alleen jouw sleutels kunnen de posities lezen.">
+<meta name="twitter:description" content="Een open GPS-tracker die meldt via Nostr-bruggen die iedereen kan draaien. Hij heeft geen simkaart of account nodig en er zit geen bedrijfsserver tussen. Alleen jouw sleutels kunnen de posities lezen.">
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-nl.png">
 <link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../style.css?v=3">
+<link rel="stylesheet" href="../style.css?v=4">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -48,12 +48,12 @@
       <a href="#privacy">Privacy</a>
       <a href="#features">Functies</a>
       <a href="#hardware">Hardware</a>
-      <a href="#news">Nieuws</a>
       <a href="#get">Downloaden</a>
+      <a href="#news">Nieuws</a>
       <a href="bridge/">Draai een brug</a>
     </nav>
     <div class="top-r">
-      <details class="langs"><summary aria-label="Language: Nederlands">NL</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl" aria-current="true"><b>NL</b> Nederlands</a></li></ul></details>
+      <details class="langs"><summary aria-label="NL Nederlands">NL</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl" aria-current="true"><b>NL</b> Nederlands</a></li></ul></details>
     </div>
   </div>
 </header>
@@ -63,11 +63,11 @@
   <div class="wrap">
     <div>
       <h1>Een GPS-tracker op infrastructuur die iedereen kan draaien. Alleen jij kunt lezen waar hij is.</h1>
-      <p class="lede">LibreTag praat meestal met de dichtstbijzijnde Nostr-brug: een kleine radionode met een programma dat iedereen overal kan draaien. Het werkt zonder simkaart, cloud of account, en er zit geen bedrijfsserver tussen.</p>
-      <p class="lede2">Alleen de sleutels van de eigenaar kunnen de posities lezen. De radioverbinding is MeshCore LoRa, en de tracker gebruikt het bredere mesh pas als er in de buurt niets antwoordt. Heeft hij geen GPS-fix, dan toont de app een gebied en geen verzonnen punt.</p>
+      <p class="lede">LibreTag praat meestal met de dichtstbijzijnde Nostr-brug: een kleine radionode met een programma dat iedereen overal kan draaien. Het heeft geen simkaart of account nodig en er zit geen bedrijfsserver tussen.</p>
+      <p class="lede2">Alleen de sleutels van de eigenaar kunnen de posities lezen. De radioverbinding is MeshCore LoRa, en de tracker gebruikt het bredere mesh pas als er in de buurt niets antwoordt. Heeft hij geen GPS-fix, dan toont de app het gebied waar hij waarschijnlijk is.</p>
       <div class="cta">
         <a class="btn" href="#get">Download de app</a>
-        <a class="btn ghost" href="#video">Bekijk de video (8 min, Engels)</a>
+        <a class="btn ghost" href="#video">Bekijk de video (9 min, Engels)</a>
       </div>
       <p class="status">Status: een werkend prototype. De tracker draait op echte hardware. De app en de bruggen zijn nog in een vroeg stadium.</p>
     </div>
@@ -82,14 +82,25 @@
   </div>
 </section>
 
+<section id="start" class="tint">
+  <div class="wrap">
+    <h2>Begin hier</h2>
+    <ol class="post" role="list">
+      <li><div class="arm"><b class="n" aria-hidden="true">1</b><div><h3>Kies een bord</h3><p>LibreTag draait op kleine LoRa-borden met GPS. De Wio Tracker L1 Pro is het bord waarop we testen, de MeshTracker X1 is zo groot als een bankpas.</p></div><a href="#hardware">Bekijk de borden</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">2</b><div><h3>Sluit het aan op je telefoon</h3><p>Installeer de Android-app en verbind het bord met een USB-C-kabel. De app zet de firmware op het bord en koppelt het aan je telefoon.</p></div><a href="#get">Download de app</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">3</b><div><h3>Zorg voor een brug in de buurt</h3><p>Een brug binnen radiobereik van de tracker geeft zijn meldingen via internet door aan je app. Draait niemand er daar een, dan volstaat een Android-telefoon of een kleine computer met een MeshCore-node.</p></div><a href="bridge/">Draai een brug</a></div></li>
+    </ol>
+  </div>
+</section>
+
 <!--VIDEO-->
 <section id="video">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Bekijk de uitleg (8 minuten, in het Engels)</h2></div>
-    <p class="sec-intro">Een korte uitleg van het idee en van hoe een melding bij je telefoon komt. De video is in het Engels.</p>
+    <h2>Bekijk de uitleg (9 minuten, in het Engels)</h2>
+    <p class="sec-intro">Het idee achter LibreTag, en hoe een melding bij je telefoon komt. De video is in het Engels.</p>
     <div class="video" id="videobox">
-      <video controls preload="none" playsinline poster="../media/libretag-explainer-en.jpg" aria-label="LibreTag-uitlegvideo, in het Engels">
-        <source src="../media/libretag-explainer-en.mp4" type="video/mp4">
+      <video controls preload="none" playsinline poster="../media/libretag-explainer-en.jpg?v=6" aria-label="LibreTag-uitlegvideo, in het Engels">
+        <source src="../media/libretag-explainer-en.mp4?v=6" type="video/mp4">
         Je browser kan deze video niet afspelen.
       </video>
     </div>
@@ -99,31 +110,33 @@
 
 <section id="what" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Wat het is</h2></div>
+    <h2>Wat het is</h2>
     <p class="sec-intro">LibreTag is een kleine tracker voor een auto, een tas of de rugzak van een kind. Hij slaapt bijna de hele tijd, wordt wakker om te melden waar hij is en luistert naar je commando's voordat hij weer gaat slapen.</p>
     <div class="cols three pillars">
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Radio, geen mobiel netwerk</h3><p>De tracker praat via LoRa met het MeshCore-protocol. Je hoeft geen simkaart te kopen en geen databundel te betalen. Meestal heeft hij alleen een brug of je eigen node binnen bereik nodig.</p></div>
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Niemand ertussen</h3><p>Tussen de tracker en je telefoon staan bruggen en Nostr-relays, en iedereen kan ze overal draaien. Geen bedrijfsserver bewaart je posities. Je maakt geen account aan. Meldingen zijn versleuteld, dus alleen de sleutels van de eigenaar kunnen ze lezen.</p></div>
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Koppelen met een kabel</h3><p>Je koppelt de tracker met een USB-C-kabel. Meer instellen is er niet, en je maakt nergens een account aan. Latere wijzigingen gaan via de kabel of via Bluetooth.</p></div>
+      <div><h3>Radio, geen mobiel netwerk</h3><p>De tracker praat via LoRa met het MeshCore-protocol. Je koopt geen simkaart en betaalt geen databundel. Meestal heeft hij alleen een brug of je eigen node binnen bereik nodig.</p></div>
+      <div><h3>Geen bedrijf ertussen</h3><p>Tussen de tracker en je telefoon staan bruggen en Nostr-relays, en iedereen kan ze overal draaien. Geen bedrijfsserver bewaart je posities, en je maakt geen account aan. Meldingen zijn versleuteld, dus alleen de sleutels van de eigenaar kunnen ze lezen.</p></div>
+      <div><h3>Koppelen met een kabel</h3><p>Je koppelt de tracker met een USB-C-kabel. Latere wijzigingen gaan via de kabel of via Bluetooth.</p></div>
     </div>
   </div>
 </section>
 
 <section id="how">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Hoe het werkt</h2></div>
+    <h2>Hoe het werkt</h2>
     <p class="sec-intro">De tracker slaapt het grootste deel van de tijd om de batterij te sparen. Een ontwaken waarbij hij meldt, verloopt zo.</p>
     <ol class="cycle">
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Slapen</b><span>Het grootste deel van de tijd. Het moment van ontwaken verschuift een beetje, zodat niemand er een patroon uit kan aflezen.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><b>GPS zoeken</b><span>Hij wacht even op een fix en noteert welke repeaters hij hoort.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><b>Melden</b><span>Er gaat één verzegeld pakket uit, eerst als stille groet die alleen radio's binnen bereik horen. Er wordt verder niets verzonden.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><b>Luisteren</b><span>Een kort venster. De bevestiging van je app komt hier binnen, en ook een commando van jou, via het mesh of, als je telefoon in de buurt is, via Bluetooth.</span></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Weer slapen</b><span>Een commando, als er een kwam, wordt nu uitgevoerd. Heeft niemand de groet bevestigd en is er iets aan de hand, dan gaat de melding eerst breder uit.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Weer slapen</b><span>Een commando, als er een kwam, wordt nu uitgevoerd. Heeft niemand de groet bevestigd en is de tracker verplaatst of lang niet bevestigd, dan gaat de melding eerst breder uit.</span></li>
     </ol>
-    <div class="cols three" style="margin-top:40px">
-      <div><h3>Over het mesh</h3><p>Het eerste pakket is een zero-hop-groet: repeaters sturen hem niet door, dus hij kost bijna geen gedeelde zendtijd. Je eigen MeshCore-node of een brug binnen bereik hoort hem, en je app antwoordt met een korte bevestiging die alleen de sleutels van de eigenaar kunnen maken. Alleen als niemand hem bevestigt of er iets belangrijks gebeurt, stuurt de tracker de melding verder via de repeaters, eerst in de smalste regio waarin een brug luistert. Die bredere weg is een noodroute: een tracker die bij een brug of je node blijft, heeft hem meestal nooit nodig. Een telefoon die met je eigen node verbonden is hoort de groet rechtstreeks, en de node kan een commando direct naar een tracker binnen zijn bereik sturen. Dat vraagt voorlopig om ons aangepaste MeshCore Open, zie <a href="#own-node">Je eigen node</a>.</p></div>
-      <div><h3>Via Nostr-bruggen</h3><p>Een brug is een MeshCore-node plus een klein programma dat publiceert wat de node hoort op Nostr-relays. Hij ontsleutelt niets en ondertekent elke melding met een willekeurige sleutel. Iedereen kan er een draaien, overal, en hoe meer bruggen er zijn, hoe steviger het netwerk en hoe rustiger het mesh. Dankzij bruggen vindt de app de tracker ook in een andere stad of een ander land. Bevestigingen en commando's gaan dezelfde weg: de app laat een commando achter in een Nostr-postvak, en een brug die de tracker hoorde, stuurt het als de tracker luistert. Bruggen kondigen zichzelf aan op Nostr, zodat de app een commando kan richten aan de bruggen die jouw tracker hoorden. <a href="bridge/">Draai je eigen brug</a>.</p></div>
-      <div><h3>Commando's</h3><p>Verloren-modus (de tracker meldt voor een beperkte tijd vaker), Volgen voor een beperkte tijd met een interval dat je kiest, Piepen, een Bluetooth-scan en Bluetooth op afstand openen. Verloren-modus en Volgen kun je eerder stoppen. De tracker slaapt, dus een commando gaat uit als hij weer luistert, en de app zegt wanneer en langs welke weg: “Piepen · gaat uit ~14:31”, en daarna “bevestigd” zodra de tracker antwoordt. Ligt je telefoon naast de tracker, dan gaat het commando via Bluetooth. Anders gaat het vanaf je eigen node als de tracker daarbinnen valt, en via de bruggen als geen van beide hem bereikt.</p></div>
+    <div class="paths with-shots">
+      <div class="cols three">
+        <div><h3>Over het mesh</h3><p>Het eerste pakket is een zero-hop-groet: radio's binnen bereik horen hem en repeaters sturen hem niet door. Je app antwoordt via je eigen node of een brug met een korte bevestiging die alleen de sleutels van de eigenaar kunnen maken.</p><details class="more"><summary aria-label="Meer: Over het mesh">Meer</summary><p>Bevestigt niemand de groet, of gebeurt er iets belangrijks, dan stuurt de tracker de melding verder via de repeaters, eerst in de smalste regio waarin een brug luistert. Dat is een noodroute: een tracker die bij een brug of je node blijft, heeft hem meestal niet nodig. Een telefoon die met je eigen node verbonden is hoort de groet rechtstreeks, en de node kan een commando direct naar een tracker binnen zijn bereik sturen. Dat vraagt voorlopig om MeshCore Hub, zie <a href="#own-node">Je eigen node</a>.</p></details></div>
+        <div><h3>Via Nostr-bruggen</h3><p>Een brug is een MeshCore-node plus een klein programma dat op Nostr-relays publiceert wat de node hoort, zodat de app de tracker vindt in een andere stad of een ander land. Hij ontsleutelt niets en iedereen kan er een draaien. <a href="bridge/">Draai je eigen brug</a>.</p><details class="more"><summary aria-label="Meer: Via Nostr-bruggen">Meer</summary><p>Een brug ondertekent elke melding met een willekeurige sleutel. Bevestigingen en commando's gaan dezelfde weg: de app laat een commando achter in een Nostr-postbus, en een brug die de tracker hoorde, stuurt het als de tracker luistert. Bruggen kondigen zichzelf aan op Nostr, zodat de app een commando kan richten aan de bruggen die jouw tracker hoorden. Hoe meer bruggen er zijn, hoe steviger het netwerk en hoe rustiger het mesh.</p></details></div>
+        <div><h3>Commando's</h3><p>Je kunt de Verloren-modus aanzetten, de tracker een tijdje Volgen, hem laten Piepen of de Bluetooth-apparaten in zijn buurt scannen. De tracker slaapt, dus een commando gaat uit als hij weer luistert, en de app zegt wanneer dat is.</p><details class="more"><summary aria-label="Meer: Commando's">Meer</summary><p>In de Verloren-modus meldt de tracker zich een beperkte tijd vaker. Volgen doet hetzelfde met een interval dat je kiest. Beide kun je eerder stoppen. Bluetooth op afstand openen vraagt de tracker via Bluetooth te luisteren. De app laat ook zien hoever een commando is gekomen: “Piepen · gaat uit ~14:31”, en daarna “bevestigd” zodra de tracker antwoordt. Ligt je telefoon naast de tracker, dan gaat het commando via Bluetooth. Anders gaat het vanaf je eigen node als de tracker binnen bereik is, en via de bruggen als geen van beide hem bereikt.</p></details></div>
+      </div><div class="shots"><figure><img src="../img/app-tag-nl.webp" width="540" height="1200" loading="lazy" decoding="async" alt="De LibreTag-app met één tracker open: zijn laatste positie op de kaart en een commando dat wacht op het volgende ontwaken van de tracker."><figcaption>Een commando wacht tot de tracker wakker wordt.</figcaption></figure><figure><img src="../img/app-map-nl.webp" width="540" height="1200" loading="lazy" decoding="async" alt="De LibreTag-app toont een tracker zonder GPS als twee cirkels op de kaart, voor 68 en 95 procent."><figcaption>Zonder GPS tekent de app een gebied.</figcaption></figure></div>
     </div>
     <p class="note">Zonder eigen node werkt de app via de USB-kabel of Bluetooth (koppelen en instellingen) en via Nostr. Meldingen en commando's gaan dan via bruggen tussen MeshCore en Nostr, dus er moet een brug binnen bereik van de tracker zijn, in zijn land of regio. Is er geen brug in de buurt, dan komen er geen meldingen binnen via Nostr.</p>
   </div>
@@ -132,9 +145,9 @@
 <section id="nogps" class="tint">
   <div class="wrap cols split">
     <div>
-      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Geen GPS? Je krijgt een gebied en hoe zeker dat is</h2></div>
+      <h2>Zonder GPS krijg je een gebied en hoe zeker dat is</h2>
       <p>In een garage of onder dichte begroeiing heeft de tracker misschien geen fix. Elke melding bevat ook maximaal vijf MeshCore-repeaters die de tracker hoorde, en zijn laatste GPS-fix met de tijd.</p>
-      <p>De app legt die repeaters naast een openbare repeaterkaart (ongeveer 55.000 repeaters, eenmalig gedownload en na 30&nbsp;dagen vernieuwd) en tekent twee gebieden, één van 68&nbsp;% en één van 95&nbsp;%. Het is een gebied, geen punt. Als meerdere repeaters dezelfde code delen, zegt de app dat hij het niet kan bepalen en gaat hij niet gokken.</p>
+      <p>De app legt die repeaters naast een openbare repeaterkaart (ongeveer 55.000 repeaters, eenmalig gedownload en na 30&nbsp;dagen vernieuwd) en tekent twee gebieden, één van 68&nbsp;% en één van 95&nbsp;%. Als meerdere repeaters dezelfde code delen, zegt de app dat hij het niet kan bepalen en gaat hij niet gokken.</p>
       <p>Op echte data zat de schatting er ongeveer 1 tot 1,4&nbsp;km naast. Zie het als de plek waar je begint te zoeken. Je posities worden nooit naar een geocoder gestuurd.</p>
     </div>
     <figure class="mapbox" style="margin:0">
@@ -155,7 +168,7 @@
 <rect x="113" y="103" width="14" height="14"/><rect x="383" y="88" width="14" height="14"/><rect x="143" y="283" width="14" height="14"/><rect x="413" y="263" width="14" height="14"/></g>
 <g transform="translate(268 190)"><circle r="15" fill="#fff" stroke="#1E1E1E" stroke-width="2.5"/><rect x="-9" y="-3" width="18" height="6" fill="#D7262E"/></g>
 <g class="m-lab" font-family="Archivo Narrow,Arial Narrow,sans-serif" font-weight="700" font-size="14" fill="#1E1E1E">
-<text x="276" y="106">68 %</text><text x="348" y="140" transform="rotate(0)">95 %</text></g>
+<text x="276" y="118">68 %</text><text x="276" y="60">95 %</text></g>
 </svg>
       <figcaption>Illustratie met synthetische data. De vierkantjes zijn repeaters die de tracker hoorde.</figcaption>
     </figure>
@@ -164,14 +177,14 @@
 
 <section id="privacy" class="night">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Alleen de eigenaar kan het lezen</h2></div>
+    <h2>Alleen de eigenaar kan het lezen</h2>
     <p class="sec-intro">We beoordelen elke functie op wat een dief met het apparaat, een relay-beheerder of iemand met een radio ervan kan leren. De technische details staan in <a href="https://github.com/jooray/libretag/blob/main/PROTOCOL.md" rel="noopener" target="_blank">PROTOCOL.md</a>.</p>
     <ul class="rows">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Verzegelde meldingen</h3><p>Meldingen zijn zo versleuteld dat er van de ene naar de andere geen patroon zichtbaar is.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Elke keer een nieuw label</h3><p>Elke melding draagt een wisselend kenmerk in plaats van een vaste identiteit. Alleen jij kunt zeggen bij welke tracker een pakket hoort.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Een ratchet</h3><p>De sleutels schuiven op naarmate de tracker meldt, en de oude worden op de tracker overschreven. Wie hem steelt en uitleest, kan oudere meldingen niet lezen.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h3>Een vergrendelde USB-poort</h3><p>Na het koppelen verlaat de sleutel de tracker en gaat de USB-console op slot. Alleen jouw app kan hem ontgrendelen.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h3>Ondertekende commando's</h3><p>Elke melding wijst naar een sleutel waarmee alleen jij en de mensen aan wie je de bediening van de tracker gaf kunnen ondertekenen. Bruggen sturen alleen commando's die daarmee zijn ondertekend, dus een vreemde kan een brug niets naar jouw tracker laten sturen.</p></li>
+      <li><h3>Verzegelde meldingen</h3><p>Meldingen zijn zo versleuteld dat er van de ene naar de andere geen patroon zichtbaar is.</p></li>
+      <li><h3>Elke keer een nieuw label</h3><p>Elke melding draagt een label dat steeds verandert, in plaats van een vaste identiteit. Alleen jij kunt zeggen bij welke tracker een pakket hoort.</p></li>
+      <li><h3>Een ratchet</h3><p>De sleutels schuiven op naarmate de tracker meldt, en de oude worden op de tracker overschreven. Wie hem steelt en uitleest, kan oudere meldingen niet lezen.</p></li>
+      <li><h3>Een vergrendelde USB-poort</h3><p>Na het koppelen verlaat de sleutel de tracker en gaat de USB-console op slot. Alleen jouw app kan hem ontgrendelen.</p></li>
+      <li><h3>Ondertekende commando's</h3><p>Elke melding wijst naar een sleutel waarmee alleen jij en de mensen aan wie je de bediening van de tracker gaf kunnen ondertekenen. Bruggen sturen alleen commando's die daarmee zijn ondertekend, dus een vreemde kan een brug niets naar jouw tracker laten sturen.</p></li>
     </ul>
     <div class="honest"><h3>Wat een radiowaarnemer nog wel ziet</h3><p>Dat er een LibreTag-melding is verzonden, en ongeveer waar, vanaf de eerste repeater op het pad. Welke tracker het was en wat er in de melding staat, ziet hij niet. Het kanaal #libretag zelf is openbaar. Terwijl de tracker via Bluetooth luistert, ziet een telefoon in de buurt een apparaat dat adverteert vanaf een privéadres, maar niet welke tracker het is, en zonder jouw sleutel antwoordt de tracker op niets.</p></div>
   </div>
@@ -179,40 +192,38 @@
 
 <section id="features">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h2>Wat nu werkt</h2></div>
-    <p class="sec-intro">Deze functies zitten in de huidige app en firmware.</p>
+    <h2>Wat nu werkt</h2>
     <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Rustige plekken en rustige apparaten</h3><p>Markeer waar de tracker meestal ligt, zoals thuis of in de garage, en hij blijft daar rustig: radio's in de buurt horen een korte groet, en zodra hij weggaat, meldt hij zich. Je kiest of de app je vertelt wanneer hij weggaat en wanneer hij aankomt. Een geparkeerde auto wordt op dezelfde manier rustig. De tracker kan ook rustig blijven zolang een apparaat in de buurt is dat je bij je draagt en dat een vaste Bluetooth-identiteit houdt, zoals een ring, een horloge of een gehoorapparaat. Voor het geval dat apparaat samen met hem is gestolen, stuurt hij zelden een hartslag. Een telefoon wisselt van Bluetooth-adres, dus hij is hiervoor zelden geschikt.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Verloren-modus en Volgen</h3><p>In de Verloren-modus meldt de tracker voor een beperkte tijd vaker, ook na een herstart. Volgen meldt met een interval dat je kiest, eveneens voor een beperkte tijd. Bij een brug of je eigen node blijven de meldingen lokaal, verder weg gaan ze via de repeaters. De Verloren-modus gebruikt het mesh het meest, zet hem dus alleen aan als je hem nodig hebt. In de gewone modus kies je hoe vaak de tracker meldt, en hij kan ook vaker wakker worden dan hij meldt, alleen om naar commando's te luisteren, wat batterij spaart. Een Bluetooth-scan op commando vertelt je welke apparaten er rond de tracker zijn, en de Verloren-modus voegt hem zelf toe.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Eerlijk voor het mesh</h3><p>Meestal verzendt de tracker niets wat repeaters doorgeven. Een melding is een zero-hop-groet die geen repeater doorstuurt, dus een tracker bij een brug of je eigen node legt geen last op het netwerk. Verder zenden is de uitzondering, en hoe meer bruggen, hoe zeldzamer die wordt. De tracker beperkt wat hij verzendt, ook bij Volgen en in de Verloren-modus, antwoordt nog steeds op je commando's en zwijgt als de batterij te zwak is.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Geschiedenis en tijdlijn</h3><p>Verbind de tracker met een kabel of via Bluetooth en de app kopieert de geschiedenis die erop staat, versleuteld. Je bladert er per dag doorheen met een schuifbalk over de meldingen, en de kaart en de status volgen de schuifbalk.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Instellingen via Bluetooth</h3><p>Na een herstart luistert de tracker een paar minuten via Bluetooth. De app verbindt zonder kabel en kan alles wat de kabel kan, behalve een firmware-update, een nieuwe sleutel en het opnieuw instellen van de koppeling. Je kunt de herstart ook overslaan: Bluetooth op afstand openen vraagt de tracker bij zijn volgende controle te luisteren, en de app laat zien wanneer dat is. Je hebt Android 12 of nieuwer nodig.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Batterij</h3><p>Heeft de app genoeg data, dan schat ze de resterende looptijd. Het is een schatting en we hebben hem nog niet op de werkbank gemeten. Bij een lage batterij stuurt de app je een Nostr-direct bericht vanaf de eigen sleutel van de tracker, en een bijna lege tracker stuurt het zelf over het mesh, via elke brug.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Waarschuwingen</h3><p>Bewaak een plek en de app slaat alarm als de tracker meer dan 300&nbsp;m verplaatst wordt. Dat is het enige alarm. De app laat je ook weten wanneer een tracker niet gehoord wordt als dat wel verwacht werd en wanneer de batterij bijna leeg is. Beide stel je per tracker in.</p></div></li>
+      <li><h3>Rustige plekken en rustige apparaten</h3><p>Markeer waar de tracker meestal ligt, zoals thuis of in de garage, en hij blijft daar rustig: radio's in de buurt horen een korte groet, en zodra hij weggaat, meldt hij zich. Je kiest of de app je vertelt wanneer hij weggaat en wanneer hij aankomt. Een geparkeerde auto wordt op dezelfde manier rustig. De tracker kan ook rustig blijven zolang een apparaat in de buurt is dat je bij je draagt en dat een vaste Bluetooth-identiteit houdt, zoals een ring, een horloge of een gehoorapparaat. Voor het geval dat apparaat samen met hem is gestolen, stuurt hij zelden een hartslag. Een telefoon wisselt van Bluetooth-adres, dus hij is hiervoor zelden geschikt.</p></li>
+<li><h3>Verloren-modus en Volgen</h3><p>In de Verloren-modus meldt de tracker voor een beperkte tijd vaker, ook na een herstart. Volgen meldt met een interval dat je kiest, eveneens voor een beperkte tijd. Bij een brug of je eigen node blijven de meldingen lokaal, verder weg gaan ze via de repeaters. De Verloren-modus gebruikt het mesh het meest, zet hem dus alleen aan als je hem nodig hebt. In de gewone modus kies je hoe vaak de tracker meldt, en hij kan ook vaker wakker worden dan hij meldt, alleen om naar commando's te luisteren, wat batterij spaart. Een Bluetooth-scan op commando vertelt je welke apparaten er rond de tracker zijn, en de Verloren-modus voegt hem zelf toe.</p></li>
+<li><h3>Eerlijk voor het mesh</h3><p>Meestal verzendt de tracker niets wat repeaters doorgeven. Een melding is een zero-hop-groet die geen repeater doorstuurt, dus een tracker bij een brug of je eigen node legt geen last op het netwerk. Via de repeaters verder zenden doet hij alleen bij uitzondering, en hoe meer bruggen, hoe zeldzamer. De tracker beperkt wat hij verzendt, ook bij Volgen en in de Verloren-modus, antwoordt nog steeds op je commando's en zwijgt als de batterij te zwak is.</p></li>
+<li><h3>Geschiedenis en tijdlijn</h3><p>Verbind de tracker met een kabel of via Bluetooth en de app kopieert de geschiedenis die erop staat, versleuteld. Je bladert er per dag doorheen met een schuifbalk over de meldingen, en de kaart en de status volgen de schuifbalk.</p></li>
+<li><h3>Instellingen via Bluetooth</h3><p>Na een herstart luistert de tracker een paar minuten via Bluetooth. De app verbindt zonder kabel en kan alles wat de kabel kan, behalve een firmware-update, een nieuwe sleutel en het opnieuw instellen van de koppeling. Je kunt de herstart ook overslaan: Bluetooth op afstand openen vraagt de tracker bij zijn volgende controle te luisteren, en de app laat zien wanneer dat is. Je hebt Android 12 of nieuwer nodig.</p></li>
+<li><h3>Batterij</h3><p>Heeft de app genoeg data, dan schat ze de resterende looptijd. Die schatting hebben we nog niet getoetst aan een meting op de werkbank. Bij een lage batterij stuurt de app je een Nostr-direct bericht vanaf de eigen sleutel van de tracker, en een bijna lege tracker stuurt het zelf over het mesh, via elke brug.</p></li>
+<li><h3>Waarschuwingen</h3><p>Bewaak een plek en de app slaat alarm als de tracker meer dan 300&nbsp;m verplaatst wordt. Dat is het enige alarm. Een stille tracker toont de app meteen, en je krijgt een melding na de tijd die je voor die tracker kiest. Ze laat het je ook weten als de batterij bijna leeg is.</p></li>
     </ul>
     <div class="testing" id="next">
-      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>In test</h3></div>
-      <span class="tag-state">Klaar, wordt getest</span>
-      <p>Gebouwd, wacht op tests in het veld.</p>
-      <ul class="stack"><li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Een tracker zonder GPS die plekken herkent aan wifi</h3><p>Een klein ESP32-S3-bord (Heltec Wireless Stick Lite V3) draait de firmware op de werkbank. Het heeft geen GPS. Je legt een plek vast terwijl de tracker aan de kabel hangt, en daarna herkent hij de plek aan de wifi-netwerken die hij hoort en blijft hij er rustig. Op de werkbank werkt dat. Het verlaten van een plek is alleen gesimuleerd, en niemand heeft het bord al op een batterij laten draaien. De X1 en de Wio Tracker L1 Pro hebben geen wifi.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Positie uit wifi</h3><p>Een melding van dat bord bevat de wifi-netwerken die het hoorde. De app kan er een positie van maken via BeaconDB, een GrapheneOS-proxy of Apple: alleen als je tikt, in Verloren-modus, of bij elke melding zonder GPS. Elke opvraag vertelt de dienst welke netwerken er bij de tracker zijn, dus het staat uit tot je een dienst kiest.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Commando's via Bluetooth</h3><p>Is je telefoon bij de tracker, dan kan hij een wachtend commando via Bluetooth overdragen, zodat het commando bij de volgende controle aankomt zonder het mesh over te steken. De kant van de tracker werkt op de werkbank. Aflevering vanaf een echte telefoon via de lucht is nog niet getest.</p></div></li></ul>
+      <h3 class="sub-h2">In test</h3>
+      <span class="tag-state">Gebouwd, wacht op veldtests</span>
+      <ul class="stack"><li><h3>Een tracker zonder GPS die plekken herkent aan wifi</h3><p>Een klein ESP32-S3-bord (Heltec Wireless Stick Lite V3) draait de firmware op de werkbank. Het heeft geen GPS. Je legt een plek vast terwijl de tracker aan de kabel hangt, en daarna herkent hij de plek aan de wifi-netwerken die hij hoort en blijft hij er rustig. Op de werkbank werkt dat. Het verlaten van een plek is alleen gesimuleerd, en niemand heeft het bord al op een batterij laten draaien. De X1 en de Wio Tracker L1 Pro hebben geen wifi.</p></li>
+<li><h3>Positie uit wifi</h3><p>Een melding van dat bord bevat de wifi-netwerken die het hoorde. De app kan er een positie van maken via BeaconDB, een GrapheneOS-proxy of Apple: alleen als je tikt, in Verloren-modus, of bij elke melding zonder GPS. Elke opvraag vertelt de dienst welke netwerken er bij de tracker zijn, dus het staat uit tot je een dienst kiest.</p></li>
+<li><h3>Commando's via Bluetooth</h3><p>Is je telefoon bij de tracker, dan kan hij een wachtend commando via Bluetooth overdragen, zodat het commando bij de volgende controle aankomt zonder het mesh over te steken. De app heeft zo een commando afgeleverd bij een MeshTracker X1. Andere trackers en telefoons moeten nog getest worden.</p></li></ul>
     </div>
   </div>
 </section>
 
 <section id="uses" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Dingen en mensen</h2></div>
+    <h2>Dingen en mensen</h2>
     <p class="sec-intro">Dezelfde tracker, anders ingesteld in de app.</p>
     <div class="cols two">
       <div class="use">
-        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Dingen: een auto, een tas, sleutels</h3></div>
+        <h3>Dingen: een auto, een tas, sleutels</h3>
         <ul><li>De tracker blijft rustig zolang een apparaat dat je bij je draagt in de buurt is, want jullie zijn samen. Een dief draagt je horloge niet.</li><li>Een zeldzame hartslag dekt het geval dat dat apparaat samen met de auto is gestolen.</li><li>Rustig na parkeren voorkomt dat een geparkeerde auto “nog hier” door de repeaters stuurt. Plekken houden hem thuis rustig.</li></ul>
         <p class="limit">Het voorkomt geen diefstal. Het vertelt je waar het ding was bij zijn laatste melding, en waar het nu is als hij nog meldt. Een dief die de tracker vindt en eruit haalt, maakt een einde aan het spoor.</p>
       </div>
       <div class="use">
-        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Mensen: een kind, of jij</h3></div>
+        <h3>Mensen: een kind, of jij</h3>
         <ul><li>Je telefoon maakt de tracker niet rustig, want iemand kan de telefoon meenemen. Hij is alleen rustig op zijn plekken.</li><li>Rustig na parkeren staat uit.</li><li>In de normale modus meldt hij met het interval dat je instelt. Is iemand te laat of verdwaald in de bergen, schakel dan over op Volgen met een kort interval.</li></ul>
         <p class="limit">LibreTag is geen gecertificeerd veiligheidsmiddel en we beloven niet dat het iemand tegen schade beschermt. Vertel het aan de persoon die hem draagt. Een tracker op een volwassene vraagt om diens toestemming.</p>
       </div>
@@ -224,31 +235,51 @@
 
 <section id="hardware">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Hardware</h2></div>
-    <p class="sec-intro">De LibreTag-firmware is een set patches bovenop ZephCore. Twee Seeed-borden zijn van belang.</p>
+    <h2>Hardware</h2>
+    <p class="sec-intro">De LibreTag-firmware is een set patches bovenop ZephCore. Je hebt geen computer nodig om hem te installeren: sluit het bord met een USB-C-kabel aan op een Android-telefoon, en de LibreTag-app zet de firmware erop.</p>
     <div class="hw">
       <article>
-        <span class="role">Draait, praktijktests volgen nog</span>
+        <span class="role">Draait, nog in test</span>
         <h3>Seeed SenseCAP MeshTracker X1</h3>
-        <p>Een tracker ter grootte van een bankpas met GNSS op twee banden, USB-C en een IP66-behuizing. Dit is het bord waar LibreTag omheen is ontworpen. LibreTag-firmware draait er nu op: het bord start op en de LR2021-radio praat in beide richtingen met MeshCore-repeaters. Tests onderweg, met een GPS-fix en een batterij, moeten nog volgen. De Seeed-pagina noemt Meshtastic, omdat dat de firmware is waarmee het wordt geleverd.</p>
+        <p>Een tracker ter grootte van een bankpas met GNSS op twee banden, USB-C en een IP66-behuizing. Dit is het bord waar LibreTag omheen is ontworpen. LibreTag-firmware draait erop: de app heeft het gekoppeld, zijn meldingen ontvangen en er commando's naartoe gestuurd. Hoe lang het meegaat op één lading en hoe goed de GPS het onderweg doet, moet nog langer getest worden. De Seeed-pagina noemt Meshtastic, omdat dat de firmware is waarmee het wordt geleverd.</p>
         <dl><dt>Chip</dt><dd>nRF52840 en een LR2021-radio</dd><dt>Batterij</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>Wifi</dt><dd>geen</dd></dl>
         <a class="btn" href="https://www.seeedstudio.com/sensecap-meshtracker-x1-meshtastic-gps-tracker-p-6935.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Bekijk het bij Seeed</a>
       </article>
       <article>
         <span class="role ok">Getest</span>
         <h3>Seeed Wio Tracker L1 Pro</h3>
-        <p>Het bord waarop LibreTag wordt ontwikkeld en getest. LibreTag-firmware draait er nu op. Het is groter dan de X1 en heeft een display, dus het past beter bij een auto of een tas dan bij een broekzak. Je flasht de firmware door een .uf2-bestand te kopiëren naar een USB-schijf die verschijnt.</p>
+        <p>Het bord waarop LibreTag wordt ontwikkeld en getest. Het is groter dan de X1 en heeft een display, dus het past beter bij een auto of een tas dan bij een broekzak. Naast de app kun je de firmware ook vanaf een computer installeren: druk twee keer op reset en kopieer het .uf2-bestand naar de USB-schijf die verschijnt.</p>
         <dl><dt>Chip</dt><dd>nRF52840 en een SX1262-radio, L76K-GPS</dd><dt>Batterij</dt><dd>2000&nbsp;mAh (Seeed)</dd><dt>Wifi</dt><dd>geen</dd></dl>
         <a class="btn" href="https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Bekijk het bij Seeed</a>
       </article>
     </div>
+    <p class="also">De <b>Elecrow ThinkNode M3</b> draait de firmware ook, als experiment. Op ons bureau was zijn radio zwakker dan die van de Wio, en zijn GPS-fix, slaapstroom en bereik hebben we nog niet gemeten.</p>
     <p class="disclose">Beide Seeed-links zijn affiliate-links. Koop je erdoor, dan kan het project een commissie ontvangen zonder extra kosten voor jou. Seeed-kortingscode: <span class="coupon">56BZ8WER</span> (controleer bij het afrekenen waarvoor hij geldt). De L1 Pro-link gaat naar de MeshCore-versie van het bord.</p>
+  </div>
+</section>
+
+<section id="get" class="tint">
+  <div class="wrap">
+    <h2>Downloaden</h2>
+    <ul class="get">
+      <li><h3>Android-app</h3><p>Op <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, dat hem bijwerkt, of als ondertekende APK. Werkt op telefoons zonder Google-diensten, zoals GrapheneOS. Voor je eigen MeshCore-node heb je MeshCore Hub nodig (<a href="#own-node">hieronder</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">APK downloaden</a></li>
+      <li><h3>Webversie</h3><p>Draait in de browser via Nostr, voor als je je telefoon niet bij je hebt. Er moet een brug bij de tracker in de buurt zijn.</p><a class="btn" href="../app/">Open de webversie</a></li>
+      <li><h3>Broncode</h3><p>Open source onder de MIT-licentie: firmware, app, bruggen en deze website.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Broncode</a></li>
+      <li><h3>Draai een brug</h3><p>Een brug kan een Android-telefoon zijn met de LibreTag-app verbonden met je MeshCore-node, een node aan de USB-poort van een computer met een klein programma, of een zelfstandig Heltec-bord. Via Nostr hoort de app een tracker alleen waar een brug binnen bereik is, dus meer bruggen betekent meer plekken waar een tracker te vinden is.</p><a class="btn ghost" href="bridge/">Brugpagina</a></li>
+      <li><h3>Steun het project</h3><p>LibreTag is gratis. Als het je bevalt, kun je de ontwikkeling steunen.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=nl&amp;ref=web" rel="noopener" target="_blank">Steun LibreTag</a></li>
+    </ul>
+    <div class="own" id="own-node">
+      <h3>Je eigen node: MeshCore Hub</h3>
+      <p>LibreTag kan je eigen MeshCore-companionradio gebruiken. De app hoort dan de meldingen van de tracker rechtstreeks en stuurt commando's vanaf je node. Daarvoor heeft hij de <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a> nodig, waarmee andere apps op de telefoon de radio kunnen delen. Het officiële MeshCore Open heeft die nog niet. MeshCore Hub is MeshCore Open met deze ene kleine wijziging: dezelfde app, gebouwd uit <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">een pull request voor MeshCore Open</a>, onder een eigen naam en icoon. Zodra de wijziging is samengevoegd, kan de officiële app hetzelfde.</p>
+      <ol><li>Installeer MeshCore Hub via <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, dat hem bijwerkt, of als APK van <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. De SHA-256 van het ondertekeningscertificaat is <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Hij wordt naast het officiële MeshCore Open geïnstalleerd. Er kan maar één van de twee tegelijk met je radio verbonden zijn, dus verbreek de verbinding van de andere. Kanalen en contacten staan op de node en blijven daar.</li><li>Verbind in MeshCore Hub met je companionnode en zet in Instellingen <i>Op de achtergrond verbonden blijven</i> aan. De Local API staat vanaf het begin aan.</li><li>Open LibreTag en geef toestemming wanneer MeshCore Hub erom vraagt.</li></ol>
+      <p class="note">Dit is optioneel. Zonder gaan meldingen en commando's via Nostr-bruggen, en instellingen via de kabel of Bluetooth.</p>
+    </div>
   </div>
 </section>
 
 <section id="news">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Het laatste nieuws van het project</h2></div>
+    <h2>Het laatste nieuws van het project</h2>
     <p class="sec-intro">Nieuwe versies en testnotities, geplaatst op het Nostr-account van het project.</p>
     <div class="news" data-nostr-live data-nprofile="nprofile1qqs0whjcwgalsml54d239mtj4u0vcdundsxw8g7m94sc3360g6ftudspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgnmsxx4" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="nl"></div>
     <div class="cols two nostrbox" id="nostr">
@@ -265,32 +296,13 @@
   </div>
 </section>
 
-<section id="get" class="tint">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Downloaden</h2></div>
-    <ul class="get">
-      <li><h3>Android-app</h3><p>Op <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, dat hem bijwerkt, of als ondertekende APK. Werkt op telefoons zonder Google-diensten, zoals GrapheneOS. Voor je eigen MeshCore-node heb je MeshCore Hub nodig (<a href="#own-node">hieronder</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">APK downloaden</a></li>
-      <li><h3>Webversie</h3><p>Draait in de browser via Nostr, voor als je je telefoon niet bij je hebt. Er moet een brug bij de tracker in de buurt zijn.</p><a class="btn" href="../app/">Open de webversie</a></li>
-      <li><h3>Broncode</h3><p>Open source onder de MIT-licentie: firmware, app, bruggen en deze website.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Broncode</a></li>
-      <li><h3>Draai een brug</h3><p>Een brug is een MeshCore-node aan een USB-kabel met een klein programma, of de Nostr-brug-app op een telefoon. Via Nostr hoort de app een tracker alleen waar een brug binnen bereik is, dus meer bruggen betekent meer plekken waar een tracker te vinden is.</p><a class="btn ghost" href="bridge/">Brugpagina</a></li>
-      <li><h3>Steun het project</h3><p>LibreTag is gratis. Als het je bevalt, kun je de ontwikkeling steunen.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=nl&amp;ref=web" rel="noopener" target="_blank">Steun LibreTag</a></li>
-    </ul>
-    <div class="own" id="own-node">
-      <h3>Je eigen node: MeshCore Hub</h3>
-      <p>LibreTag kan je eigen MeshCore-companionradio gebruiken. De app hoort dan de meldingen van de tracker rechtstreeks en stuurt commando's vanaf je node. Daarvoor heeft hij de <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a> nodig, waarmee andere apps op de telefoon de radio kunnen delen. Het officiële MeshCore Open heeft die nog niet. MeshCore Hub is MeshCore Open met deze ene kleine wijziging: dezelfde app, gebouwd uit <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">een pull request voor MeshCore Open</a>, onder een eigen naam en icoon. Zodra de wijziging is samengevoegd, kan de officiële app hetzelfde.</p>
-      <ol><li>Installeer MeshCore Hub via <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, dat hem bijwerkt, of als APK van <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. De SHA-256 van het ondertekeningscertificaat is <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Hij wordt naast het officiële MeshCore Open geïnstalleerd. Er kan maar één van de twee tegelijk met je radio verbonden zijn, dus verbreek de verbinding van de andere. Kanalen en contacten staan op de node en blijven daar.</li><li>Verbind in MeshCore Hub met je companionnode en zet in Instellingen <i>Keep connected in the background</i> aan. De Local API staat vanaf het begin aan.</li><li>Open LibreTag en geef toestemming wanneer MeshCore Hub erom vraagt.</li></ol>
-      <p class="note">Je hoeft dit niet te doen. Zonder werkt LibreTag nog steeds: meldingen en commando's gaan via Nostr-bruggen, en instellingen via de kabel of Bluetooth.</p>
-    </div>
-  </div>
-</section>
-
 </main>
 
 <footer>
   <div class="wrap">
     <p>LibreTag is gemaakt door jooray. MIT-licentie.</p>
-    <p>Deze pagina heeft geen trackers, geen cookies en geen analytics. Lettertypen en afbeeldingen worden op deze site gehost.</p>
-    <div class="row"><span>Open hardware, open firmware, open protocol.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=nl&amp;ref=web" rel="noopener" target="_blank">Steun het project</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/" hreflang="cs" lang="cs">Čeština</a><a href="../de/" hreflang="de" lang="de">Deutsch</a><a href="../es/" hreflang="es" lang="es">Español</a></div>
+    <p>Deze pagina volgt je niet: ze plaatst geen cookies en gebruikt geen analytics. Lettertypen en afbeeldingen worden op deze site gehost, behalve in de nieuwsfeed: als je daarheen scrolt, worden berichten en hun afbeeldingen geladen vanaf Nostr-relays en beeldhosts.</p>
+    <div class="row"><span>De hardware, de firmware en het protocol zijn open.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=nl&amp;ref=web" rel="noopener" target="_blank">Steun het project</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/" hreflang="cs" lang="cs">Čeština</a><a href="../de/" hreflang="de" lang="de">Deutsch</a><a href="../es/" hreflang="es" lang="es">Español</a></div>
   </div>
 </footer>
 <script src="../vendor/nostr-live.js?v=1.1.0" defer></script>

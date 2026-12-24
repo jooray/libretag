@@ -11,8 +11,8 @@ class ReportSyncTest {
     private fun ev(t: Long, i: Int) = NostrEvent.sign(sk, t, 4243, emptyList(), "c$i")
 
     /** a relay with these events, answering newest first up to limit, like strfry */
-    private fun relay(all: List<NostrEvent>): suspend (Long, Long, Int) -> List<NostrEvent> = { s, u, l ->
-        all.filter { it.createdAt in s..u }.sortedByDescending { it.createdAt }.take(l)
+    private fun relay(all: List<NostrEvent>): suspend (Long, Long, Int) -> List<List<NostrEvent>> = { s, u, l ->
+        listOf(all.filter { it.createdAt in s..u }.sortedByDescending { it.createdAt }.take(l))
     }
 
     @Test fun pagesBackToSince() = runBlocking {
@@ -56,5 +56,14 @@ class ReportSyncTest {
         repeat(5) { r.add(100L + it) }
         assertEquals(6, r.add(500))
         assertEquals(1, r.add(5000))
+    }
+
+    @Test fun aSparseRelayDoesNotSkipWhatADenseOneStillHas() = runBlocking {
+        // one event a minute for a day; the second relay has every third
+        val all = (0 until 1440).map { ev(1_000_000L + it * 60L, it) }
+        val dense = relay(all); val sparse = relay(all.filterIndexed { i, _ -> i % 3 == 0 })
+        val r = ReportSync.backlog(1_000_000L, 1_086_400L, { s, u, l -> dense(s, u, l) + sparse(s, u, l) }, page = 100)
+        assertTrue(r.complete)
+        assertEquals(all.map { it.id }.toSet(), r.events.map { it.id }.toSet())
     }
 }

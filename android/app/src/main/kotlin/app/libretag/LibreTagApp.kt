@@ -227,6 +227,7 @@ class LibreTagApp : Application() {
         scope.launch { watchCommands() }
         scope.launch { bleBeacon.run() } // 0.7.7: pending commands in this phone's Bluetooth advertising
         scope.launch { bleWake.run() }
+        app.libretag.ble.BleSightScan.watchAdapter(this)
         scope.launch { watchReach() }
         scope.launch { watchReports() }
         scope.launch { watchBridgeGate() }
@@ -488,13 +489,11 @@ class LibreTagApp : Application() {
         if (ev.kind != LibreTag.NOSTR_REPORT_KIND) return
         if (!windowMode() && liveRate.add(System.currentTimeMillis()) > app.libretag.nostr.ReportSync.LIVE_MAX_PER_HOUR) toWindowMode()
         if (ev.tags.none { it.size >= 2 && it[0] == "approx" }) noteRelayClock(ev.createdAt)
-        onReportEvent(ev)
+        onReportEvent(ev, live = true)
     }
 
     /** A kind 4243 from the live stream, a backlog page or a window query: open it if it is ours. */
-    private suspend fun onReportEvent(ev: NostrEvent) {
-        // 0.12: a relay event from the future: the phone's clock is behind
-        (System.currentTimeMillis() - ev.createdAt * 1000).let { if (it < -app.libretag.data.Diagnosis.CLOCK_SKEW_MS) noteClock(it) }
+    private suspend fun onReportEvent(ev: NostrEvent, live: Boolean = false) {
         val p = try { Base64.getDecoder().decode(ev.content) } catch (e: IllegalArgumentException) { return }
         if (p.size == LibreTag.BLE_P_LEN || p.size == LibreTag.BLE_P_LEN_STEALTH ||
             p.size == LibreTag.WIFI_P_LEN || p.size == LibreTag.WIFI_P_LEN_STEALTH) { if (ev.verify()) onExtra(p); return }
@@ -506,6 +505,8 @@ class LibreTagApp : Application() {
             if (!ev.verify()) return
             val (at, approxUntil) = app.libretag.nostr.ReportSync.reportTimeMs(ev)
             val (n, jj, r) = w.tryOpen(p, keep = approxUntil != null) ?: return
+            // 0.12: a live report of an own tag says whether the phone's clock is behind; any other event can carry any time
+            if (live) noteClock(System.currentTimeMillis() - ev.createdAt * 1000)
             DiagLog.i(TAG, "${t.name}: report n=$n j=$jj from a relay" + if (approxUntil != null) " (approximate time)" else "")
             DiagLog.ev("open", "tag" to t.id, "via" to "relay", "n" to n, "j" to jj, "x" to p.copyOf(4), "id" to ev.id,
                 "pubkey" to ev.pubkey, "created_at" to ev.createdAt, "approx_until_ms" to approxUntil)
@@ -613,7 +614,7 @@ class LibreTagApp : Application() {
                 put("since", s); put("until", u); put("limit", l)
             }), 15_000)
             if (eosed == 0) answered = false
-            evs.mapNotNull { NostrEvent.fromJson(it) }
+            evs.map { one -> one.mapNotNull { NostrEvent.fromJson(it) } }
         })
         for (e in res.events) onReportEvent(e)
         DiagLog.i(TAG, "report sync: ${res.events.size} events since ${nowS - from} s ago" + if (res.complete) "" else ", cap reached, window query for the rest")
@@ -1137,7 +1138,7 @@ class LibreTagApp : Application() {
                 // the send it answered was on one of the grids: that grid is the tag's (R32)
                 val q = pending
                 val g = q.sentForN
-                if (g != null && q.sentForCheck != null) anchor = app.libretag.data.QuietPlan.confirmed(anchor, g)
+                if (g != null && q.sentForCheck != null) anchor = app.libretag.data.QuietPlan.confirmed(anchor, g, pos.approx)
                 ackedSeq = q.seq
                 ackedPending = q
                 pending = null
@@ -1191,7 +1192,8 @@ class LibreTagApp : Application() {
             // R16: the guard moves at max(300 m, 3 x accuracy), on exact reports only (the tag's own rule)
             val moved = cur.guardLat != null && cur.guardLon != null && r.hasFix && !pos.approx &&
                 Geo.distanceM(cur.guardLat, cur.guardLon, r.lat, r.lon) > app.libretag.proto.QuietMesh.moveM(r.haccM)
-            guardAlarm = moved && !cur.guardAlerted && isNew
+            upgrade = app.libretag.data.ReportMerge.upgrades(cur, pos)
+            guardAlarm = app.libretag.data.ReportMerge.guardFires(moved, cur.guardAlerted, isNew, upgrade)
             // zones: "left Home" when a fix lands outside after being inside
             var inZone = cur.inZone
             var inZoneWifi = cur.inZoneWifi
@@ -1229,7 +1231,6 @@ class LibreTagApp : Application() {
             // arming the guard is the consent: it always raises the alarm (no switch since 0.9)
             if (guardAlarm) alarm = app.libretag.data.Places.guardAlarm(receivedAtMs)
             lostReport = r.mode == Mode.LOST && isNew
-            upgrade = app.libretag.data.ReportMerge.upgrades(cur, pos)
             // the anchor (PROTOCOL.md 2.6): never on an approximate time, never from an older report (R8)
             if ((isNew || upgrade) && !pos.approx) {
                 val gt = gridTime(via, receivedAtMs)
@@ -1567,7 +1568,7 @@ class LibreTagApp : Application() {
                         store.updateTracker(id) { cur ->
                             old = cur.pending
                             // a console command has no number: the tag's (cmd_seq, cmd_fp) and our own last number stay
-                            val result = CommandResult(kind.name.lowercase(), 0, now, now)
+                            val result = CommandResult(kind.name, 0, now, now)
                             // a command that still waited is replaced: remembered, in case a bridge had sent it already
                             val ended = app.libretag.data.QuietPlan.endCommand(cur.ended, cur.pending, "replaced", now)
                             when (kind) {
@@ -1744,13 +1745,14 @@ class LibreTagApp : Application() {
         DiagLog.i(TAG, "cancel seq=$seq: ${done.size}/${keys.size} mailbox deletions accepted")
     }
 
-    private suspend fun publishDeletions(keys: List<app.libretag.nostr.MailboxKey>): Set<String> {
+    /** [signer]: the tag as it was, when its key has changed since ([rekeyed]); null: as it is. */
+    private suspend fun publishDeletions(keys: List<app.libretag.nostr.MailboxKey>, signer: Tracker? = null): Set<String> {
         val nowS = System.currentTimeMillis() / 1000
         val done = kotlinx.coroutines.coroutineScope {
             keys.map { k ->
                 async {
                     val ev = if (k.exp > nowS) app.libretag.nostr.MailboxKeys.deletion(k, nowS, LibreTag.NOSTR_COMMAND_KIND,
-                        mailboxSkFor(k.tracker, k.n)) else null
+                        mailboxSkFor(k.tracker, k.n, signer)) else null
                     k.id.takeIf { ev == null || relays.publish(ev.toJson()) } // expired or broken key: nothing to delete
                 }
             }.awaitAll().filterNotNull().toSet()
@@ -1779,9 +1781,10 @@ class LibreTagApp : Application() {
     }
 
     /** sk_n of report [n] of tag [trackerId] (PROTOCOL.md 4.2), or null (no command chain, tag removed). */
-    private fun mailboxSkFor(trackerId: String, n: Long): ByteArray? {
+    private fun mailboxSkFor(trackerId: String, n: Long, signer: Tracker? = null): ByteArray? {
         if (n < 0) return null
-        val t = store.get(trackerId) ?: return null
+        // a removed tag's deletions may still have to go out
+        val t = signer ?: store.get(trackerId) ?: gone[trackerId] ?: return null
         val ce = chainFor(t)?.cmd(LibreTag.epoch(n)) ?: return null
         return LibreTag.mailboxSk(ce, n)
     }
@@ -2766,11 +2769,7 @@ class LibreTagApp : Application() {
      * future by more than 2 min means the phone is behind. A sane sample clears it.
      */
     private fun noteClock(skewMs: Long) {
-        val v = when {
-            skewMs < -app.libretag.data.Diagnosis.CLOCK_SKEW_MS -> skewMs
-            kotlin.math.abs(skewMs) < app.libretag.data.Diagnosis.CLOCK_SKEW_MS -> 0L
-            else -> return
-        }
+        val v = app.libretag.data.Diagnosis.clockSample(skewMs) ?: return
         if (clockSkewMs.value != v) { clockSkewMs.value = v; diagContextVersion.value++ }
     }
 
@@ -2942,22 +2941,60 @@ class LibreTagApp : Application() {
     // ---------------------------------------------------------------- tags
 
     private var removed: Pair<Tracker, Int>? = null
+    /** tags removed since the app started: the deletions of their mailbox entries are signed with their keys */
+    private val gone = java.util.concurrent.ConcurrentHashMap<String, Tracker>()
 
+    /**
+     * The app forgets the tag. A command still on its way is cancelled first: nobody would see its result, and a bridge
+     * would go on sending it.
+     */
     fun removeTag(id: String) {
         val list = store.trackers.value
         val i = list.indexOfFirst { it.id == id }
         if (i < 0) return
         removed = list[i] to i
+        gone[id] = list[i]
+        cancelCommand(id)
         store.remove(id)
         forgetWindow(id)
         anchorBook.forget(id)
+        for (k in TAG_KINDS) cancel(id, k)
     }
 
+    /** The removed tag comes back; a command that had not been sent yet goes out again. */
     fun undoRemove(): Boolean {
         val (t, i) = removed ?: return false
-        store.restore(t, i)
         removed = null
+        gone.remove(t.id)
+        val p = t.pending
+        store.restore(t.copy(pending = null, ended = app.libretag.data.QuietPlan.endCommand(t.ended, p, "cancelled", System.currentTimeMillis())), i)
+        val kind = p?.takeIf { it.sentAt == null }?.let { CommandKind.of(it.kind) }
+        val body = p?.let { LibreTag.hexToBytes(it.body) }?.let { Command.decode(it) }
+        if (kind != null && body != null) queueBuilt(t.id, kind, blind = false) { seq -> body.copy(seq = seq) }
         return true
+    }
+
+    /**
+     * The tag has the new K0 [keyHex] ([Tracker.rekeyed]). The mailbox entries of a waiting command are sealed and signed
+     * with the old key, which only the caller's state before the change still has, so their deletions go out with it.
+     */
+    fun rekeyed(id: String, keyHex: String) {
+        val old = store.get(id) ?: return
+        store.updateTracker(id) { it.rekeyed(keyHex) }
+        forgetWindow(id)
+        anchorBook.forget(id)
+        timedAckSets.remove(id)
+        earlyAckNotes.keys.removeIf { it.startsWith("$id:") }
+        dropReceipt(id)
+        cancel(id, KIND_SILENT)
+        val p = old.pending ?: return
+        DiagLog.ev("cmd_ended", "tag" to id, "seq" to p.seq, "why" to "new_key", "tries" to p.tries)
+        scope.launch {
+            val keys = mailboxKeys.cancel(id, p.seq)
+            publishDeletions(keys, signer = old)
+            // the new key can't delete what is left; the tag can't read it either
+            mailboxKeys.remove(id, p.seq)
+        }
     }
 
     companion object {
@@ -2991,6 +3028,8 @@ class LibreTagApp : Application() {
         /** 0.14.0: Lost or Track ended; a command did not reach the tag */
         const val KIND_MODE_END = 9
         const val KIND_NOT_DELIVERED = 10
+        /** the notifications that belong to one tag */
+        val TAG_KINDS = listOf(KIND_BATT, KIND_ALARM, KIND_SILENT, KIND_LOST, KIND_PLACE, KIND_RESTART, KIND_BLE_WAKE, KIND_MODE_END, KIND_NOT_DELIVERED)
         /** the tracker raises LOW_BATT itself; this is the app's own threshold for older reports */
         const val LOW_BATT_PCT = 20
         /** the first firmware that seals LT3 reports (PROTOCOL.md 2) */

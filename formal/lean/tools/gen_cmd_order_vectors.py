@@ -3,7 +3,8 @@
 
 Every case of the shared vector file becomes a Lean `example` proved by `decide`, so `lake build`
 fails when the proved functions and the vectors (which the C, Python, Kotlin and JavaScript tests
-run) disagree. Standard library only. Run from anywhere:
+run) disagree. The hash behind a fingerprint is not modelled: of `fingerprints` only the split into the
+report's bytes is checked. A section this script does not know stops it. Standard library only. Run from anywhere:
 
     python3 formal/lean/tools/gen_cmd_order_vectors.py          # rewrite the file
     python3 formal/lean/tools/gen_cmd_order_vectors.py --check  # exit 1 when the file is out of date
@@ -18,6 +19,7 @@ DST = ROOT / "formal" / "lean" / "LibreTag" / "CmdOrderVectors.lean"
 
 ORDER = {"new": ".new", "repeat": ".rep", "stale": ".stale"}
 VERDICT = {"confirmed": ".confirmed", "superseded": ".superseded", "none": ".none"}
+KNOWN = {"version", "about", "order", "sequences", "next_seq", "app", "superseded", "fingerprints", "old_order"}
 SUPACT = {"requeue": ".requeue", "unknown": ".unknown", "told": ".told"}
 
 
@@ -25,8 +27,18 @@ def lean_bool(b):
     return "true" if b else "false"
 
 
+def firmware(s):
+    """A version string as Lean `Option (major, minor)`; unreadable is none."""
+    parts = (s or "").split(".")
+    if len(parts) < 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return "none"
+    return f"(some ({int(parts[0])}, {int(parts[1])}))"
+
+
 def main():
     v = json.loads(SRC.read_text())
+    if set(v) - KNOWN:
+        raise SystemExit(f"{SRC}: no Lean check for {sorted(set(v) - KNOWN)}")
     out = [
         "/-",
         "  LibreTag formal model: docs/vectors/command-order-v1.json run against the proved functions.",
@@ -38,7 +50,8 @@ def main():
         "namespace LibreTag.CmdOrder.Vectors",
         "",
         f"-- version {v['version']}: {len(v['order'])} order, {len(v['sequences'])} sequences, "
-        f"{len(v['next_seq'])} next_seq, {len(v['app'])} app, {len(v['superseded'])} superseded",
+        f"{len(v['next_seq'])} next_seq, {len(v['app'])} app, {len(v['superseded'])} superseded, "
+        f"{len(v['fingerprints'])} fingerprints, {len(v['old_order'])} old_order",
         "",
         "/-! ### `order`: `cmdOrder` (new rule) and `cmdOrderOld` (firmware up to 0.11.x) -/",
         "",
@@ -78,6 +91,16 @@ def main():
         out.append(f"-- {c['name']}")
         out.append(f"example : supersededAction {c['queued_at_n']} [{seen}] {c['n']} "
                    f"{lean_bool(c['requeued'])} = {SUPACT[c['result']]} := by decide")
+    out += ["", "/-! ### `fingerprints`: the 24 bits and the report's bytes 38, 44, 45 (the hash is not modelled) -/", ""]
+    for c in v["fingerprints"]:
+        hi = c["bytes44_45"]
+        out.append(f"example : reportFp {c['byte38']} {hi[0]} {hi[1]} = {c['fp']} ∧ "
+                   f"fpSame {c['fp']} {c['byte38']} = true := by decide")
+    out += ["", "/-! ### `old_order`: may the tag still run an older command -/", ""]
+    for c in v["old_order"]:
+        out.append(f"-- {c['name']}")
+        out.append(f"example : mayRunOlder {firmware(c['firmware'])} {c['cmd_seq']} {c['cmd_fp']} = "
+                   f"{lean_bool(c['result'])} := by decide")
     out += ["", "end LibreTag.CmdOrder.Vectors", ""]
     text = "\n".join(out)
     if "--check" in sys.argv:

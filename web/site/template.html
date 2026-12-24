@@ -29,7 +29,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-[[og_lang]].png">
 <link rel="preload" href="[[root]]fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="[[root]]fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="[[root]]style.css?v=3">
+<link rel="stylesheet" href="[[root]]style.css?v=4">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -42,8 +42,8 @@
       <a href="#privacy">[[nav_privacy]]</a>
       <a href="#features">[[nav_features]]</a>
       <a href="#hardware">[[nav_hw]]</a>
-      <a href="#news">[[nav_news]]</a>
       <a href="#get">[[nav_get]]</a>
+      <a href="#news">[[nav_news]]</a>
       <a href="bridge/">[[nav_bridge]]</a>
     </nav>
     <div class="top-r">
@@ -76,14 +76,25 @@
   </div>
 </section>
 
+<section id="start" class="tint">
+  <div class="wrap">
+    <h2>[[start_h]]</h2>
+    <ol class="post" role="list">
+      <li><div class="arm"><b class="n" aria-hidden="true">1</b><div><h3>[[start1_h]]</h3><p>[[start1_p]]</p></div><a href="#hardware">[[start1_a]]</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">2</b><div><h3>[[start2_h]]</h3><p>[[start2_p]]</p></div><a href="#get">[[start2_a]]</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">3</b><div><h3>[[start3_h]]</h3><p>[[start3_p]]</p></div><a href="bridge/">[[start3_a]]</a></div></li>
+    </ol>
+  </div>
+</section>
+
 <!--VIDEO-->
 <section id="video">
   <div class="wrap">
-    <div class="h2">[[bz_h2_green]]<h2>[[video_h]]</h2></div>
+    <h2>[[video_h]]</h2>
     <p class="sec-intro">[[video_p]]</p>
     <div class="video" id="videobox">
-      <video controls preload="none" playsinline poster="[[root]]media/libretag-explainer-[[video_lang]].jpg" aria-label="[[video_label]]">
-        <source src="[[root]]media/libretag-explainer-[[video_lang]].mp4" type="video/mp4">
+      <video controls preload="none" playsinline poster="[[root]]media/libretag-explainer-[[video_lang]].jpg?v=6" aria-label="[[video_label]]">
+        <source src="[[root]]media/libretag-explainer-[[video_lang]].mp4?v=6" type="video/mp4">
         [[video_fallback]]
       </video>
     </div>
@@ -93,19 +104,19 @@
 
 <section id="what" class="tint">
   <div class="wrap">
-    <div class="h2">[[bz_h2_red]]<h2>[[what_h]]</h2></div>
+    <h2>[[what_h]]</h2>
     <p class="sec-intro">[[what_p]]</p>
     <div class="cols three pillars">
-      <div>[[bz0]]<h3>[[what1_h]]</h3><p>[[what1_p]]</p></div>
-      <div>[[bz1]]<h3>[[what2_h]]</h3><p>[[what2_p]]</p></div>
-      <div>[[bz2]]<h3>[[what3_h]]</h3><p>[[what3_p]]</p></div>
+      <div><h3>[[what1_h]]</h3><p>[[what1_p]]</p></div>
+      <div><h3>[[what2_h]]</h3><p>[[what2_p]]</p></div>
+      <div><h3>[[what3_h]]</h3><p>[[what3_p]]</p></div>
     </div>
   </div>
 </section>
 
 <section id="how">
   <div class="wrap">
-    <div class="h2">[[bz_h2_blue]]<h2>[[how_h]]</h2></div>
+    <h2>[[how_h]]</h2>
     <p class="sec-intro">[[how_p]]</p>
     <ol class="cycle">
       <li>[[bz0]]<b>[[c1_h]]</b><span>[[c1_p]]</span></li>
@@ -114,10 +125,12 @@
       <li>[[bz3]]<b>[[c4_h]]</b><span>[[c4_p]]</span></li>
       <li>[[bz0]]<b>[[c5_h]]</b><span>[[c5_p]]</span></li>
     </ol>
-    <div class="cols three" style="margin-top:40px">
-      <div><h3>[[mesh_h]]</h3><p>[[mesh_p]]</p></div>
-      <div><h3>[[nostr_h]]</h3><p>[[nostr_p]]</p></div>
-      <div><h3>[[cmd_h]]</h3><p>[[cmd_p]]</p></div>
+    <div class="paths[[shots_cls]]">
+      <div class="cols three">
+        <div><h3>[[mesh_h]]</h3><p>[[mesh_p]]</p><details class="more"><summary aria-label="[[more]]: [[mesh_h]]">[[more]]</summary><p>[[mesh_more]]</p></details></div>
+        <div><h3>[[nostr_h]]</h3><p>[[nostr_p]]</p><details class="more"><summary aria-label="[[more]]: [[nostr_h]]">[[more]]</summary><p>[[nostr_more]]</p></details></div>
+        <div><h3>[[cmd_h]]</h3><p>[[cmd_p]]</p><details class="more"><summary aria-label="[[more]]: [[cmd_h]]">[[more]]</summary><p>[[cmd_more]]</p></details></div>
+      </div>[[shots_html]]
     </div>
     <p class="note">[[how_note]]</p>
   </div>
@@ -126,7 +139,7 @@
 <section id="nogps" class="tint">
   <div class="wrap cols split">
     <div>
-      <div class="h2">[[bz_h2_green]]<h2>[[nogps_h]]</h2></div>
+      <h2>[[nogps_h]]</h2>
       <p>[[nogps_p1]]</p>
       <p>[[nogps_p2]]</p>
       <p>[[nogps_p3]]</p>
@@ -140,14 +153,14 @@
 
 <section id="privacy" class="night">
   <div class="wrap">
-    <div class="h2">[[bz_h2_yellow]]<h2>[[priv_h]]</h2></div>
+    <h2>[[priv_h]]</h2>
     <p class="sec-intro">[[priv_p]]</p>
     <ul class="rows">
-      <li>[[bz0]]<h3>[[priv1_h]]</h3><p>[[priv1_p]]</p></li>
-      <li>[[bz1]]<h3>[[priv2_h]]</h3><p>[[priv2_p]]</p></li>
-      <li>[[bz2]]<h3>[[priv3_h]]</h3><p>[[priv3_p]]</p></li>
-      <li>[[bz3]]<h3>[[priv4_h]]</h3><p>[[priv4_p]]</p></li>
-      <li>[[bz4]]<h3>[[priv5_h]]</h3><p>[[priv5_p]]</p></li>
+      <li><h3>[[priv1_h]]</h3><p>[[priv1_p]]</p></li>
+      <li><h3>[[priv2_h]]</h3><p>[[priv2_p]]</p></li>
+      <li><h3>[[priv3_h]]</h3><p>[[priv3_p]]</p></li>
+      <li><h3>[[priv4_h]]</h3><p>[[priv4_p]]</p></li>
+      <li><h3>[[priv5_h]]</h3><p>[[priv5_p]]</p></li>
     </ul>
     <div class="honest"><h3>[[honest_h]]</h3><p>[[honest_p]]</p></div>
   </div>
@@ -155,15 +168,13 @@
 
 <section id="features">
   <div class="wrap">
-    <div class="h2">[[bz_h2_diag]]<h2>[[feat_h]]</h2></div>
-    <p class="sec-intro">[[feat_p]]</p>
+    <h2>[[feat_h]]</h2>
     <ul class="feat">
       [[features_html]]
     </ul>
     <div class="testing" id="next">
-      <div class="h2 sub">[[bz_h2_red]]<h3>[[next_h]]</h3></div>
+      <h3 class="sub-h2">[[next_h]]</h3>
       <span class="tag-state">[[next_plan_label]]</span>
-      <p>[[next_plan_p]]</p>
       <ul class="stack">[[next_plan_html]]</ul>
     </div>
   </div>
@@ -171,16 +182,16 @@
 
 <section id="uses" class="tint">
   <div class="wrap">
-    <div class="h2">[[bz_h2_blue]]<h2>[[uses_h]]</h2></div>
+    <h2>[[uses_h]]</h2>
     <p class="sec-intro">[[uses_p]]</p>
     <div class="cols two">
       <div class="use">
-        <div class="h3row">[[bz1]]<h3>[[things_h]]</h3></div>
+        <h3>[[things_h]]</h3>
         <ul>[[things_ul]]</ul>
         <p class="limit">[[things_limit]]</p>
       </div>
       <div class="use">
-        <div class="h3row">[[bz2]]<h3>[[people_h]]</h3></div>
+        <h3>[[people_h]]</h3>
         <ul>[[people_ul]]</ul>
         <p class="limit">[[people_limit]]</p>
       </div>
@@ -192,7 +203,7 @@
 
 <section id="hardware">
   <div class="wrap">
-    <div class="h2">[[bz_h2_yellow]]<h2>[[hw_h]]</h2></div>
+    <h2>[[hw_h]]</h2>
     <p class="sec-intro">[[hw_p]]</p>
     <div class="hw">
       <article>
@@ -210,32 +221,14 @@
         <a class="btn" href="[[l1_url]]" rel="sponsored noopener" target="_blank">[[hw_buy]]</a>
       </article>
     </div>
+    <p class="also">[[m3_note]]</p>
     <p class="disclose">[[hw_disclose]]</p>
-  </div>
-</section>
-
-<section id="news">
-  <div class="wrap">
-    <div class="h2">[[bz_h2_green]]<h2>[[news_h]]</h2></div>
-    <p class="sec-intro">[[news_p]]</p>
-    <div class="news" data-nostr-live data-nprofile="[[nprofile]]" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="[[lang]]"></div>
-    <div class="cols two nostrbox" id="nostr">
-      <div>
-        <h3>[[nostr_sec_h]]</h3>
-        <p>[[nostr_sec_p]]</p>
-      </div>
-      <dl class="nostr">
-        <dt>npub</dt><dd><div class="npub"><code id="npub">[[npub]]</code><button class="btn small ghost" type="button" id="copynpub" data-copied="[[copied]]">[[copy]]</button></div></dd>
-        <dt>njump</dt><dd><a href="https://njump.me/[[npub]]" rel="noopener" target="_blank">njump.me/[[npub_short]]</a></dd>
-        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
-      </dl>
-    </div>
   </div>
 </section>
 
 <section id="get" class="tint">
   <div class="wrap">
-    <div class="h2">[[bz_h2_red]]<h2>[[get_h]]</h2></div>
+    <h2>[[get_h]]</h2>
     <ul class="get">
       <li><h3>[[get1_h]]</h3><p>[[get1_p]]</p><a class="btn" href="#get" aria-disabled="true" data-placeholder="apk">[[get1_btn]]<span class="soon">[[soon]]</span></a></li>
       <li><h3>[[get1b_h]]</h3><p>[[get1b_p]]</p><a class="btn" href="[[root]]app/">[[get1b_btn]]</a></li>
@@ -248,6 +241,25 @@
       <p>[[own_p]]</p>
       <ol>[[own_steps]]</ol>
       <p class="note">[[own_note]]</p>
+    </div>
+  </div>
+</section>
+
+<section id="news">
+  <div class="wrap">
+    <h2>[[news_h]]</h2>
+    <p class="sec-intro">[[news_p]]</p>
+    <div class="news" data-nostr-live data-nprofile="[[nprofile]]" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="[[lang]]"></div>
+    <div class="cols two nostrbox" id="nostr">
+      <div>
+        <h3>[[nostr_sec_h]]</h3>
+        <p>[[nostr_sec_p]]</p>
+      </div>
+      <dl class="nostr">
+        <dt>npub</dt><dd><div class="npub"><code id="npub">[[npub]]</code><button class="btn small ghost" type="button" id="copynpub" data-copied="[[copied]]">[[copy]]</button></div></dd>
+        <dt>njump</dt><dd><a href="https://njump.me/[[npub]]" rel="noopener" target="_blank">njump.me/[[npub_short]]</a></dd>
+        <dt>NIP-05</dt><dd><span class="mono">libretag@cypherpunk.today</span></dd>
+      </dl>
     </div>
   </div>
 </section>

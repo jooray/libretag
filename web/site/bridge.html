@@ -29,7 +29,7 @@
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-[[og_lang]].png">
 <link rel="preload" href="[[root]]fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="[[root]]fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="[[root]]style.css?v=3">
+<link rel="stylesheet" href="[[root]]style.css?v=4">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -57,7 +57,7 @@
   <div class="wrap">
     <div>
       <p class="crumb"><a href="[[b_home]]">[[b_back]]</a></p>
-      <div class="h2">[[bz_h2_red]]<h1>[[b_h1]]</h1></div>
+      <h1>[[b_h1]]</h1>
       <p class="lede">[[b_lede]]</p>
       <div class="cta">
         <a class="btn" href="#phone">[[b_cta_phone]]</a>
@@ -71,15 +71,15 @@
 
 <section id="what" class="tint">
   <div class="wrap">
-    <div class="h2">[[bz_h2_blue]]<h2>[[b_what_h]]</h2></div>
+    <h2>[[b_what_h]]</h2>
     <p class="sec-intro">[[b_what_p]]</p>
     <ul class="rows">
-      <li>[[bz0]]<h3>[[b_what1_h]]</h3><p>[[b_what1_p]]</p></li>
-      <li>[[bz1]]<h3>[[b_what2_h]]</h3><p>[[b_what2_p]]</p></li>
-      <li>[[bz2]]<h3>[[b_what3_h]]</h3><p>[[b_what3_p]]</p></li>
+      <li><h3>[[b_what1_h]]</h3><p>[[b_what1_p]]</p></li>
+      <li><h3>[[b_what2_h]]</h3><p>[[b_what2_p]]</p></li>
+      <li><h3>[[b_what3_h]]</h3><p>[[b_what3_p]]</p></li>
     </ul>
     <div class="testing" id="why">
-      <div class="h2 sub">[[bz_h2_green]]<h3>[[b_why_h]]</h3></div>
+      <h3 class="sub-h2">[[b_why_h]]</h3>
       <ul class="feat">
         [[b_why_html]]
       </ul>
@@ -87,26 +87,26 @@
   </div>
 </section>
 
-<section id="setup" class="tint">
+<section id="setup">
   <div class="wrap">
-    <div class="h2">[[bz_h2_yellow]]<h2>[[b_need_h]]</h2></div>
+    <h2>[[b_need_h]]</h2>
     <p class="sec-intro">[[b_need_p]]</p>
     <div class="hw three">
       <article>
         <span class="role">[[b_need_phone_role]]</span>
-        <h3>[[b_need_phone_h]]</h3>
+        <div class="h3row">[[bz1]]<h3>[[b_need_phone_h]]</h3></div>
         <p>[[b_need_phone_p]]</p>
         <a class="btn" href="#phone">[[b_need_btn]]</a>
       </article>
       <article>
         <span class="role">[[b_need_pc_role]]</span>
-        <h3>[[b_need_pc_h]]</h3>
+        <div class="h3row">[[bz2]]<h3>[[b_need_pc_h]]</h3></div>
         <p>[[b_need_pc_p]]</p>
         <a class="btn" href="#computer">[[b_need_btn]]</a>
       </article>
       <article>
         <span class="role exp">[[b_need_esp_role]]</span>
-        <h3>[[b_need_esp_h]]</h3>
+        <div class="h3row">[[bz3]]<h3>[[b_need_esp_h]]</h3></div>
         <p>[[b_need_esp_p]]</p>
         <a class="btn" href="#standalone">[[b_need_btn]]</a>
       </article>
@@ -119,7 +119,7 @@
   </div>
 </section>
 
-<section id="phone">
+<section id="phone" class="tint">
   <div class="wrap">
     <div class="h2">[[bz_h2_blue]]<h2>[[b_phone_h]]</h2></div>
     <div class="own flush">
@@ -127,12 +127,16 @@
       <ol>[[b_phone_steps]]</ol>
       <p class="note">[[b_phone_note]]</p>
     </div>
+    <div class="guide" style="margin-top:28px">
+      <h3 class="sub-h">[[b_phone_alt_h]]</h3>
+      <p>[[b_phone_alt]]</p>
+    </div>
   </div>
 </section>
 
-<section id="computer" class="tint">
+<section id="computer">
   <div class="wrap">
-    <div class="h2">[[bz_h2_diag]]<h2>[[b_pc_h]]</h2></div>
+    <div class="h2">[[bz_h2_green]]<h2>[[b_pc_h]]</h2></div>
     <div class="guide">
       <p>[[b_pc_p]]</p>
       <ul class="plain">[[b_pc_adapters]]</ul>
@@ -151,9 +155,9 @@
   </div>
 </section>
 
-<section id="standalone">
+<section id="standalone" class="tint">
   <div class="wrap">
-    <div class="h2">[[bz_h2_red]]<h2>[[b_esp_h]]</h2></div>
+    <div class="h2">[[bz_h2_yellow]]<h2>[[b_esp_h]]</h2></div>
     <div class="guide">
       <p>[[b_esp_p]]</p>
       <ul class="plain">[[b_esp_facts]]</ul>
@@ -166,9 +170,9 @@
   </div>
 </section>
 
-<section id="check" class="tint">
+<section id="check">
   <div class="wrap">
-    <div class="h2">[[bz_h2_green]]<h2>[[b_check_h]]</h2></div>
+    <h2>[[b_check_h]]</h2>
     <div class="guide">
       <p>[[b_check_p]]</p>
       [[code_log]]
@@ -180,10 +184,10 @@
   </div>
 </section>
 
-<section id="tell">
+<section id="tell" class="tint">
   <div class="wrap cols two">
     <div>
-      <div class="h2">[[bz_h2_yellow]]<h2>[[b_tell_h]]</h2></div>
+      <h2>[[b_tell_h]]</h2>
       <p>[[b_tell_p]]</p>
       <div class="cta">
         <a class="btn" href="https://njump.me/[[npub]]" rel="noopener" target="_blank">[[b_tell_nostr]]</a>
@@ -203,12 +207,12 @@
 
 <section id="agents" class="night">
   <div class="wrap">
-    <div class="h2">[[bz_h2_red]]<h2>[[b_ai_h]]</h2></div>
+    <h2>[[b_ai_h]]</h2>
     <p class="sec-intro">[[b_ai_p]]</p>
     [[b_ai_note_html]]
     <div class="code prompt" lang="en">
       <div class="code-bar"><span>[[b_ai_label]]</span><button class="btn small ghost" type="button" data-copy="agent-prompt" data-copied="[[copied]]">[[copy]]</button></div>
-      <pre id="agent-prompt"><code>[[prompt_html]]</code></pre>
+      <pre id="agent-prompt" tabindex="0"><code>[[prompt_html]]</code></pre>
     </div>
     <p class="more">[[b_more]]</p>
   </div>

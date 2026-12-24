@@ -16,7 +16,11 @@ import LibreTag.Ladder
 import LibreTag.Watchdog
 import LibreTag.CmdOrder
 import LibreTag.CmdOrderVectors
+import LibreTag.QuietMeshVectors
+import LibreTag.CmdRoundVectors
 import LibreTag.Answer
+import LibreTag.Claims
+import LibreTag.Window
 
 open Lean Elab Command
 
@@ -55,11 +59,14 @@ elab "#check_libretag_axioms" : command => do
 #print axioms LibreTag.LT3.at_most_two_grids
 #print axioms LibreTag.LT3.second_move_drops_first_grid
 #print axioms LibreTag.done_claim_needs_no_own_send
-#print axioms LibreTag.Round.takeover_send_age
+#print axioms LibreTag.Round.delayed_send_age
+#print axioms LibreTag.Round.hint_only_delays
+#print axioms LibreTag.Round.hint_never_settles
 #print axioms LibreTag.Round.takeover_after_winner
 #print axioms LibreTag.Round.wait_fits_window
 #print axioms LibreTag.heltecInsertV2_cap
 #print axioms LibreTag.heltecInsertV2_spam_never_evicts_owner
+#print axioms LibreTag.heltecInsertV2_never_evicts_inflight
 #print axioms LibreTag.copy0_never_unscoped_events
 #print axioms LibreTag.ladder_reaches_every_level_any_cadence
 #print axioms LibreTag.runEv_ok
@@ -85,3 +92,7 @@ elab "#check_libretag_axioms" : command => do
 #print axioms LibreTag.Answer.timed_send_then_no_second_command
 #print axioms LibreTag.Answer.take_core
 #print axioms LibreTag.Answer.cmd_ack_three_reports
+#print axioms LibreTag.Claim.one_winner
+#print axioms LibreTag.AckRank.near_wins
+#print axioms LibreTag.Window.fallback_in_window
+#print axioms LibreTag.Keep.app_keep_was_predicted

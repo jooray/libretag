@@ -64,8 +64,8 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 72
-        versionName = "0.18.5"
+        versionCode = 73
+        versionName = "0.19.0"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")

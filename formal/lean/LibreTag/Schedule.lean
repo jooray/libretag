@@ -8,18 +8,23 @@ namespace LibreTag
 /-! ## 2. LT3 schedule soundness: an oracle-free app over arbitrary traces with drops
 
   State of the code this mirrors: tag firmware 0.12.0 (`lt_sched_on_flood_sent`, `lt_sched_on_window_ack`,
-  `lt_sched_on_prev_slot` in lt_core.c; the KEEP_ANCHOR branch of `take_ack` in main_tracker.cpp), apps
-  0.18.0 / web app 0.7.0 (`AppAnchor` in quietmesh.py, `on_foreign_ack_ahead`). C and Python agree here.
+  `lt_sched_on_prev_slot` in lt_core.c; the KEEP_ANCHOR branch of `take_ack` in main_tracker.cpp) and the apps
+  (`AppAnchor` in quietmesh.py, `QuietPlan.kt`, `quietmesh.js`). C and Python agree here.
 
   The app's anchor state is computed only from what it observes: the reports it receives
-  (`anchor_delta`, `SCHED_MISMATCH`, `MUST_FLOOD`, `sched_cfg`, copy kind) and its own ACKs. It never reads the
-  tag's state. The theorem says that whenever the app claims an exact schedule, the tag listens on that grid.
+  (`anchor_delta`, `SCHED_MISMATCH`, `MUST_FLOOD`, `sched_cfg`, copy kind), its own ACKs, the bridges' "ack
+  sent" notes and the confirmation of its own commands. It never reads the tag's state. The theorem says that
+  whenever the app claims an exact schedule, the tag listens on that grid.
 
   Abstraction: a grid is `(n, cfg)`, the anchor report and the schedule configuration (`interval_min`,
   `report_every`) it runs. Its `t0` is the first transmission time of report `n`, which tag and app agree on up
   to the early window `e` and the guard of PROTOCOL.md 2.6 (checked with real times by the executable model).
   Time is counted in slots (`tick`). The app's `due` is the slot of the next report announced by `next_in` in
   the last report it received; `since` counts slots since then. The app's own clock gives both.
+
+  A report the app got late (`approx`: a node's or a bridge's offline queue; only a range for its time) is the
+  step `late`. It is never a base for a grid, so the app keeps its anchor state and its claim clock, or stops
+  claiming.
 
   The tag's ghost counter `lag` counts anchor moves the app has had no sign of: floods whose every copy it
   missed, and which no report it received announced (`MUST_FLOOD`). It is never read by the app. -/
@@ -116,6 +121,13 @@ def App.onReport (app : App) (n : Nat) (flood : Bool) (delta : Nat) (mm : Bool) 
 def App.claims (app : App) : Option Grid :=
   if app.known && app.cand.isNone && decide (app.since ≤ app.due) then app.a else none
 
+/-- `AppAnchor.on_command_confirmed`: a report shows the pending command, which was sent at a slot of grid
+    `g`. That grid is `A`, the candidate goes, the schedule is known. -/
+def App.onConfirmed (app : App) (g : Nat) : App :=
+  if hasN app.a g then { app with cand := none, known := true }
+  else if hasN app.cand g then { app with a := app.cand, cand := none, known := true }
+  else app
+
 /-- One report of the tag and what happens in its listen window. Every field is chosen by the
     environment (radio, relays, other controllers, the app's own choices); `Rep.valid` restricts them. -/
 structure Rep where
@@ -126,11 +138,12 @@ structure Rep where
   ackSent : Bool      -- the app sent a live ACK
   keep : Bool         -- ... with KEEP_ANCHOR (any policy: the theorem does not depend on it)
   ackOk : Bool        -- the ACK reached the tag
-  foreign : Bool      -- another controller's re-anchoring ACK reached the tag first; its bridge note reached the app
+  foreign : Bool      -- another controller's re-anchoring ACK reached the tag first
   floodObs : Bool     -- the app received a flood copy of the report (when the tag flooded)
   idle : Bool         -- the tag is in IDLE (the report shows the mode; KEEP_ANCHOR counts only in IDLE)
-  noteAhead : Bool    -- the app got the bridge's note of another controller's ACK for a report it does not have
+  note : Bool         -- the bridge's "ack sent" note of that other ACK reached the app
   due : Nat           -- next_in of this report, in slots
+  confirm : Option Nat := none  -- the report confirms the app's command, sent at a slot of this grid
   deriving DecidableEq, Repr
 
 /-- The tag floods report `r.n`: its first copy is a flood, or MUST_FLOOD and no ACK in the window. -/
@@ -175,19 +188,36 @@ def Tag.report (t : Tag) (r : Rep) : Tag :=
 
 /-- The app's side of a report: the PWA/Android call sequence (on_report, then on_report again with
     live_ack for a candidate, then the flood copy if it comes). `mfRule`: MUST_FLOOD makes `n` a candidate.
-    A note naming another controller's ACK makes `n` a candidate when our own ACK was KEEP_ANCHOR. -/
-def App.report (mfRule : Bool) (t : Tag) (app : App) (r : Rep) : App :=
+    The note of another controller's ACK makes `n` a candidate, whatever the app ACKed itself
+    (`QuietPlan.onForeignAck`, `anchorOnForeignAck`); for a report the app does not have it stops the claim. -/
+def App.reportCore (mfRule : Bool) (t : Tag) (app : App) (r : Rep) : App :=
   let d := t.delta r.n
   let mm := t.mismatch
   let c := t.cfg
   if r.obs then
     let a1 := app.onReport r.n r.floodFirst d mm c false r.due
-    let live := !r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.keep))
+    let live := !r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.note))
     let a2 := if live then a1.onReport r.n false d mm c true r.due else a1
     if tagFloods r && !r.floodFirst && r.floodObs then a2.onReport r.n true d mm c false r.due else a2
   else if tagFloods r && r.floodObs then app.onReport r.n true d mm c false r.due
-  else if r.foreign && r.noteAhead then { app with known := false }   -- AppAnchor.on_foreign_ack_ahead
+  else if r.foreign && r.note then { app with known := false }   -- AppAnchor.on_foreign_ack_ahead
   else app
+
+/-- A copy of the report reached the app with its exact time. -/
+def Rep.seen (r : Rep) : Bool := r.obs || (tagFloods r && r.floodObs)
+
+/-- The app's step for a report: a confirmed command first settles the grids, then the report's own rules run
+    (`LibreTagApp.handleReport`, `App._addReport`). -/
+def App.report (mfRule : Bool) (t : Tag) (app : App) (r : Rep) : App :=
+  App.reportCore mfRule t (match r.confirm with
+    | some g => if r.seen then app.onConfirmed g else app
+    | none => app) r
+
+/-- A report that came late, with only a range for its time. `hide`: the app takes it as a sign that the anchor
+    moved and stops claiming; otherwise the anchor state stays. Either way the claim clock (`since`, `due`)
+    still counts from the last report with an exact time. The soundness theorem allows both. -/
+def App.onLate (app : App) (hide : Bool) : App :=
+  if hide then { app with known := false } else app
 
 /-- The anchor moves at this report and the app has no copy of it: a flood, or another controller's ACK. -/
 def unseenMove (r : Rep) : Bool :=
@@ -202,6 +232,8 @@ inductive Step where
   | report (r : Rep)
   /-- A slot passes: the previous grid loses a slot; the app's clock moves on. -/
   | tick
+  /-- A report of the past reaches the app late, without an exact time. The tag does nothing. -/
+  | late (hide : Bool)
   /-- The tag's schedule configuration changes: SET_IDLE, or an unannounced USB console edit. -/
   | cfgChange (c : Nat)
   deriving DecidableEq, Repr
@@ -209,20 +241,24 @@ inductive Step where
 def step (mfRule : Bool) (s : Tag × App) : Step → Tag × App
   | .report r => ({ s.1.report r with lag := nextLag s.1 r }, App.report mfRule s.1 s.2 r)
   | .tick => (s.1.slot, { s.2 with since := s.2.since + 1 })
+  | .late hide => (s.1, s.2.onLate hide)
   | .cfgChange c => ({ s.1 with cfg := c }, s.2)
 
 /-- What the environment may do. Report counters grow. The app ACKs only what it received, and sets
     KEEP_ANCHOR only on a report that shows IDLE (`QuietPlan.shouldKeepAnchor`; the tag's mode does not change
-    between the report and its ACK). Another controller's re-anchoring ACK of a report this app received is
-    covered when the app ACKed the report itself and got the bridge's note. An anchor move the app has no copy
-    of (a flood, or since 0.12.0 another controller's ACK) is covered by the note for it, or else it comes no
-    earlier than the next report the app was told of, and such moves are at least one slot apart. -/
+    between the report and its ACK). Another controller's re-anchoring ACK of a hello or routed copy this app
+    received (without MUST_FLOOD) is covered when the app sent its own ACK without KEEP_ANCHOR or got the
+    bridge's note: this is an assumption about the radio and the relays, not something the protocol ensures.
+    An anchor move the app has no copy of (a flood, or since 0.12.0 another controller's ACK) is covered by the
+    note for it, or else it comes no earlier than the next report the app was told of, and such moves are at
+    least one slot apart. -/
 def Step.valid (t : Tag) (app : App) : Step → Prop
   | .report r =>
       t.lastN < r.n ∧ (r.ackSent = true → r.obs = true) ∧ (r.ackOk = true → r.ackSent = true) ∧
-      (r.foreign = true → r.obs = true → r.ackSent = true) ∧
+      (r.foreign = true → r.obs = true → r.floodFirst = false → r.mf = false →
+        (r.ackSent = true ∧ r.keep = false) ∨ r.note = true) ∧
       (r.ackSent = true → r.keep = true → r.idle = true) ∧
-      (unseenMove r = true → (r.foreign && r.noteAhead) = false → t.lag + app.due ≤ app.since)
+      (unseenMove r = true → (r.foreign && r.note) = false → t.lag + app.due ≤ app.since)
   | _ => True
 
 def run (mfRule : Bool) (s : Tag × App) (acts : List Step) : Tag × App :=
@@ -443,30 +479,58 @@ theorem cfg_preserves (t : Tag) (app : App) (c : Nat) (h : Inv t app) :
     Inv { t with cfg := c } app :=
   ⟨h.lastN, h.anchorN, h.lagDue, h.exact, h.prevOk⟩
 
+theorem late_preserves (t : Tag) (app : App) (hide : Bool) (h : Inv t app) : Inv t (app.onLate hide) := by
+  cases hide with
+  | false => exact h
+  | true =>
+    exact ⟨h.lastN, h.anchorN, fun hk => by simp [App.onLate] at hk, fun g hk => by simp [App.onLate] at hk,
+      fun g hk => by simp [App.onLate] at hk⟩
+
+@[simp] theorem onConfirmed_lastN (app : App) (g : Nat) : (app.onConfirmed g).lastN = app.lastN := by
+  unfold App.onConfirmed; split <;> (try split) <;> rfl
+
+/-- The app's state after the confirm step and before the report's own rules. -/
+def App.confirmStep (app : App) (r : Rep) : App :=
+  match r.confirm with
+  | some g => if r.seen then app.onConfirmed g else app
+  | none => app
+
+theorem report_eq_core (mfRule : Bool) (t : Tag) (app : App) (r : Rep) :
+    App.report mfRule t app r = App.reportCore mfRule t (app.confirmStep r) r := rfl
+
+@[simp] theorem confirmStep_lastN (app : App) (r : Rep) : (app.confirmStep r).lastN = app.lastN := by
+  unfold App.confirmStep; split
+  · split <;> simp
+  · rfl
+
+theorem confirmStep_unseen (app : App) (r : Rep) (h : r.seen = false) : app.confirmStep r = app := by
+  unfold App.confirmStep; split <;> simp [h]
+
 /-- The app's handling of a report it received, written out: first sighting, the candidate, the flood copy. -/
 theorem report_obs_eq (mfRule : Bool) (t : Tag) (app : App) (r : Rep) (hobs : r.obs = true)
     (hlt : app.lastN < r.n) :
-    App.report mfRule t app r =
+    App.reportCore mfRule t app r =
       (let a1 := app.first r.n r.floodFirst (t.delta r.n) t.mismatch t.cfg false r.due
-       let a2 := if (!r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.keep)))
+       let a2 := if (!r.floodFirst && ((r.ackSent && !r.keep) || (mfRule && r.mf) || (r.foreign && r.note)))
          then a1.again r.n false t.cfg true else a1
        if tagFloods r && !r.floodFirst && r.floodObs then a2.again r.n true t.cfg false else a2) := by
-  unfold App.report
+  unfold App.reportCore
   simp only [hobs, ↓reduceIte]
   rw [onReport_first _ _ _ _ _ _ _ _ hlt]
   split <;> split <;> simp only [onReport_again, first_lastN, again_lastN]
 
 theorem report_obs_lastN (mfRule : Bool) (t : Tag) (app : App) (r : Rep) (hobs : r.obs = true)
-    (hlt : app.lastN < r.n) : (App.report mfRule t app r).lastN = r.n := by
+    (hlt : app.lastN < r.n) : (App.reportCore mfRule t app r).lastN = r.n := by
   rw [report_obs_eq mfRule t app r hobs hlt]
   simp only
   split <;> split <;> simp
 
-/-- A report the app received: afterwards the app's claim, if any, is exactly the tag's anchor. -/
-theorem report_obs_exact (t : Tag) (app : App) (r : Rep) (hv : (Step.report r).valid t app)
+/-- A report the app received: afterwards the app's claim, if any, is exactly the tag's anchor. The app's
+    grids before the report (`app`) may be anything: only its `lastN` counts. -/
+theorem report_obs_exact (t : Tag) (app app0 : App) (r : Rep) (hv : (Step.report r).valid t app0)
     (hlast : app.lastN ≤ t.lastN) (hanc : ∀ a, t.anchor = some a → a.n ≤ t.lastN) (hobs : r.obs = true)
-    (g : Grid) (hc : (App.report true t app r).cand = none)
-    (ha : (App.report true t app r).a = some g) :
+    (g : Grid) (hc : (App.reportCore true t app r).cand = none)
+    (ha : (App.reportCore true t app r).a = some g) :
     (t.report r).anchor = some g := by
   obtain ⟨hn, hsent, hok, hfor, hidle, _⟩ := hv
   have hlt : app.lastN < r.n := by omega
@@ -490,7 +554,7 @@ theorem report_obs_exact (t : Tag) (app : App) (r : Rep) (hv : (Step.report r).v
     have hno := first_cheap_noN app r.n (t.delta r.n) t.mismatch t.cfg false r.due hpos
     have hc1 := first_cheap_cand app r.n (t.delta r.n) t.mismatch t.cfg r.due
     simp only [hff, Bool.not_false, Bool.true_and, Bool.and_true, Bool.true_and] at hc ha
-    by_cases hlive : ((r.ackSent && !r.keep) || r.mf || (r.foreign && r.keep)) = true
+    by_cases hlive : ((r.ackSent && !r.keep) || r.mf || (r.foreign && r.note)) = true
     · -- a candidate was added: only a flood copy of n clears it, and then A = n = the tag's anchor
       simp only [hlive, ↓reduceIte, again_live _ _ _ hno hc1] at hc ha
       by_cases hfl : (tagFloods r && r.floodObs) = true
@@ -506,7 +570,7 @@ theorem report_obs_exact (t : Tag) (app : App) (r : Rep) (hv : (Step.report r).v
         simp at hc
     · simp only [hlive, Bool.false_eq_true, ↓reduceIte] at hc ha
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', not_or, not_and] at hlive
-      obtain ⟨⟨hnotre, hnmf⟩, hnfk⟩ := hlive
+      obtain ⟨⟨hnotre, hnmf⟩, hnfn⟩ := hlive
       have hmf : r.mf = false := by simpa using hnmf
       have hfl : tagFloods r = false := by simp [tagFloods, hff, hmf]
       simp only [hfl, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at ha
@@ -514,10 +578,9 @@ theorem report_obs_exact (t : Tag) (app : App) (r : Rep) (hv : (Step.report r).v
       have hnfor : r.foreign = false := by
         cases hf : r.foreign
         · rfl
-        · have hs := hfor hf hobs
-          cases hkp : r.keep
+        · rcases hfor hf hobs hff hmf with ⟨hs, hkp⟩ | hnt
           · exact absurd (hnotre hs) (by simp [hkp])
-          · exact absurd (hnfk hf) (by simp [hkp])
+          · exact absurd (hnfn hf) (by simp [hnt])
       unfold Tag.report
       simp only [hff, hnfor, hmf, Bool.false_eq_true, ↓reduceIte]
       cases hak : r.ackOk
@@ -537,11 +600,13 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
   cases act with
   | tick => exact tick_preserves t app h
   | cfgChange c => exact cfg_preserves t app c h
+  | late hide => exact late_preserves t app hide h
   | report r =>
-    simp only [step]
+    simp only [step, report_eq_core]
     have hv' := hv
     obtain ⟨hn, hsent, hok, hfor, hidle, hmiss⟩ := hv
     have hlt : app.lastN < r.n := by have := h.lastN; omega
+    have hlt' : (app.confirmStep r).lastN < r.n := by simpa using hlt
     have hancN : ∀ a, (t.report r).anchor = some a → a.n ≤ r.n := by
       intro a ha
       rcases report_anchor_cases t r with heq | ⟨b, hb, hbn⟩
@@ -551,11 +616,11 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
     | true =>
       have hlag : nextLag t r = 0 := by simp [nextLag, hobs]
       refine ⟨?_, ?_, ?_, ?_, ?_⟩
-      · simp only [tag_report_lastN, report_obs_lastN true t app r hobs hlt]; exact Nat.le_refl _
+      · simp only [tag_report_lastN, report_obs_lastN true t _ r hobs hlt']; exact Nat.le_refl _
       · simp only [tag_report_lastN]; exact hancN
       · intro _ hl; simp only [hlag] at hl; omega
       · intro g _ hc ha _
-        exact report_obs_exact t app r hv' h.lastN h.anchorN hobs g hc ha
+        exact report_obs_exact t _ app r hv' (by simpa using h.lastN) h.anchorN hobs g hc ha
       · intro g _ _ _ hl; simp only [hlag] at hl; omega
     | false =>
       have hns : r.ackSent = false := by
@@ -575,7 +640,9 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
           simp [tagFloods, hfl.2, hnok] at this; exact ⟨this.2, this.1⟩
         have htag : t.report r = { t with lastN := r.n } := by
           simp [Tag.report, hmf.1, hmf.2, hfl.2, hnok]
-        have happ : App.report true t app r = app := by simp [App.report, hobs, hfl.1, hfl.2]
+        have happ : App.reportCore true t (app.confirmStep r) r = app := by
+          rw [confirmStep_unseen app r (by simp [Rep.seen, hobs, hfl.1])]
+          simp [App.reportCore, hobs, hfl.1, hfl.2]
         have hlag : nextLag t r = t.lag := by simp [nextLag, hobs, hfl.1, hfl.2]
         rw [htag, happ, hlag]
         exact ⟨by have := h.lastN; simp only; omega,
@@ -593,10 +660,10 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
         | true =>
           -- the app got a flood copy: A = n = the tag's anchor
           have hlag : nextLag t r = 0 := by simp [nextLag, hobs, hfo]
-          have happ : App.report true t app r =
-              app.first r.n true (t.delta r.n) t.mismatch t.cfg false r.due := by
-            simp only [App.report, hobs, hfo, ↓reduceIte, Bool.false_eq_true]
-            exact onReport_first _ _ _ _ _ _ _ _ hlt
+          have happ : App.reportCore true t (app.confirmStep r) r =
+              (app.confirmStep r).first r.n true (t.delta r.n) t.mismatch t.cfg false r.due := by
+            simp only [App.reportCore, hobs, hfo, ↓reduceIte, Bool.false_eq_true]
+            exact onReport_first _ _ _ _ _ _ _ _ hlt'
           rw [htag, happ, hlag]
           refine ⟨?_, ?_, ?_, ?_, ?_⟩
           · simp
@@ -609,11 +676,12 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
           · intro g _ _ _ hl; simp at hl
         | false =>
           have hlag : nextLag t r = t.lag + 1 := by simp [nextLag, hobs, hfo, hmove]
-          cases hnote : (r.foreign && r.noteAhead) with
+          have hcs := confirmStep_unseen app r (by simp [Rep.seen, hobs, hfo])
+          cases hnote : (r.foreign && r.note) with
           | true =>
             -- another controller's ACK of a report this app does not have, and its note came: no claim
-            have happ : App.report true t app r = { app with known := false } := by
-              simp [App.report, hobs, hfo, hnote]
+            have happ : App.reportCore true t (app.confirmStep r) r = { app with known := false } := by
+              rw [hcs]; simp [App.reportCore, hobs, hfo, hnote]
             rw [htag, happ, hlag]
             refine ⟨?_, ?_, ?_, ?_, ?_⟩
             · have := h.lastN; simp only [move_lastN]; omega
@@ -623,7 +691,8 @@ theorem step_preserves_inv (t : Tag) (app : App) (act : Step)
             · intro g hk; simp at hk
           | false =>
             -- an anchor move the app has no sign of: the app is unchanged, the old anchor becomes prev
-            have happ : App.report true t app r = app := by simp [App.report, hobs, hfo, hnote]
+            have happ : App.reportCore true t (app.confirmStep r) r = app := by
+              rw [hcs]; simp [App.reportCore, hobs, hfo, hnote]
             have hun : unseenMove r = true := by simp [unseenMove, hobs, hfo, hmove]
             have hdue := hmiss hun hnote
             rw [htag, happ, hlag]
@@ -658,8 +727,8 @@ theorem inv_sound (t : Tag) (app : App) (h : Inv t app) (g : Grid) (hcl : app.cl
   · simp at hcl
 
 /-- Theorem 2c (trace level): from any state satisfying `Inv`, after ANY valid trace of reports (with any
-    drops of copies, ACKs and notes, any KEEP_ANCHOR policy, another controller's ACKs), slots and schedule
-    changes, `Inv` still holds. -/
+    drops of copies, ACKs and notes, any KEEP_ANCHOR policy, another controller's ACKs, confirmed commands),
+    late reports, slots and schedule changes, `Inv` still holds. -/
 theorem run_preserves_inv (acts : List Step) (s : Tag × App) (h : Inv s.1 s.2)
     (hv : ValidRun true s acts) : Inv (run true s acts).1 (run true s acts).2 := by
   induction acts generalizing s with
@@ -758,7 +827,7 @@ def app0 : App := { a := some g10, cand := none, known := true, lastN := 10, see
     grid 10. -/
 def mfTrace : List Step :=
   [.report { n := 11, floodFirst := false, mf := true, obs := true, ackSent := false, keep := false,
-             ackOk := false, foreign := false, floodObs := false, idle := true, noteAhead := false, due := 6 },
+             ackOk := false, foreign := false, floodObs := false, idle := true, note := false, due := 6 },
    .tick, .tick, .tick]
 
 /-- Theorem 2e: the apps as they were (MUST_FLOOD not passed to AppAnchor) claim a dead grid on a valid
@@ -779,7 +848,7 @@ def App.claimsNoExpiry (app : App) : Option Grid :=
 def missTrace : List Step :=
   [.tick, .tick, .tick, .tick, .tick, .tick,
    .report { n := 11, floodFirst := true, mf := false, obs := false, ackSent := false, keep := false,
-             ackOk := false, foreign := false, floodObs := false, idle := true, noteAhead := false, due := 6 },
+             ackOk := false, foreign := false, floodObs := false, idle := true, note := false, due := 6 },
    .tick, .tick, .tick]
 
 /-- Theorem 2f: without the time limit on the claim, a valid trace makes the app claim a dead grid. -/
@@ -792,24 +861,38 @@ theorem no_claim_expiry_counterexample :
   · simp (config := { decide := true }) [ValidRun, Step.valid, missTrace]
   all_goals decide
 
-/-- Another controller re-anchors the tag on a report this app received but did not ACK itself, and no
-    candidate comes from a note (the note rule fires for the app's own ACKed reports). This is why
-    `Step.valid` asks for `ackSent`. -/
-def foreignRep : Rep :=
-  { n := 11, floodFirst := false, mf := false, obs := true, ackSent := false, keep := false,
-    ackOk := false, foreign := true, floodObs := false, idle := true, noteAhead := false, due := 6 }
+/-- Another controller re-anchors the tag on a hello this app received, and the bridge's note of that ACK is
+    lost. `own`: this app's own ACK of the report, with KEEP_ANCHOR, was sent too. -/
+def foreignRep (own note : Bool) : Rep :=
+  { n := 11, floodFirst := false, mf := false, obs := true, ackSent := own, keep := own,
+    ackOk := own, foreign := true, floodObs := false, idle := true, note := note, due := 6 }
 
-/-- Theorem 2g: the foreign-ACK residual. The step is outside `Step.valid`. With firmware 0.12.0 the app's
-    grid stays good for the 3 slots of the previous grid (two slots later the tag still listens on it) and is
-    dead after the third, while the app still claims it. -/
-theorem foreign_ack_without_own_ack_counterexample :
-    ¬ (Step.report foreignRep).valid tag0 app0 ∧
-    (run true (tag0, app0) [.report foreignRep, .tick, .tick]).1.isActive g10 ∧
-    (run true (tag0, app0) [.report foreignRep, .tick, .tick, .tick]).2.claims = some g10 ∧
-    ¬ (run true (tag0, app0) [.report foreignRep, .tick, .tick, .tick]).1.isActive g10 := by
+/-- Theorem 2g: the foreign-ACK residual, with and without an own KEEP_ANCHOR ACK. The step is outside
+    `Step.valid`. With firmware 0.12.0 the app's grid stays good for the 3 slots of the previous grid (two
+    slots later the tag still listens on it) and is dead after the third, while the app still claims it. -/
+theorem foreign_ack_note_lost_counterexample (own : Bool) :
+    ¬ (Step.report (foreignRep own false)).valid tag0 app0 ∧
+    (run true (tag0, app0) [.report (foreignRep own false), .tick, .tick]).1.isActive g10 ∧
+    (run true (tag0, app0) [.report (foreignRep own false), .tick, .tick, .tick]).2.claims = some g10 ∧
+    ¬ (run true (tag0, app0) [.report (foreignRep own false), .tick, .tick, .tick]).1.isActive g10 := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp (config := { decide := true }) [Step.valid]
-  all_goals decide
+  · cases own <;> simp (config := { decide := true }) [Step.valid]
+  all_goals revert own; decide
+
+/-- The case without an own ACK, under the name the apps' code and tests cite. -/
+theorem foreign_ack_without_own_ack_counterexample :
+    ¬ (Step.report (foreignRep false false)).valid tag0 app0 ∧
+    (run true (tag0, app0) [.report (foreignRep false false), .tick, .tick, .tick]).2.claims = some g10 ∧
+    ¬ (run true (tag0, app0) [.report (foreignRep false false), .tick, .tick, .tick]).1.isActive g10 :=
+  ⟨(foreign_ack_note_lost_counterexample false).1, (foreign_ack_note_lost_counterexample false).2.2⟩
+
+/-- With the note the same step is valid, own ACK or not, and the app claims nothing until the next report. -/
+theorem foreign_ack_note_seen (own : Bool) :
+    (Step.report (foreignRep own true)).valid tag0 app0 ∧
+    (run true (tag0, app0) [.report (foreignRep own true)]).2.claims = none := by
+  refine ⟨?_, ?_⟩
+  · cases own <;> simp (config := { decide := true }) [Step.valid]
+  · revert own; decide
 
 /-- Theorem 2h (firmware up to 0.11.x): a re-anchoring ACK dropped the previous grid at once, so the
     other controller's grid was dead in the same moment. 0.12.0 keeps it. -/
@@ -819,7 +902,7 @@ theorem ack_0_11_drops_grid_at_once :
 /-- Another controller's ACK of a report this app never received (two controllers, review F14). -/
 def aheadRep (note : Bool) : Rep :=
   { n := 11, floodFirst := false, mf := false, obs := false, ackSent := false, keep := false,
-    ackOk := false, foreign := true, floodObs := false, idle := true, noteAhead := note, due := 6 }
+    ackOk := false, foreign := true, floodObs := false, idle := true, note := note, due := 6 }
 
 /-- Theorem 2i: with the note for it the step is valid at any time and the app claims nothing. Without
     the note the step is valid only once the announced report is due (the overdue rule), which is what
@@ -835,6 +918,54 @@ theorem foreign_ack_ahead_note :
   · decide
   · simp (config := { decide := true }) [Step.valid]
   all_goals decide
+
+/-! ### Late reports and confirmed commands
+
+`lt3_schedule_sound` covers both: `Step.late`, and `Rep.confirm` on a report with an exact time. The two
+counterexamples show what goes wrong when a late report restarts the claim clock or settles a grid. -/
+
+/-- Not a rule of the protocol: the claim clock restarts on a late report although the anchor state does not
+    take it. (Android up to 0.18.5 read the clock from the newest report, late or not.) -/
+def App.onLateClock (app : App) (due : Nat) : App := { app with since := 0, due := due }
+
+/-- The flood of report 11 is due in 3 slots and goes out on time. The app gets it from an offline queue two
+    slots later. -/
+def lateTrace : List Step :=
+  [.tick, .tick, .tick, .tick,
+   .report { n := 11, floodFirst := true, mf := false, obs := false, ackSent := false, keep := false,
+             ackOk := false, foreign := false, floodObs := false, idle := true, note := false, due := 24 },
+   .tick, .tick]
+
+/-- Theorem 2v: with the claim clock restarted by the late report (`next_in` of 24 slots) the app claims grid 10
+    one slot later, when the tag no longer listens on it. When the late report changes nothing, or hides the
+    schedule, the app claims nothing. -/
+theorem late_report_clock_counterexample :
+    let s := run true (tag0, { app0 with due := 3 }) lateTrace
+    ValidRun true (tag0, { app0 with due := 3 }) lateTrace ∧
+    (run true (s.1, s.2.onLateClock 24) [.tick]).2.claims = some g10 ∧
+    ¬ (run true (s.1, s.2.onLateClock 24) [.tick]).1.isActive g10 ∧
+    ∀ hide, (run true s [.late hide, .tick]).2.claims = none := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp (config := { decide := true }) [ValidRun, Step.valid, lateTrace]
+  all_goals decide
+
+/-- The app does not know the schedule (`known = false`), but still sends on grid 10. The tag takes the command
+    there and floods its answer, report 11, which moves the anchor. -/
+def appUnsure : App := { app0 with known := false }
+
+def answerRep (exact : Bool) : Rep :=
+  { n := 11, floodFirst := true, mf := false, obs := exact, ackSent := false, keep := false, ackOk := false,
+    foreign := false, floodObs := false, idle := true, note := false, due := 6, confirm := some 10 }
+
+/-- Theorem 2w: a late answer must not settle the grid. `onConfirmed` on it turns "schedule not known" into a
+    claim of grid 10, which dies after 3 slots. On the answer with an exact time the report's own rule runs
+    after the confirm step and gives grid 11. -/
+theorem late_confirm_counterexample :
+    let s := run true (tag0, appUnsure) [.report (answerRep false)]
+    (run true (s.1, s.2.onConfirmed 10) [.tick, .tick, .tick]).2.claims = some g10 ∧
+    ¬ (run true (s.1, s.2.onConfirmed 10) [.tick, .tick, .tick]).1.isActive g10 ∧
+    (∀ hide, (run true s [.late hide]).2.claims = none) ∧
+    (run true (tag0, appUnsure) [.report (answerRep true)]).2.claims = some ⟨11, 7⟩ := by decide
 
 end LT3
 

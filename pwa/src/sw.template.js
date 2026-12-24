@@ -3,6 +3,7 @@
 const VERSION = '__VERSION__';
 const CACHE = 'lt-' + VERSION;
 const FILES = __FILES__;
+const NAV_WAIT_MS = 3000;
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -27,10 +28,14 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return; // relays and map tiles go straight out
   if (url.pathname.endsWith('/version.json')) return; // always from the network
   if (req.mode === 'navigate') {
-    // newest page when online, the cached one offline
+    // newest page when online, the cached one offline or when the network does not answer in time (a Wi-Fi without
+    // internet accepts the connection and stays silent); the page then checks version.json by itself
     e.respondWith((async () => {
-      try { return await fetch(req, { cache: 'no-cache' }); }
-      catch { return (await caches.match(new URL('index.html', self.registration.scope))) || Response.error(); }
+      const cached = () => caches.match(new URL('index.html', self.registration.scope));
+      const net = fetch(req, { cache: 'no-cache' });
+      const late = new Promise((r) => setTimeout(r, NAV_WAIT_MS)).then(cached);
+      try { return (await Promise.race([net, late])) || await net; }
+      catch { return (await cached()) || Response.error(); }
     })());
     return;
   }

@@ -4,8 +4,9 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import * as nip44 from 'nostr-tools/nip44';
 import { App } from '../src/lib/app.js';
 import { makeTag, parseKeyInput } from '../src/lib/keys.js';
-import { clearSession, loadSession, saveSession } from '../src/lib/session.js';
+import { clearSession, readSession, writeSession } from '../src/lib/session.js';
 import { lazySigner } from '../src/lib/signer.js';
+import { answering } from './helpers.js';
 import { clearCache, readCacheBlob } from '../src/lib/vault.js';
 
 const sk = generateSecretKey();
@@ -25,7 +26,8 @@ const quietApp = () => {
   const app = new App();
   app.pool.querySync = async () => [];
   app.pool.publish = () => [Promise.resolve('ok')];
-  app.pool.subscribeMany = () => ({ close() {} });
+  app.pool.ensureRelay = answering();
+  app.pool.subscribeMap = () => ({ close() {} });
   return app;
 };
 const addTag = (app, name) => {
@@ -35,14 +37,14 @@ const addTag = (app, name) => {
 
 describe('persistent session', () => {
   it('stores an encrypted blob and a non-extractable key', async () => {
-    expect(await saveSession({ v: 1, secret: 'topsecret-value' })).toBe(true);
+    expect((await writeSession({ v: 1, secret: 'topsecret-value' }, null)).state).toBe('ok');
     const db = await new Promise((res) => { const r = indexedDB.open('libretag-session'); r.onsuccess = () => res(r.result); });
     const get = (k) => new Promise((res) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); });
     const key = await get('key');
     expect(key.extractable).toBe(false);
-    expect(await get('blob')).not.toContain('topsecret');
+    expect(JSON.stringify(await get('blob'))).not.toContain('topsecret');
     db.close();
-    expect(await loadSession()).toEqual({ v: 1, secret: 'topsecret-value' });
+    expect((await readSession()).data).toEqual({ v: 1, secret: 'topsecret-value' });
   });
 
   it('restores tags and the NIP-46 session without any signer round-trip, and sign-out wipes it', async () => {
@@ -59,11 +61,11 @@ describe('persistent session', () => {
     expect(b.signer.lazy).toBe(true);
     expect(b.signer.pubkey).toBe(pk);
     expect(b.signer.online).toBeNull(); // nothing contacted yet
-    expect(b.signerOffline).toBe(false);
+    expect(b.backupNote).toBeNull();
     expect(b.backupInfo.b).toBe(1234);
 
     await b.forgetAll();
-    expect(await loadSession()).toBeNull();
+    expect(await readSession()).toBeNull();
     expect(await quietApp().restoreStay()).toBe(false);
   });
 
@@ -71,13 +73,13 @@ describe('persistent session', () => {
     const a = quietApp();
     addTag(a, 'Car');
     a.persist(); await a.persistNow();
-    expect(await loadSession()).toBeNull();
+    expect(await readSession()).toBeNull();
   });
 
   it('a lost key makes the blob unreadable', async () => {
-    await saveSession({ v: 1, tags: [] });
+    await writeSession({ v: 1, tags: [] }, null);
     await new Promise((res) => { const r = indexedDB.open('libretag-session'); r.onsuccess = () => { const tx = r.result.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('key'); tx.oncomplete = () => { r.result.close(); res(); }; }; });
-    expect(await loadSession()).toBeNull();
+    expect((await readSession()).data).toBeNull();
   });
 
   it('the old passphrase blob is left alone by sign-out only through clearCache', () => {
@@ -111,12 +113,12 @@ describe('lazy signer', () => {
     const r = await app.editTag(app.tags[0].id, { name: 'Bike' });
     expect(r.deferred).toBe(true);
     expect(app.backupPending).toBe(true);
-    expect(app.signerOffline).toBe(true);
+    expect(app.backupNote).toBe('signer.offline');
     expect(app.tags[0].name).toBe('Bike');
     down = false;
     await app.retryPending();
     expect(app.backupPending).toBe(false);
-    expect(app.signerOffline).toBe(false);
+    expect(app.backupNote).toBeNull();
     expect(app.backupInfo.b).toBeGreaterThan(0);
   });
 });

@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 24 Dec 2026 00:56:03 +0100
+Subject: [PATCH 96/97] LibreTag tracker on the ThinkNode M3: GPS supply off
+ between searches, battery divider 1.75:1, buzzer supply
+
+The battery read about 14 % too high, and the load switch of the GNSS module (P0.14) was hogged on.
+---
+ .../boards/nrf52840/thinknode_m3/board.conf   |  2 +-
+ .../nrf52840/thinknode_m3/board.overlay       |  2 +-
+ .../nrf52840/thinknode_m3/thinknode_m3.dts    | 14 ++++++------
+ .../nrf52840/thinknode_m3/tracker.overlay     | 22 +++++++++++++++++++
+ 4 files changed, 31 insertions(+), 9 deletions(-)
+
+diff --git a/zephcore/boards/nrf52840/thinknode_m3/board.conf b/zephcore/boards/nrf52840/thinknode_m3/board.conf
+index 248f0bc..d26ccba 100644
+--- a/zephcore/boards/nrf52840/thinknode_m3/board.conf
++++ b/zephcore/boards/nrf52840/thinknode_m3/board.conf
+@@ -5,7 +5,7 @@
+ # - nRF52840 SoC with BLE
+ # - LR1110 LoRa radio (TCXO 3.3V, DIO5/DIO6 RF switch)
+ # - GPS module on UART0 (9600 baud; power + enable control, reset left floating)
+-# - Battery ADC on AIN3 (P0.05), 2:1 voltage divider
++# - Battery ADC on AIN3 (P0.05), 1.75:1 voltage divider
+ # - LEDs: GREEN=P1.03, RED=P1.01, POWER=P0.29
+ # - Button on P0.12 (active-low, pull-up)
+ # - Buzzer PWM on P0.23 with enable on P1.04
+diff --git a/zephcore/boards/nrf52840/thinknode_m3/board.overlay b/zephcore/boards/nrf52840/thinknode_m3/board.overlay
+index 0ab498c..e9d9ba6 100644
+--- a/zephcore/boards/nrf52840/thinknode_m3/board.overlay
++++ b/zephcore/boards/nrf52840/thinknode_m3/board.overlay
+@@ -3,7 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  *
+  * GPS control pins for the GPS module (generic NMEA at 9600 baud):
+- * - GPS_POWER (P0.14) - Main power enable (always HIGH, gpio-hog)
++ * - GPS_POWER (P0.14) - Main power enable (always HIGH, gpio-hog; tracker.overlay switches it)
+  * - GPS_EN    (P0.21) - Standby control (HIGH = awake, LOW = standby)
+  * - GPS_RESET (P0.25) - REINIT pin, must stay FLOATING on this unit (see below)
+  *
+diff --git a/zephcore/boards/nrf52840/thinknode_m3/thinknode_m3.dts b/zephcore/boards/nrf52840/thinknode_m3/thinknode_m3.dts
+index 2fc83bd..63e9478 100644
+--- a/zephcore/boards/nrf52840/thinknode_m3/thinknode_m3.dts
++++ b/zephcore/boards/nrf52840/thinknode_m3/thinknode_m3.dts
+@@ -8,8 +8,8 @@
+  * - nRF52840 SoC with BLE
+  * - LR1110 LoRa radio on SPI1 (TCXO 3.3V, DIO5/DIO6 RF switch)
+  * - GPS module on UART0 (9600 baud, generic NMEA)
+- *   Control: GPS_POWER=P0.14 (always on), GPS_EN=P0.21 (standby); GPS_RESET=P0.25 unused/floating
+- * - Battery ADC on AIN3 (P0.05), 2:1 voltage divider
++ *   Control: GPS_POWER=P0.14 (always on, switched in the LibreTag tracker), GPS_EN=P0.21 (standby); GPS_RESET=P0.25 unused/floating
++ * - Battery ADC on AIN3 (P0.05), 1.75:1 voltage divider
+  * - LEDs: GREEN=P1.03, RED=P1.01 (active-low), POWER=P0.29 (always on via overlay)
+  * - Button on P0.12 (active-low, pull-up), single button with multi-tap
+  * - Buzzer PWM on P0.23 with enable on P1.04
+@@ -92,11 +92,11 @@
+ 	};
+ 
+ 	/* Battery ADC channel reference for ZephyrBoard
+-	 * 2:1 voltage divider on AIN3 (P0.05).
+-	 * With GAIN_1_6 + internal ref (3600mV full scale) × 2 = 7200 multiplier. */
++	 * 1.75:1 voltage divider on AIN3 (P0.05).
++	 * With GAIN_1_6 + internal ref (3600mV full scale) × 1.75 = 6300 multiplier. */
+ 	zephyr,user {
+ 		io-channels = <&adc 3>;
+-		vbat-mv-multiplier = <7236>;  /* 2:1 divider, 3.6V ref; +0.5% for nRF SAADC gain error */
++		vbat-mv-multiplier = <6332>;  /* 1.75:1 divider, 3.6V ref; +0.5% for nRF SAADC gain error */
+ 	};
+ 
+ 	/* Buzzer on PWM0 channel 0 (P0.23, PIN_BUZZER=23) */
+@@ -138,7 +138,7 @@
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+ 
+-	/* Battery voltage on P0.05 (AIN3) - 2:1 voltage divider */
++	/* Battery voltage on P0.05 (AIN3) - 1.75:1 voltage divider */
+ 	channel@3 {
+ 		reg = <3>;
+ 		zephyr,gain = "ADC_GAIN_1_6";
+@@ -178,7 +178,7 @@
+  * Using gnss-nmea-generic (passive NMEA listener) — Arduino reference code
+  * uses MicroNMEA (generic NMEA parser only, no proprietary commands), so
+  * chip-specific drivers are neither needed nor safe.
+- * GPS_POWER=P0.14 (always on hog), GPS_EN=P0.21 (wake/standby).
++ * GPS_POWER=P0.14 (always on hog, switched by tracker.overlay), GPS_EN=P0.21 (wake/standby).
+  * GPS_RESET=P0.25 (REINIT) is intentionally left floating — driving it stops
+  * this module from producing NMEA (see board.overlay, upstream 3af5ffe1).
+  *
+diff --git a/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay b/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
+index 443769a..4397ea0 100644
+--- a/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
++++ b/zephcore/boards/nrf52840/thinknode_m3/tracker.overlay
+@@ -5,8 +5,30 @@
+  * The power LED (P0.29) is hogged on in board.overlay. On a battery tag that sleeps
+  * between reports a lit LED would be most of the sleep current, so the tracker keeps
+  * it off.
++ *
++ * board.overlay also hogs the GNSS module's supply (P0.14) on and leaves only its standby
++ * pin (P0.21) to the GPS manager, so the module draws current all the time. Here the load
++ * switch is the enable line and P0.21 the standby pin beside it: `gps_enable(false)` cuts
++ * the supply between reports, and the next search is a cold start.
+  */
++/ {
++	gps_rail: gps-rail {
++		compatible = "gpio-leds";
++		gps_rail_pin: gps_rail {
++			gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;  /* load switch feeding the GNSS module */
++			label = "GPS supply";
++		};
++	};
++
++	aliases {
++		gps-enable = &gps_rail_pin;
++		gps-wakeup = &gps_enable_pin;  /* P0.21, the module's standby pin */
++	};
++};
++
+ &gpio0 {
++	/delete-node/ gps-power-hog;
++
+ 	led-power-hog {
+ 		/delete-property/ output-high;
+ 		output-low;

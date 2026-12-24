@@ -25,21 +25,26 @@ object ReportSync {
      */
     data class Result(val events: List<NostrEvent>, val complete: Boolean, val uncoveredUntil: Long)
 
-    /** Page backwards with `until` from [nowS] to [sinceS]: [fetch] is one REQ {kinds, since, until, limit} until EOSE. */
+    /**
+     * Page backwards with `until` from [nowS] to [sinceS]: [fetch] is one REQ {kinds, since, until, limit} until EOSE,
+     * and gives each relay's answer on its own. Relays hold different events: one that is dense reaches back less far
+     * with a full page than a sparse one, so the next page starts where the least far-reaching full page ended.
+     */
     suspend fun backlog(
-        sinceS: Long, nowS: Long, fetch: suspend (since: Long, until: Long, limit: Int) -> List<NostrEvent>,
+        sinceS: Long, nowS: Long, fetch: suspend (since: Long, until: Long, limit: Int) -> List<List<NostrEvent>>,
         page: Int = PAGE, cap: Int = MAX_PER_SYNC,
     ): Result {
         val seen = LinkedHashMap<String, NostrEvent>()
         var until = nowS
         while (true) {
             val got = fetch(sinceS, until, page)
-            var added = 0
-            for (e in got) if (seen.putIfAbsent(e.id, e) == null) added++
-            if (got.size < page) return Result(seen.values.sortedBy { it.createdAt }, true, sinceS)
-            val oldest = got.minOf { it.createdAt }
-            // a full page of one second (or nothing new): step past it rather than loop
-            val next = if (oldest >= until || added == 0) until - 1 else oldest
+            for (one in got) for (e in one) seen.putIfAbsent(e.id, e)
+            // a relay with less than a full page has nothing older
+            val full = got.filter { it.size >= page }
+            if (full.isEmpty()) return Result(seen.values.sortedBy { it.createdAt }, true, sinceS)
+            val oldest = full.maxOf { one -> one.minOf { it.createdAt } }
+            // a full page of one second: step past it rather than loop
+            val next = if (oldest >= until) until - 1 else oldest
             if (next < sinceS) return Result(seen.values.sortedBy { it.createdAt }, true, sinceS)
             if (seen.size >= cap) return Result(seen.values.sortedBy { it.createdAt }, false, next)
             until = next

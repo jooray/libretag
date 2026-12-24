@@ -29,6 +29,33 @@ import okhttp3.WebSocketListener
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+/**
+ * Whether a relay answers queries. One that refused a query (CLOSED), or did not answer [MISSES] in a row, is left out of
+ * the answer until it sends an EOSE again: such a relay must not block the callers for good.
+ */
+class EoseHealth {
+    @Volatile private var misses = 0
+    val refuses get() = misses >= MISSES
+
+    /** [end]: "EOSE", "CLOSED", null (timeout) or "" (the connection was lost: says nothing). */
+    fun ended(end: String?) {
+        when (end) {
+            "EOSE" -> misses = 0
+            "CLOSED" -> misses = MISSES
+            null -> misses++
+        }
+    }
+
+    companion object {
+        const val MISSES = 3
+        /** A relay that refuses queries is still asked, but waited for only this long. */
+        const val REFUSES_WAIT_MS = 1_000L
+
+        /** [relays]: (answered with EOSE, refuses) of each relay asked. At least one answered, and none is missing. */
+        fun answered(relays: List<Pair<Boolean, Boolean>>): Boolean = relays.any { it.first } && relays.all { it.first || it.second }
+    }
+}
+
 /** NIP-01 relay pool: publish with OK handling and retries, subscriptions that survive reconnects. */
 class RelayPool(
     private val scope: CoroutineScope,
@@ -80,17 +107,18 @@ class RelayPool(
     suspend fun query(filters: List<JsonObject>, timeoutMs: Long = 6_000): List<JsonObject> = queryEose(filters, timeoutMs).first
 
     /**
-     * As [query], and whether every connected subscribe relay (at least one) answered with EOSE in time with fewer
-     * than [maxEvents] events (PROTOCOL.md 4: a bridge sends no command before its deletions were checked).
+     * As [query], and whether the connected subscribe relays answered ([EoseHealth.answered]) in time with fewer than
+     * [maxEvents] events (PROTOCOL.md 4: a bridge sends no command before its deletions were checked).
      */
     suspend fun queryEose(filters: List<JsonObject>, timeoutMs: Long = 6_000, maxEvents: Int = 64): Pair<List<JsonObject>, Boolean> {
         val sid = "nm-q" + java.lang.Long.toHexString(rng.nextLong())
-        val res = relays.values.filter { it.subscriber && it.isConnected }.map { r ->
-            scope.async { r.query(sid, filters, timeoutMs, maxEvents) }
+        val live = relays.values.filter { it.subscriber && it.isConnected }
+        val res = live.map { r ->
+            scope.async { r.query(sid, filters, if (r.health.refuses) minOf(timeoutMs, EoseHealth.REFUSES_WAIT_MS) else timeoutMs, maxEvents) }
         }.awaitAll()
         val seen = HashSet<String>()
         val evs = res.flatMap { it.first }.filter { (it["id"]?.jsonPrimitive?.contentOrNull ?: "").let(seen::add) }
-        return evs to (res.isNotEmpty() && res.all { it.second })
+        return evs to EoseHealth.answered(res.map { it.second }.zip(live.map { it.health.refuses }))
     }
 
     /**
@@ -133,11 +161,11 @@ class RelayPool(
     }
 
     /** True when at least one relay accepted the event (`duplicate:` counts as accepted). */
-    suspend fun publish(event: JsonObject): Boolean {
+    suspend fun publish(event: JsonObject, retry: Boolean = true): Boolean {
         val id = event["id"]?.jsonPrimitive?.contentOrNull ?: return false
         val results = publishUrls.mapNotNull { relays[it] }.map { r ->
             scope.async {
-                for (wait in RETRY_DELAYS_MS) {
+                for (wait in if (retry) RETRY_DELAYS_MS else longArrayOf(0)) {
                     if (wait > 0) delay(wait)
                     val (ok, msg) = r.publish(id, event)
                     if (ok || msg.startsWith("duplicate:")) return@async true
@@ -156,9 +184,10 @@ class RelayPool(
         private var backoff = 2_000L
         private val oks = ConcurrentHashMap<String, CompletableDeferred<Pair<Boolean, String>>>()
         private val queries = ConcurrentHashMap<String, Query>()
+        val health = EoseHealth()
 
-        /** A one-shot query: events, at most [max] kept; [done] is true at EOSE, false at CLOSED. */
-        inner class Query(val got: MutableList<JsonObject>, val done: CompletableDeferred<Boolean>, val max: Int) {
+        /** A one-shot query: events, at most [max] kept; [done] is the message that ended it: EOSE, CLOSED, "" (connection lost). */
+        inner class Query(val got: MutableList<JsonObject>, val done: CompletableDeferred<String>, val max: Int) {
             @Volatile var full = false
         }
         private var job: Job? = null
@@ -190,7 +219,7 @@ class RelayPool(
             emit()
             oks.values.forEach { it.complete(false to "error: $why") }
             oks.clear()
-            queries.values.forEach { it.done.complete(false) }
+            queries.values.forEach { it.done.complete("") }
             if (closed) return
             Log.w(TAG, "$url: $why, retry in ${backoff / 1000} s")
             job = scope.launch {
@@ -223,7 +252,9 @@ class RelayPool(
             var eose = false
             try {
                 sendReq(sid, filters)
-                eose = withTimeoutOrNull(timeoutMs) { q.done.await() } ?: false
+                val end = withTimeoutOrNull(timeoutMs) { q.done.await() }
+                health.ended(end)
+                eose = end == "EOSE"
             } finally {
                 queries.remove(sid)
                 socket.send(buildJsonArray { add(JsonPrimitive("CLOSE")); add(JsonPrimitive(sid)) }.toString())
@@ -241,7 +272,7 @@ class RelayPool(
             val tags = (event["tags"] as? JsonArray)?.mapNotNull { it as? JsonArray } ?: emptyList()
             app.nostrmesh.FieldLog.ev("publish", "url" to url, "id" to id, "kind" to event["kind"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
                 "ok" to r.first, "msg" to r.second.take(160).ifEmpty { null }, "ms" to System.currentTimeMillis() - t0,
-                "y" to tags.firstOrNull { it.size >= 2 && it[0].jsonPrimitive.contentOrNull == "y" }?.get(1)?.jsonPrimitive?.contentOrNull,
+                "y" to tags.firstOrNull { it.size >= 2 && text(it[0]) == "y" }?.let { text(it[1]) },
                 "created_at" to event["created_at"]?.jsonPrimitive?.contentOrNull?.toLongOrNull())
             return r
         }
@@ -268,7 +299,7 @@ class RelayPool(
                     val kind = ev["kind"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     if (kind == 4243 || kind == 4244 || kind == 24244) {
                         val tags = (ev["tags"] as? JsonArray)?.mapNotNull { it as? JsonArray } ?: emptyList()
-                        fun tag(n: String) = tags.filter { it.size >= 2 && it[0].jsonPrimitive.contentOrNull == n }.map { it[1].jsonPrimitive.contentOrNull }
+                        fun tag(n: String) = tags.filter { it.size >= 2 && text(it[0]) == n }.map { text(it[1]) }
                         app.nostrmesh.FieldLog.ev(if (kind == 4244) "mailbox" else if (kind == 24244) "claim" else "relay_report",
                             "url" to url, "kind" to kind, "id" to ev["id"]?.jsonPrimitive?.contentOrNull,
                             "pubkey" to ev["pubkey"]?.jsonPrimitive?.contentOrNull,
@@ -278,9 +309,9 @@ class RelayPool(
                     }
                     scope.launch { onEvent(ev, url) }
                 }
-                "EOSE" -> msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete(true)
+                "EOSE" -> msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete("EOSE")
                 "CLOSED" -> {
-                    msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete(false)
+                    msg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.let { queries[it] }?.done?.complete("CLOSED")
                     Log.i(TAG, "$url: $text")
                 }
                 "NOTICE" -> Log.i(TAG, "$url: $text")
@@ -289,6 +320,9 @@ class RelayPool(
     }
 
     companion object {
+        /** A tag's element as text; null for anything a relay may send that is not a string or number (a nested array). */
+        private fun text(e: kotlinx.serialization.json.JsonElement?): String? = (e as? JsonPrimitive)?.contentOrNull
+
         const val TAG = "RelayPool"
         val RETRY_DELAYS_MS = longArrayOf(0, 5_000, 30_000, 120_000)
         private val rng = java.security.SecureRandom()

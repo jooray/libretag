@@ -22,8 +22,9 @@ export function mergePayloads(payloads, now = Math.floor(Date.now() / 1000)) {
   for (const p of all) {
     for (const [k0, e] of entries(p)) {
       const cur = out.get(k0);
-      // ties: a tombstone wins over a tag (a removal is deliberate), otherwise keep the first
-      if (!cur || stamp(e) > stamp(cur) || (stamp(e) === stamp(cur) && e.removed != null && cur.removed == null)) out.set(k0, e);
+      // ties: the tag wins over a tombstone (losing a key is worse than keeping one too long; as on Android), otherwise
+      // keep the first
+      if (!cur || stamp(e) > stamp(cur) || (stamp(e) === stamp(cur) && e.removed == null && cur.removed != null)) out.set(k0, e);
     }
   }
   const cutoff = now - TOMBSTONE_DAYS * 86400;
@@ -41,7 +42,7 @@ export function plaintextOf({ created, owner, d, tags, tombstones = [] }) {
   if (d) o.d = d;
   o.tags = [
     // t.extra holds every other field of the tag (interval_min, check_s, still, use, fw, zones, anchors, unknown ones)
-    ...tags.map((t) => ({ name: t.name, k0: t.k0, type: t.type, mark: `${t.mark.color}-${t.mark.symbol}`, updated: t.updated ?? created, ...(t.extra ?? {}) })),
+    ...tags.map((t) => ({ name: t.name, k0: t.k0, type: t.type, mark: typeof t.mark === 'string' ? t.mark : `${t.mark.color}-${t.mark.symbol}`, updated: t.updated ?? created, ...(t.extra ?? {}) })),
     ...tombstones.map((x) => ({ k0: x.k0, removed: x.removed })),
   ];
   return JSON.stringify(o);

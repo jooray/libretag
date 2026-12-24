@@ -212,20 +212,33 @@ bool lt_bridge_cmd_claim_counts(bool peer, bool announced, bool named, bool time
 typedef enum {
 	LT_CMD_STEP_SEND = 0, /* send now */
 	LT_CMD_STEP_TAKEOVER, /* the runner-up: wait LT_CMD_TAKEOVER_MS for the winner's note */
-	LT_CMD_STEP_LOST,     /* third place or below: never sends for this copy */
-	LT_CMD_STEP_NOTED,    /* the winner's "command sent" note came: the report counts as answered */
-	LT_CMD_STEP_GONE,     /* the entry was deleted or expired meanwhile */
+	LT_CMD_STEP_LOST,     /* third place or below, or a late entry with a hint: never sends for this copy */
+	LT_CMD_STEP_NOTED,    /* a trusted "command sent" note came: the report counts as answered */
+	LT_CMD_STEP_GONE,     /* the entry was deleted or expired meanwhile, or the tag answered */
 	LT_CMD_STEP_LATE,     /* the report is too old for a takeover */
 	LT_CMD_STEP_WAIT,     /* the winner may be in its answer wait: ask again once the report is
-			       * answer_wait_ms + LT_CMD_TAKEOVER_MS old, then with answer_wait_ms 0 */
+			       * answer_wait_ms + LT_CMD_TAKEOVER_MS old, then with answer_wait_ms 0; or a hint came: ask
+			       * again once it is lt_hint_wait_ms(place) old */
 } lt_cmd_step_t;
 enum { LT_CMD_STAGE_ROUND = 0, LT_CMD_STAGE_TAKEOVER = 1 };
 /* stage ROUND: after the claim wait, by place among the counted claims (0 won). stage TAKEOVER: after the
- * runner-up's wait; age_ms is the age of the report; noted: a counting "command sent" note names the entry, at
- * any time (lt_note_ring); answer_wait_ms: LT_ANSWER_WAIT_MS when a send of the entry's group for another
- * report is known here, else 0. */
+ * runner-up's wait; age_ms is the age of the report; noted: a "command sent" note of a trusted key (a peer, or a
+ * key the entry names in p) names the entry, at any time (lt_note_ring); answer_wait_ms: LT_ANSWER_WAIT_MS when a
+ * send of the entry's group for another report is known here, else 0.
+ * hint_age_ms: the age of the first note of a key that is only announced, since the report was heard
+ * (lt_note_ring_hint; LT_HINT_NONE: none). Anyone can announce a key and the note proves nothing, so it delays the
+ * send by lt_hint_wait_ms (the winner's too: ROUND gives WAIT) and does not end it. late_entry: the entry came after
+ * its report; the tag may then have an ACK without MORE and stop listening before that delay is over, so the winner
+ * sends at once and the runner-up not at all. */
+#define LT_HINT_NONE UINT32_MAX
+#define LT_HINT_WAIT_MS 8000u
+/* The runner-up waits LT_CMD_TAKEOVER_MS longer: after one note both wait, and it must see the winner's send. */
+static inline uint32_t lt_hint_wait_ms(size_t place)
+{
+	return place == 0 ? LT_HINT_WAIT_MS : LT_HINT_WAIT_MS + LT_CMD_TAKEOVER_MS;
+}
 lt_cmd_step_t lt_bridge_cmd_round_step(int stage, size_t place, bool noted, bool pending, uint32_t age_ms,
-				       uint32_t answer_wait_ms);
+				       uint32_t answer_wait_ms, uint32_t hint_age_ms, bool late_entry);
 
 /* "Command sent" notes by entry (PROTOCOL.md 4.1), kept LT_NOTE_KEEP_MS also for entries this bridge does not
  * hold yet: an entry that arrives after another bridge sent it (a late entry, a slow relay) is not sent again.
@@ -249,11 +262,47 @@ typedef struct {
 
 void lt_note_ring_add(lt_note_ring_t *r, const uint8_t e8[8], const uint8_t y[4], const uint8_t id[LT_CLAIM_ID_LEN],
 		      bool known, bool fallback, uint32_t up_ms);
-/* The newest note for entry e8 that counts for that entry (from a known bridge, or a key the entry names in p),
- * at most LT_NOTE_KEEP_MS old; fallback < 0: either form, 0: only "1", 1: only "2". NULL when none. */
+/* The newest note for entry e8 of a key the entry names in p (hints: also of a known bridge), at most
+ * LT_NOTE_KEEP_MS old; fallback < 0: either form, 0: only "1", 1: only "2". NULL when none. */
 const lt_cmd_note_t *lt_note_ring_find(const lt_note_ring_t *r, const uint8_t e8[8],
-				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, int fallback,
+				       const uint8_t (*p)[LT_CLAIM_ID_LEN], uint8_t p_count, bool hints, int fallback,
 				       uint32_t up_ms);
+/* The age of the first note of a known bridge for entry e8 that came since heard_ms, when this bridge heard the
+ * report (no bridge can have sent for it before that); LT_HINT_NONE when none. */
+uint32_t lt_note_ring_hint(const lt_note_ring_t *r, const uint8_t e8[8], uint32_t heard_ms, uint32_t up_ms);
+
+/* Which relays answer queries (PROTOCOL.md 4, "Cancelling"). One that refused a query (CLOSED), or did not answer
+ * LT_EOSE_MISSES in a row, is left out of a deletion check until it sends an EOSE again: such a relay must not block
+ * the commands for good. At least one relay must have answered. relays.py Relay.refuses, RelayPool.kt EoseHealth. */
+#define LT_EOSE_RELAYS 8u
+#define LT_EOSE_MISSES 3u
+typedef struct {
+	uint8_t miss[LT_EOSE_RELAYS];
+} lt_eose_health_t;
+typedef enum { LT_EOSE_ANSWERED = 0, LT_EOSE_CLOSED, LT_EOSE_TIMEOUT } lt_eose_t;
+void lt_eose_note(lt_eose_health_t *h, unsigned relay, lt_eose_t what);
+/* Masks: bit = relay index. up_mask: connected now; eose_mask: answered this check. */
+bool lt_eose_complete(const lt_eose_health_t *h, uint8_t up_mask, uint8_t eose_mask);
+
+/* Floods for entries that name no bridge (PROTOCOL.md 4.1, "Airtime order"): a rolling hour. Times: uptime s. */
+#define LT_OPEN_FLOODS_PER_HOUR 6u
+typedef struct {
+	uint32_t s[LT_OPEN_FLOODS_PER_HOUR];
+	uint8_t pos, n;
+} lt_hour_ring_t;
+bool lt_hour_ring_full(const lt_hour_ring_t *r, uint32_t now_s);
+void lt_hour_ring_add(lt_hour_ring_t *r, uint32_t now_s);
+
+/* How long a relay that is down waits for its next connect. was_up: the connection ended after up_for_ms, else a
+ * connect failed. Only a connection that lasted resets the backoff, so a relay that accepts and closes at once is not
+ * tried in a loop. A connect blocks the only relay thread for seconds: while another relay is up (other_up) a dead one
+ * is tried more rarely. */
+#define LT_RELAY_STABLE_MS 60000u
+#define LT_RELAY_RECONNECT_MS 2000u
+#define LT_RELAY_BACKOFF_MS 5000u
+#define LT_RELAY_BACKOFF_MAX_MS 60000u
+#define LT_RELAY_BACKOFF_OTHER_MS 300000u
+uint32_t lt_relay_retry_ms(uint32_t *backoff_ms, bool was_up, uint32_t up_for_ms, bool other_up);
 
 /* Deletions that came before their entry (PROTOCOL.md 4, "Cancelling"). A deletion of an entry the bridge holds
  * is a flag on that entry; one for an entry not seen yet goes into this small ring: the first 8 bytes of the event

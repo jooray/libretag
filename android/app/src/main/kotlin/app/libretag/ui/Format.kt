@@ -79,7 +79,7 @@ object Format {
             val pattern = DateFormat.getBestDateTimePattern(locale(ctx), "dMMM")
             return java.text.SimpleDateFormat(pattern, locale(ctx)).format(Date(ms)) + " " + t
         }
-        val day = java.text.SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms))
+        val day = java.text.SimpleDateFormat("EEE", locale(ctx)).format(Date(ms))
         return "$day $t"
     }
 
@@ -115,12 +115,12 @@ object Format {
     fun time(ctx: Context, ms: Long): String = DateFormat.getTimeFormat(ctx).format(Date(ms))
 
     /** "Mon 16 Nov" */
-    fun day(ms: Long): String = java.text.SimpleDateFormat(
-        DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEdMMM"), Locale.getDefault()).format(Date(ms))
+    fun day(ctx: Context, ms: Long): String = java.text.SimpleDateFormat(
+        DateFormat.getBestDateTimePattern(locale(ctx), "EEEdMMM"), locale(ctx)).format(Date(ms))
 
     /** "16 Nov" */
-    fun date(ms: Long): String = java.text.SimpleDateFormat(
-        DateFormat.getBestDateTimePattern(Locale.getDefault(), "dMMM"), Locale.getDefault()).format(Date(ms))
+    fun date(ctx: Context, ms: Long): String = java.text.SimpleDateFormat(
+        DateFormat.getBestDateTimePattern(locale(ctx), "dMMM"), locale(ctx)).format(Date(ms))
 
     private fun imperial(ctx: Context) = runCatching { LibreTagApp.instance.prefs.units == "imperial" }.getOrDefault(false)
 

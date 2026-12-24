@@ -1,7 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LibreTag guide</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 /* Layout: one reading column with a sticky step index on wide screens; the hour-long duty cycle is the signature figure. */
 :root {
@@ -17,9 +19,9 @@
   --code-bg: #eef1ee;
   --ok: #2e8a5e;
   --warn: #b9821a;
-  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
-  --body: "Inter", "Segoe UI", system-ui, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --display: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -35,6 +37,7 @@
 }
 * { box-sizing: border-box; }
 body {
+  margin: 0;
   background: var(--bg); color: var(--fg); font: 400 16px/1.6 var(--body);
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -51,10 +54,10 @@ h2 { font-size: 28px; margin: 64px 0 12px; scroll-margin-top: 24px; }
 h3 { font-size: 19px; margin: 32px 0 8px; }
 p { margin: 0 0 14px; }
 a { color: var(--brand); }
-a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+a:focus-visible, .tbl:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .eyebrow { font: 600 12px/1 var(--body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--brand); margin-bottom: 14px; }
 .lead { font-size: 19px; color: var(--muted); max-width: 62ch; }
-code, kbd { font-family: var(--mono); font-size: 0.88em; background: var(--code-bg); padding: 2px 7px; border-radius: 4px; }
+code, kbd { font-family: var(--mono); font-size: 0.88em; background: var(--code-bg); padding: 2px 7px; border-radius: 4px; overflow-wrap: anywhere; }
 .status { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 0; }
 .pill { font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
 .pill b { color: var(--fg); font-weight: 600; }
@@ -79,12 +82,13 @@ code, kbd { font-family: var(--mono); font-size: 0.88em; background: var(--code-
 .seg-sleep { background: var(--code-bg); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-top: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-.scale { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.scale { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .zoom { margin-top: 18px; }
 .zoom .bar { height: 26px; }
 
 /* steps */
-ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; display: grid; gap: 14px; }
+ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+ol.steps + p { margin-top: 18px; }
 ol.steps > li { counter-increment: s; position: relative; padding-left: 46px; }
 ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; background: var(--brand); color: var(--bg); font: 700 15px/30px var(--display); text-align: center; }
 .cmd { display: flex; align-items: stretch; margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
@@ -101,6 +105,7 @@ th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--lin
 th { font: 600 12px var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 tr:last-child td { border-bottom: 0; }
 td code { white-space: nowrap; }
+@media (max-width: 600px) { td code { white-space: normal; } th, td { padding: 9px 10px; } td:first-child { min-width: 7.5em; } }
 
 /* checklist */
 .checks { display: grid; gap: 10px; margin: 16px 0; }
@@ -123,6 +128,8 @@ td code { white-space: nowrap; }
 .card p { font-size: 15px; color: var(--muted); margin: 0; }
 footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 </style>
+</head>
+<body>
 
 <div class="wrap">
   <nav class="toc" aria-label="Contents">
@@ -145,9 +152,9 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
       <h1>LibreTag: a tracker that talks over MeshCore</h1>
       <p class="lead">LibreTag is an open replacement for an AirTag for your car, jacket or backpack. Instead of strangers' phones and a cloud, it uses a LoRa radio link and bridges that anyone can run. It talks mostly to the nearest bridge or your own node, and goes through the wider MeshCore mesh only when nothing nearby answers. After each report it listens for a minute in case you have sent it a command. Only you can see the content, and nothing in the packet reveals which tracker sent it.</p>
       <div class="status">
-        <span class="pill"><b>Firmware</b> Wio Tracker L1 / L1 Pro; ESP32-S3 stick with Wi-Fi on the bench</span>
+        <span class="pill"><b>Tags</b> Wio Tracker L1 / L1 Pro, MeshTracker X1; ThinkNode M3 as an experiment</span>
         <span class="pill"><b>Protocol</b> LT3</span>
-        <span class="pill"><b>Apps</b> Android</span>
+        <span class="pill"><b>Apps</b> Android, web</span>
         <span class="pill warn"><b>Status</b> runs on hardware, still a prototype</span>
       </div>
 
@@ -155,7 +162,7 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
         <div class="node main" role="listitem"><div class="k">in your pocket</div><div class="t">Tracker</div><div class="d">GPS, LoRa, sleeps. Sends 1 packet per report.</div></div>
         <div class="node" role="listitem"><div class="k">network</div><div class="t">MeshCore</div><div class="d">Repeaters pass the packet on.</div></div>
         <div class="node" role="listitem"><div class="k">your radio</div><div class="t">Companion node</div><div class="d">Paired with the phone over BLE.</div></div>
-        <div class="node" role="listitem"><div class="k">phone</div><div class="t">MeshCore Open</div><div class="d">Holds the radio and exposes it to apps.</div></div>
+        <div class="node" role="listitem"><div class="k">phone</div><div class="t">MeshCore Hub</div><div class="d">Holds the radio and exposes it to apps.</div></div>
         <div class="node main" role="listitem"><div class="k">phone</div><div class="t">LibreTag</div><div class="d">Map, history, commands.</div></div>
         <div class="node" role="listitem"><div class="k">optional</div><div class="t">Nostr bridge</div><div class="d">Publishes reports to Nostr and delivers commands.</div></div>
       </div>
@@ -164,47 +171,57 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
 
     <section id="potrebujes">
       <h2>What you need</h2>
-      <div class="tbl"><table>
+      <div class="tbl" tabindex="0"><table>
         <thead><tr><th>Item</th><th>What for</th></tr></thead>
         <tbody>
-          <tr><td>Seeed <b>Wio Tracker L1</b> or L1 Pro</td><td>the tracker (nRF52840, SX1262, GPS L76K). Seeed X1 is not supported yet. A Heltec Wireless Stick Lite V3 (ESP32-S3, no GPS) also runs the firmware on the bench and finds its places by Wi-Fi.</td></tr>
-          <tr><td>USB-C data cable (and an OTG adapter if needed)</td><td>flashing the firmware and pairing with the phone</td></tr>
-          <tr><td>Android phone with <b>MeshCore Open</b> with the <a href="https://github.com/jooray/meshcore-local-api">Local API</a>: the test build <a href="https://github.com/jooray/meshcore-open/releases/tag/localapi-test-10">localapi-test-10</a> or later</td><td>connection to your radio</td></tr>
-          <tr><td>Your own MeshCore <b>companion node</b></td><td>receives the tracker's reports and sends it commands</td></tr>
-          <tr><td>A computer with a terminal</td><td>only for flashing the firmware and, optionally, the tracker console (<code>screen</code> or <code>picocom</code>)</td></tr>
+          <tr><td>Seeed <b>Wio Tracker L1</b> or L1 Pro</td><td>the tracker LibreTag is developed and tested on (nRF52840, SX1262, GPS L76K)</td></tr>
+          <tr><td>or Seeed <b>SenseCAP MeshTracker X1</b></td><td>a card-sized tracker (nRF52840, LR2021). It runs the firmware, and longer field tests are still open.</td></tr>
+          <tr><td>or Elecrow <b>ThinkNode M3</b></td><td>an experiment: the firmware runs, but its GPS fix, sleep current and range have not been measured</td></tr>
+          <tr><td>or Heltec <b>Wireless Stick Lite V3</b> (ESP32-S3, no GPS)</td><td>runs on the bench and finds its places by Wi-Fi</td></tr>
+          <tr><td>USB-C data cable (and an OTG adapter if needed)</td><td>installing the firmware from the phone and pairing</td></tr>
+          <tr><td>Android phone with <b>LibreTag</b> from <a href="https://zapstore.dev/apps/app.libretag">Zapstore</a></td><td>map, commands, alerts, pairing and firmware updates</td></tr>
+          <tr><td>Optional: your own MeshCore <b>companion node</b> and <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub">MeshCore Hub</a> on the phone</td><td>receives the tracker's reports and sends it commands directly. Without them everything goes through Nostr bridges. MeshCore Hub is MeshCore Open with the <a href="https://github.com/jooray/meshcore-local-api">Local API</a> built in, so LibreTag's screens call it MeshCore Open.</td></tr>
+          <tr><td>A computer with a terminal</td><td>only if you want to flash without the phone or use the tracker console (<code>screen</code> or <code>picocom</code>)</td></tr>
         </tbody>
       </table></div>
-      <h3>Files (folder <code>dist/</code>)</h3>
-      <div class="tbl"><table>
+      <h3>Files</h3>
+      <p>All of them are in the <a href="https://github.com/jooray/libretag/releases/latest">latest release</a>. The LibreTag app already carries the tracker firmware.</p>
+      <div class="tbl" tabindex="0"><table>
         <thead><tr><th>File</th><th>What it is</th></tr></thead>
         <tbody>
-          <tr><td><code>libretag-tracker-wio_tracker_l1.uf2</code></td><td>tracker firmware</td></tr>
-          <tr><td><code>libretag-tracker-wio_tracker_l1-dfu.zip</code></td><td>the same firmware as a serial DFU package</td></tr>
-          <tr><td><code>libretag-….apk</code> (the newest one)</td><td>the LibreTag app (map, commands, alerts)</td></tr>
-          <tr><td><code>nostrmesh-bridge-….apk</code> (the newest one)</td><td>the Nostr bridge app (optional)</td></tr>
+          <tr><td><code>libretag-tracker-…-wio_tracker_l1.uf2</code></td><td>tracker firmware for the USB drive of the Wio Tracker L1</td></tr>
+          <tr><td><code>libretag-tracker-…-dfu.zip</code></td><td>the firmware as a serial DFU package, one per board (Wio Tracker L1, MeshTracker X1, ThinkNode M3)</td></tr>
+          <tr><td><code>libretag-….apk</code></td><td>the LibreTag app (map, commands, alerts)</td></tr>
+          <tr><td><code>nostrmesh-bridge-….apk</code></td><td>the Nostr bridge app (optional)</td></tr>
         </tbody>
       </table></div>
       <p>Both apps are signed with the same key. The certificate's SHA-256 starts with <code>79750fb4</code> and ends with <code>a24d</code>.</p>
     </section>
 
     <section id="firmver">
-      <h2>1. Flash the firmware to the tracker</h2>
-      <p>The firmware replaces whatever the tracker runs now (Meshtastic or MeshCore). The way back is the same: flash the original UF2.</p>
+      <h2>1. Install the firmware on the tracker</h2>
+      <p>The firmware replaces whatever the tracker runs now (Meshtastic or MeshCore). To go back, flash the original firmware.</p>
+      <h3>From the phone</h3>
       <ol class="steps">
-        <li>Connect the tracker to the computer with a USB-C cable.</li>
-        <li>Press the <b>reset</b> button twice in quick succession. The tracker enters the bootloader and a new USB drive appears on the computer.</li>
-        <li>Copy the file <code>libretag-tracker-wio_tracker_l1.uf2</code> to that drive. The drive disconnects by itself and the tracker restarts into LibreTag.</li>
-        <li>The display stays dark. That is correct, the tracker is saving battery. The app configures it over USB.</li>
+        <li>Install LibreTag, connect the tracker to the phone with a USB-C data cable and allow USB access.</li>
+        <li>Tap <b>Add tag</b>. When the tracker runs other firmware, the app offers to install LibreTag on it. Confirm the board and keep the cable plugged in until the app says it is done.</li>
+        <li>The wizard goes on with pairing, see the next section. The display stays dark to save battery.</li>
       </ol>
-      <div class="note"><b>The drive did not appear?</b> Try another cable (some carry power only) or press reset faster. On the first flash the tracker formats its own storage and generates a key. The <code>version</code> command prints the firmware version. You flash a new version the same way, a UF2 through the bootloader.</div>
+      <p>This works for the Wio Tracker L1, the MeshTracker X1, the ThinkNode M3 and the Heltec V3. Later versions install the same way from <b>Service</b>, <b>Update firmware</b>. An update keeps the key and the settings.</p>
+      <h3>From a computer</h3>
+      <ol class="steps">
+        <li><b>Wio Tracker L1:</b> connect it with a USB-C cable and press <b>reset</b> twice in quick succession. A new USB drive appears. Copy the <code>.uf2</code> file to it. The drive disconnects by itself and the tracker restarts into LibreTag.</li>
+        <li><b>MeshTracker X1 and ThinkNode M3:</b> these have no USB drive. Use the phone, or send the board's <code>-dfu.zip</code> over the serial port with <code>host/tools/dfu.py</code> from the repository.</li>
+      </ol>
+      <div class="note"><b>The drive did not appear?</b> Try another cable (some carry power only) or press reset faster. On the first flash the tracker formats its own storage and generates a key. The <code>version</code> command prints the firmware version.</div>
     </section>
 
     <section id="appka">
       <h2>2. The LibreTag app and pairing over USB</h2>
       <ol class="steps">
-        <li>Install the LibreTag APK.</li>
-        <li>In MeshCore Open turn on <b>Local API</b> and connect to your companion node.</li>
-        <li>Open LibreTag. MeshCore Open asks whether to allow the app (you will find the fingerprint in the LibreTag menu), and then whether to add the channel <code>#libretag</code>. Allow both.</li>
+        <li>Install LibreTag from <a href="https://zapstore.dev/apps/app.libretag">Zapstore</a> or as an APK.</li>
+        <li>If you have your own node, connect to it in MeshCore Hub. The Local API is on from the start. Without a node skip this step and the next one.</li>
+        <li>Open LibreTag. MeshCore Hub asks whether to allow the app (you will find the fingerprint in the LibreTag menu), and then whether to add the channel <code>#libretag</code>. Allow both.</li>
         <li><b>Connect the tracker to the phone with a USB cable</b> (USB-C, or through an OTG adapter). Android offers to open LibreTag and asks for USB access. Allow it. If nothing opens, tap <b>Add tag</b>.</li>
         <li>The wizard has four steps: <b>plug in</b>, <b>name</b> (a name and a mark that tells your tags apart on the map), <b>where it rests</b> and <b>done</b>. In the third step add the place where the tag usually stays, such as home or the garage, and it keeps quiet there. You can skip it and add places later. Then tap <b>Pair</b>.</li>
         <li>The app reads the key, sets the channel <code>#libretag</code>, the interval, the automatic network by country and your Nostr npub, and then <b>locks</b> the tracker: the USB console no longer gives the key out, and the key stays only in the app. For later settings over USB the app unlocks it by itself. The last step says what the tag will do (reports when away, quiet at your place, an alert when it is not heard or the battery is low) and offers to pick the devices you carry.</li>
@@ -235,21 +252,21 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
       <p>You do not normally need it, the app does everything. For diagnostics you can also connect from a computer. A paired tracker is locked: it accepts only <code>status</code>, <code>version</code>, <code>selftest</code>, <code>buzz</code> and <code>unpair</code>.</p>
       <ol class="steps">
         <li>Open the console (on Linux usually <code>/dev/ttyACM0</code>):
-          <div class="cmd"><pre>screen /dev/cu.usbmodem* 115200</pre><button type="button" data-copy>Copy</button></div>
+          <div class="cmd"><pre tabindex="0">screen /dev/cu.usbmodem* 115200</pre><button type="button" data-copy>Copy</button></div>
           Type <code>help</code> and Enter. Quit with <kbd>Ctrl-A</kbd> and then <kbd>K</kbd>.
         </li>
         <li><b>Status and version.</b> Before pairing, <code>status</code> also prints <code>LIBRETAG KEY …</code>. Whoever has that key can see the tracker's position, so do not send it to anyone. After locking it prints only the identifier and <code>locked</code>.
-          <div class="cmd"><pre>status
+          <div class="cmd"><pre tabindex="0">status
 version</pre><button type="button" data-copy>Copy</button></div>
         </li>
         <li><b>Where it would transmit.</b> Shows the country and the networks the tracker would choose at the given place:
-          <div class="cmd"><pre>where 48.7000 21.2500</pre><button type="button" data-copy>Copy</button></div>
+          <div class="cmd"><pre tabindex="0">where 48.7000 21.2500</pre><button type="button" data-copy>Copy</button></div>
         </li>
         <li><b>Manual radio</b>, if your network uses different settings (it turns the automatic mode off, and you turn it back on with <code>network auto</code>):
-          <div class="cmd"><pre>radio 869.618 62.5 7 5</pre><button type="button" data-copy>Copy</button></div>
+          <div class="cmd"><pre tabindex="0">radio 869.618 62.5 7 5</pre><button type="button" data-copy>Copy</button></div>
         </li>
         <li><b>Unlocked from a laptop.</b> Share the tag with <b>Full access</b>, copy the link (send it to yourself as a Nostr DM, or scan the QR code), and import it in the repository's <code>host/</code> folder. The keys go to a file only you can read, under <code>~/.config/libretag/tags/</code>, and are never printed. <code>libretag console</code> then finds the tag on USB, unlocks it and runs the commands you give it (or the lines you type). Over Bluetooth, <code>tools/blecon.py run --tag</code> does the same while the tag listens.
-          <div class="cmd"><pre>pbpaste | uv run libretag share import -
+          <div class="cmd"><pre tabindex="0">pbpaste | uv run libretag share import -
 uv run libretag console -c status -c "history 0"</pre><button type="button" data-copy>Copy</button></div>
         </li>
         <li><b>Diagnostics:</b> <code>selftest</code> checks the Nostr crypto, the GPS and the Wi-Fi scan without printing keys or the position, <code>report</code> sends a report right away, <code>discover</code> and <code>meshscan 60</code> show repeaters nearby, <code>gps</code> the satellites, <code>noise</code> the radio noise, <code>buzz 3</code> tries the buzzer.</li>
@@ -259,9 +276,9 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
     <section id="most">
       <h2>5. Nostr bridge (optional)</h2>
       <p>The bridge publishes to Nostr what it picks up on the radio: LibreTag's encrypted reports (it decrypts nothing of them) and Roadstr reports. In the other direction it can transmit a command that the app left in the Nostr mailbox. You do not need it for the first tests, but it extends the range: it is enough for the tracker to be heard by any bridge. In this guide a bridge always means a MeshCore&lt;-&gt;Nostr bridge.</p>
-      <p><b>The LibreTag app is a bridge too.</b> Since app 0.15.0 the phone works as a bridge for everyone's tags while the app is connected to your node, so people who carry a node around carry a bridge with it. It uses the app's own connection to the node, so MeshCore Open asks for nothing new. Since 0.16.0 it shows no stable identity either: every receipt and announcement it publishes is signed with a new key, so nobody can follow your phone from tag to tag. It publishes the reports your radio hears and sends commands from the mailbox to tags near you, within the same airtime limits as any other bridge. It uses a little mobile data. To turn it off, open the menu, <b>Bridge for other tags</b>, <b>Turn off</b>. Your own tags still get their commands and ACKs from your node with it off: the app passes them to the bridge part, which sends each packet once and publishes nothing for anyone else. The separate Nostr bridge app below is for a phone or node that only bridges and does not run LibreTag.</p>
+      <p><b>The LibreTag app is a bridge too.</b> Since app 0.15.0 the phone works as a bridge for everyone's tags while the app is connected to your node, so people who carry a node around carry a bridge with it. It uses the app's own connection to the node, so MeshCore Hub asks for nothing new. Since 0.16.0 it shows no stable identity either: every receipt and announcement it publishes is signed with a new key, so nobody can follow your phone from tag to tag. It publishes the reports your radio hears and sends commands from the mailbox to tags near you, within the same airtime limits as any other bridge. It uses a little mobile data. To turn it off, open the menu, <b>Bridge for other tags</b>, <b>Turn off</b>. Your own tags still get their commands and ACKs from your node with it off: the app passes them to the bridge part, which sends each packet once and publishes nothing for anyone else. The separate Nostr bridge app below is for a phone or node that only bridges and does not run LibreTag.</p>
       <ol class="steps">
-        <li>Install the Nostr bridge APK and turn on the <b>Bridge running</b> switch. MeshCore Open asks again for permission and for the channel <code>#nostr</code>.</li>
+        <li>Install the Nostr bridge APK and turn on the <b>Bridge running</b> switch. MeshCore Hub asks again for permission and for the channel <code>#nostr</code>.</li>
         <li>You set nothing else. The bridge publishes the reports itself (with a random signature, without the tracker's key), and a command from the app is transmitted by the one bridge that heard the tracker most recently. If no relay takes a report, the bridge keeps it and sends it later, even after a restart.</li>
         <li>If you want to write to the tracker from a Nostr client (NIP-04 DM), in the bridge add <b>Settings → Add device</b>: the tracker's npub (the app shows it in the menu <b>Tracker's Nostr contact</b>) and your npub, and turn on <b>Send messages to devices</b>.</li>
       </ol>
@@ -276,13 +293,13 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
         <label class="check"><input type="checkbox" id="c-first"><div><div class="title">The first report reaches the app</div><div class="how">Wait for the interval, or run <code>test 1 30</code> in the console before locking. Indoors without GPS the report arrives <b>without a fresh position</b>, which is fine.</div></div></label>
         <label class="check"><input type="checkbox" id="c-gps"><div><div class="title">Position on the map</div><div class="how">Take the tracker outside under the open sky. The first fix takes up to 5 min, later ones up to 90 s. After the next report the point is on the map.</div></div></label>
         <label class="check"><input type="checkbox" id="c-nogps"><div><div class="title">Position without GPS</div><div class="how">In the menu <b>Repeater map</b> download the map (~60 MB, once). The tracker indoors then shows a 68 % and 95 % area, not a point. The report carries up to 5 heard repeaters and the last GPS fix with its time.</div></div></label>
-        <label class="check"><input type="checkbox" id="c-track"><div><div class="title">Tracking</div><div class="how">"Track" opens a dialog with every 5 minutes for an hour already chosen, so one more tap sends it. There you can also pick how often (every 2 minutes at the fastest) and how long (30 minutes to 24 hours); the dialog says how many reports that is and warns when the tracker would hit its limit of transmissions for the day. When the time is up, the tracker returns to normal by itself. A command is carried out at the tracker's next report or check, because the tracker sleeps most of the time.</div></div></label>
+        <label class="check"><input type="checkbox" id="c-track"><div><div class="title">Tracking</div><div class="how">"Track" opens a dialog with every 5 minutes for an hour already chosen, so one more tap sends it. There you can also pick how often (every 2 minutes at the fastest) and how long (30 minutes to 24 hours, or <b>Custom</b> up to 45 days); the dialog says how many reports that is and warns when the tracker would hit its limit of transmissions for the day. When the time is up, the tracker returns to normal by itself. A command is carried out at the tracker's next report or check, because the tracker sleeps most of the time.</div></div></label>
         <label class="check"><input type="checkbox" id="c-lost"><div><div class="title">Lost mode</div><div class="how">"Lost": the tracker reports every 10 minutes for 24 hours and survives a restart. If it stays in one place for 2 hours, it reports every 20 minutes until it moves. "Stop Lost mode" returns it to normal.</div></div></label>
         <label class="check"><input type="checkbox" id="c-buzz"><div><div class="title">Beep</div><div class="how">"Beep" turns on the buzzer (after the next report). It helps when the tracker is close but you cannot see it.</div></div></label>
         <label class="check"><input type="checkbox" id="c-relay"><div><div class="title">Report via Nostr</div><div class="how">With a bridge running, the position appears in the app with the note <b>via Nostr</b>, even when your node did not hear the report. The app also puts commands in the Nostr mailbox, so any bridge delivers them.</div></div></label>
         <label class="check"><input type="checkbox" id="c-alarm"><div><div class="title">Guard and a silent tag</div><div class="how">"Guard this spot" raises an alarm when the tracker moves more than 300 m. A silent tag notifies you after the time set under "When it goes silent"; choose "At once" to test it.</div></div></label>
         <label class="check"><input type="checkbox" id="c-place"><div><div class="title">Leaving and arriving</div><div class="how">Add a place and turn on <b>Tell me when it leaves</b>. Carry the tag out of it: the notification comes with its next report or check. Bring it back with <b>Tell me when it arrives</b> on.</div></div></label>
-        <label class="check"><input type="checkbox" id="c-checks"><div><div class="title">A command to a quiet tag</div><div class="how">With the tag quiet in a place, send "Beep". It should beep within one check interval, without waiting for its next report. Near your phone the command may also arrive over Bluetooth; that path is still being tested.</div></div></label>
+        <label class="check"><input type="checkbox" id="c-checks"><div><div class="title">A command to a quiet tag</div><div class="how">With the tag quiet in a place, send "Beep". It should beep within one check interval, without waiting for its next report. Near your phone the command may also arrive over Bluetooth. That has worked with a MeshTracker X1, and other tags still need testing.</div></div></label>
         <label class="check"><input type="checkbox" id="c-backup"><div><div class="title">Backup</div><div class="how">Create the recovery phrase in <b>Backup</b>, write it down, then try <b>Restore with phrase</b> in the web app.</div></div></label>
         <label class="check"><input type="checkbox" id="c-batt"><div><div class="title">Low battery</div><div class="how">From 25 % the app shows a notification and sends you a DM from the tracker's Nostr key (you can see the contact in the menu <b>Tracker's Nostr contact</b>). Below 10 % the tracker itself sends a DM over the mesh.</div></div></label>
         <label class="check"><input type="checkbox" id="c-reboot"><div><div class="title">A restart breaks nothing</div><div class="how">Disconnect the battery or run <code>reboot</code>. The tracker remembers the key and the settings, and the app recognizes it again after the next report.</div></div></label>
@@ -320,7 +337,7 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
 
     <section id="prikazy">
       <h2>Tracker console commands</h2>
-      <div class="tbl"><table>
+      <div class="tbl" tabindex="0"><table>
         <thead><tr><th>Command</th><th>What it does</th></tr></thead>
         <tbody>
           <tr><td><code>status</code>, <code>version</code></td><td>status, counter, radio, battery, packets sent in the last 24 hours; firmware and ZephCore version</td></tr>
@@ -348,7 +365,7 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
       <h2>When a tag is late</h2>
       <p>When a report doesn't come on time, the tag's row says the most likely reason instead of just "silent". Open the tag and the <b>Why</b> card under its status shows what the app based that on, the one action that settles it, and <b>All checks</b>: whether the phone is online, the relays, your own node, bridges that heard the tag, the last report, lost reports over 7 days, the battery, Bluetooth, the cable, restarts, the schedule, the firmware and the phone's clock.</p>
       <p>One missed report is normal on a shared mesh, so the row first says "1 report missed" with the time of the next one. A tag counts as silent and gets the orange band after the second missed report. The notification comes later, 3 days after the last report unless you change it in Tag settings. A guarded tag, one in Lost or Track, and a quiet tag past its heartbeat count as silent after the first.</p>
-      <div class="tbl"><table>
+      <div class="tbl" tabindex="0"><table>
         <thead><tr><th>The row says</th><th>What to do</th></tr></thead>
         <tbody>
           <tr><td>In update mode · can't report</td><td>The tag on the cable sits in its bootloader, which waits without a time limit. Choose <b>Finish the update</b>, or press the reset button once.</td></tr>
@@ -367,16 +384,16 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
 
     <section id="problemy">
       <h2>When something fails</h2>
-      <div class="tbl"><table>
+      <div class="tbl" tabindex="0"><table>
         <thead><tr><th>Symptom</th><th>What to check</th></tr></thead>
         <tbody>
-          <tr><td>The app receives nothing</td><td>The radio parameters do not match the network, or MeshCore Open does not have the channel <code>#libretag</code>. The connection status is at the top of the app.</td></tr>
+          <tr><td>The app receives nothing</td><td>The radio parameters do not match the network, or MeshCore Hub does not have the channel <code>#libretag</code>. The connection status is at the top of the app.</td></tr>
           <tr><td>A report without a position</td><td>The tracker had no GPS fix. Take it outside, the first fix takes longer.</td></tr>
           <tr><td>A command keeps waiting</td><td>The tracker carries it out at its next report or check, because it sleeps most of the time. The app shows when the command goes out. If reports arrive and the command does not, it did not make it within the listening window. Try more frequent checks in Tag settings, or a longer <code>listen</code>.</td></tr>
-          <tr><td>MeshCore Open rejected the app</td><td>In MeshCore Open remove the pairing and allow the app again. Compare the fingerprint.</td></tr>
+          <tr><td>MeshCore Hub rejected the app</td><td>In MeshCore Hub remove the pairing and allow the app again. Compare the fingerprint.</td></tr>
           <tr><td>The tracker is locked and configuring from the console does not work</td><td>That is correct (<code>ERR locked</code>). The app configures it over USB. If the tracker belongs to another phone, use <b>Reset pairing</b> or <code>unpair</code>.</td></tr>
           <tr><td>The position without GPS is inaccurate or missing</td><td>Download the <b>Repeater map</b> (refresh it after 30 days). It is only an area based on the heard repeaters. For a Wi-Fi tag, check that a service is chosen under <b>Position from Wi-Fi</b>. If the service does not know the networks, the app says so.</td></tr>
-                    <tr><td>The console prints nothing</td><td>A different port <code>/dev/cu.usbmodem…</code>. After the tracker restarts, the console reconnects.</td></tr>
+          <tr><td>The console prints nothing</td><td>A different port <code>/dev/cu.usbmodem…</code>. After the tracker restarts, the console reconnects.</td></tr>
         </tbody>
       </table></div>
       <p>App logs: <code>adb logcat -s LibreTag NostrMesh MeshCoreApi</code></p>
@@ -384,10 +401,10 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
 
     <section id="stav">
       <h2>What is still missing</h2>
-      <p>The tracker runs on real hardware (Wio Tracker L1), but it is still a prototype. The Wi-Fi tag without GPS runs only on the bench. The bridges and part of the Nostr direction are verified less than the tracker itself.</p>
+      <p>The tracker runs on real hardware (Wio Tracker L1 and MeshTracker X1), but it is still a prototype. The ThinkNode M3 is an experiment. The Wi-Fi tag without GPS runs only on the bench. The bridges and part of the Nostr direction are verified less than the tracker itself.</p>
       <div class="cols">
-        <div class="card"><h3>Not done</h3><p>Seeed X1 support, Apple Find My and Google Find Hub, sending only on movement. Firmware update from the app is written but has not run on a tag yet.</p></div>
-        <div class="card"><h3>To be measured</h3><p>Power use (PPK2), network latency, whether Nostr clients display messages from the tracker, the accuracy of position without GPS in different cities, commands over Bluetooth from a real phone, and a Wi-Fi tag on a battery away from its places.</p></div>
+        <div class="card"><h3>Not done</h3><p>Apple Find My and Google Find Hub, and sending only on movement.</p></div>
+        <div class="card"><h3>To be measured</h3><p>Power use (PPK2), network latency, whether Nostr clients display messages from the tracker, the accuracy of position without GPS in different cities, commands over Bluetooth on more tags and phones, battery life and GPS of the X1 and the M3 in the field, and a Wi-Fi tag on a battery away from its places.</p></div>
       </div>
     </section>
 
@@ -439,3 +456,5 @@ uv run libretag console -c status -c "history 0"</pre><button type="button" data
   });
 })();
 </script>
+</body>
+</html>

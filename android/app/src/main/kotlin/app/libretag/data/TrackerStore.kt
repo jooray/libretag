@@ -390,6 +390,8 @@ data class Tracker(
     val zonesOnTag: Boolean = false,
     val knownDevices: List<KnownDevice> = emptyList(),
     val knownOnTag: Boolean = false,
+    /** addresses of known devices removed in the app that the tag may still hold, until the list is written ([KnownList]) */
+    val knownRemoved: List<String> = emptyList(),
     val alerts: AlertPrefs = AlertPrefs(),
     /**
      * The one latched alarm: "guard:<ms>" (moved while guarded). Leaving a place is an event
@@ -572,6 +574,33 @@ data class Tracker(
         return if (fix == null) cleared else cleared.copy(guardLat = fix.lat, guardLon = fix.lon, guardSince = nowMs / 1000)
     }
 
+    /**
+     * The tag got a new K0 over the cable: its counter starts at 0 again, nobody it was shared with can follow, and on a
+     * full-access share this phone becomes the owner. Whatever is tied to the old counters or keys is cleared.
+     *
+     * The history stays: its reports get counters below zero (the oldest lowest, in the same order, with their Wi-Fi
+     * lookups), which every reader takes for "no known counter". Kept as they were they would meet the new ones: a new
+     * report counts as already seen when an old one has its number, and old ones would sort after it.
+     */
+    fun rekeyed(newKeyHex: String): Tracker {
+        // -1 stays free: it is "no report yet" (lastN)
+        val first = -positions.size - 1L
+        val fixes = HashMap<Long, WifiFixRec>()
+        val old = positions.mapIndexed { i, p ->
+            if (p.via != "usb-quiet") wifiFixes[p.n]?.let { fixes[first + i] = it }
+            p.copy(n = first + i)
+        }
+        return copy(
+            keyHex = newKeyHex, lastN = -1, positions = old, wifiFixes = fixes,
+            shares = emptyList(), sharedBy = null, sharedControl = false, sharedEpoch = 0, sharedViewHex = "", sharedCmdHex = "",
+            sharedUsbHex = "", sharedIdHex = "",
+            pending = null, ended = emptyList(), expiredNotified = null,
+            anchor = AnchorState(), lastAck = null, acksNoNote = 0, routedVia = null, routedBridge = null, routedAlso = emptyList(),
+            health = null, bleScan = bleScan?.copy(n = -1), bleSight = null, bleBoots = emptyList(), bleSeenSalts = emptyList(),
+            bootRecs = emptyList(), counterBackAt = null, notHereAt = null, hereAskAt = null, silentAlerted = false,
+        )
+    }
+
     /** Stop guarding (also "Stop guarding" after a guard alarm). */
     fun guardOff(): Tracker = copy(guardLat = null, guardLon = null, guardSince = null, guardAlerted = false,
         alarm = alarm?.takeIf { !it.startsWith(Places.ALARM_GUARD) })
@@ -668,7 +697,7 @@ class TrackerStore(context: Context) : MeshSettings {
     val trackers: StateFlow<List<Tracker>> = _trackers.asStateFlow()
 
     private fun load(): List<Tracker> = try {
-        val stored = prefs.getString("trackers", null)?.let { json.decodeFromString<List<Tracker>>(it) } ?: emptyList()
+        val stored = prefs.getString("trackers", null)?.let { decode(it) } ?: emptyList()
         // 0.8.0: K0 and shared keys are wrapped with the Keystore key; plain ones from before are rewritten
         val plainLeft = stored.any { app.libretag.keys.Secrets.trackerNeedsWrap(it) }
         val opened = stored.map { app.libretag.keys.Secrets.openTracker(it) }
@@ -678,6 +707,13 @@ class TrackerStore(context: Context) : MeshSettings {
         if ((plainLeft || placesChanged) && app.libretag.keys.Secrets.box != null) persist(list)
         list
     } catch (e: Exception) {
+        // the next change would overwrite the list, and with it the tags' keys: keep it aside as it was stored (keys
+        // wrapped or not, never opened here). An earlier copy that differs stays: it may be the more complete one.
+        runCatching {
+            val raw = prefs.getString("trackers", null)
+            badSlot(prefs.all.keys, raw) { prefs.getString(it, null) }?.let { prefs.edit().putString(it, raw).commit() }
+        }
+        app.libretag.DiagLog.w("TrackerStore", "the stored tags can't be read (${e.javaClass.simpleName}), kept aside")
         emptyList()
     }
 
@@ -772,6 +808,23 @@ class TrackerStore(context: Context) : MeshSettings {
 
     companion object {
         const val MAX_HISTORY = 1000
+        /** where a tag list that could not be read is kept: this name, then with 1, 2, … after it */
+        const val BAD = "trackers.bad"
+
+        private val reader = Json { ignoreUnknownKeys = true }
+        fun decode(s: String): List<Tracker> = reader.decodeFromString(s)
+
+        /** The name to keep the unreadable list [raw] under; null when there is nothing to keep or it is kept already. */
+        fun badSlot(names: Set<String>, raw: String?, get: (String) -> String?): String? {
+            if (raw.isNullOrEmpty()) return null
+            var i = 0
+            while (true) {
+                val name = if (i == 0) BAD else "$BAD$i"
+                if (name !in names) return name
+                if (get(name) == raw) return null
+                i++
+            }
+        }
         /** 0.14.0: the owner's relay and primal; nos.lol removed (SPEC.md 3.2 defaults) */
         val DEFAULT_RELAYS = listOf("wss://nostr.cypherpunk.today", "wss://relay.primal.net")
     }

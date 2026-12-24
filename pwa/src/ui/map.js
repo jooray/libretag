@@ -31,6 +31,7 @@ export function createMap(el) {
   }).addTo(map);
   const layer = L.layerGroup().addTo(map);
   let lastFitKey = '';
+  let showAll = false; // "Fit all": every pin, although a tag is open
   let placed = false;
   // time chips on the trail and the areas they must keep clear of
   let chips = [];
@@ -95,7 +96,7 @@ export function createMap(el) {
         if (!target) continue;
         const sel = tag.id === selectedId;
         if (sel) {
-          for (const z of tag.zones ?? []) L.circle([z.lat, z.lon], { radius: z.r_m, color: '#626262', weight: 1.5, dashArray: '4 4', fillOpacity: 0.05 }).bindTooltip(z.name).addTo(layer);
+          for (const z of tag.zones ?? []) L.circle([z.lat, z.lon], { radius: z.r_m, color: '#626262', weight: 1.5, dashArray: '4 4', fillOpacity: 0.05 }).bindTooltip(esc(z.name)).addTo(layer);
           const trail = tag.positions.filter((p) => p.hasFix).slice(-40);
           if (trail.length > 1) {
             const colour = getComputedStyle(document.documentElement).getPropertyValue(`--b-${tag.mark.color || 'yellow'}`).trim() || '#1f5fb4';
@@ -131,22 +132,25 @@ export function createMap(el) {
         }
         if (sel) focusC = focusCircle(fp, ft);
         L.marker(latlng, { icon: pinIcon(tag, ft, now, sel), keyboard: false, zIndexOffset: sel ? 1000 : 0 }).addTo(layer);
-        keepClear.push({ latlng: L.latLng(latlng[0], latlng[1]), w: (tag.name.length + at(ft.at, now).length) * 7.5 + 50 });
+        keepClear.push({ latlng: L.latLng(latlng[0], latlng[1]), w: Math.min(240, (tag.name.length + at(ft.at, now).length) * 7.5 + 50) });
         pts.push(latlng);
       }
-      const key = pts.map((p) => p.join(',')).join(';') + '|' + selectedId + '|' + focusN;
+      const sel = '|' + selectedId + '|' + focusN;
+      const key = pts.map((p) => p.join(',')).join(';') + sel;
+      const changedSel = !lastFitKey.endsWith(sel);
+      if (changedSel && lastFitKey) showAll = false;
       if (pts.length && (fit || key !== lastFitKey)) {
-        const changedSel = !lastFitKey.endsWith('|' + selectedId + '|' + focusN);
         lastFitKey = key;
         map.invalidateSize();
         // a tag was opened (or a report picked): go to where it is, animated
-        if (selectedId && focusC) focus(focusC, changedSel || fit);
+        if (selectedId && focusC && !showAll) focus(focusC, changedSel || fit);
         else if (pts.length === 1) { map.setView(pts[0], 14, { animate: false }); placed = true; }
-        else { map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: placed && fit && !reduceMotion() }); placed = true; }
+        else { map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 15, animate: placed && (fit || showAll) && !reduceMotion() }); placed = true; }
       }
       layoutChips();
       return pts.length;
     },
-    fit() { this.lastFit = ''; lastFitKey = ''; },
+    /** the next update() moves the map again: to every pin (`all`) or to the open tag */
+    fit(all = false) { showAll = all; lastFitKey = ''; },
   };
 }

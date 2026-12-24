@@ -100,6 +100,12 @@ data class TrackerStatus(
             )
         }
 
+        /**
+         * The answer of `unpair` (the tag prints its status) or a `status` after it: the pairing with K0 [old] is gone when
+         * the tag prints a K0, which a locked tag never does, and it is another one. [old] is empty for a share.
+         */
+        fun unpaired(lines: List<String>, old: String): Boolean = parse(lines).keyHex?.let { !it.equals(old, ignoreCase = true) } == true
+
         private val QUIET = Regex("""^QUIET (none|zone|owner|parked)\b""")
 
         /** The `quiet` command's answer: "none", "zone", "owner" or "parked"; null when it did not answer. */

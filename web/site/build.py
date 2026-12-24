@@ -42,7 +42,7 @@ def lang_keys(t, lang, sub):
     href = lambda l: (root + prefix(l) + sub) or "./"
     items = "".join(f'<li><a href="{href(l)}" hreflang="{l}" lang="{l}"' + (' aria-current="true"' if l == lang else "") +
                     f'><b>{l.upper()}</b> {name}</a></li>' for l, name in LANGS.items())
-    t["lang_switch"] = (f'<details class="langs"><summary aria-label="Language: {LANGS[lang]}">{lang.upper()}</summary>'
+    t["lang_switch"] = (f'<details class="langs"><summary aria-label="{lang.upper()} {LANGS[lang]}">{lang.upper()}</summary>'
                         f'<ul>{items}</ul></details>')
     t["foot_langs"] = "".join(f'<a href="{href(l)}" hreflang="{l}" lang="{l}">{name}</a>' for l, name in LANGS.items() if l != lang)
 
@@ -78,7 +78,7 @@ MAP = '''<svg viewBox="0 0 520 380" role="img" aria-labelledby="mapt mapd">
 <rect x="113" y="103" width="14" height="14"/><rect x="383" y="88" width="14" height="14"/><rect x="143" y="283" width="14" height="14"/><rect x="413" y="263" width="14" height="14"/></g>
 <g transform="translate(268 190)"><circle r="15" fill="#fff" stroke="#1E1E1E" stroke-width="2.5"/><rect x="-9" y="-3" width="18" height="6" fill="#D7262E"/></g>
 <g class="m-lab" font-family="Archivo Narrow,Arial Narrow,sans-serif" font-weight="700" font-size="14" fill="#1E1E1E">
-<text x="276" y="106">68 %</text><text x="348" y="140" transform="rotate(0)">95 %</text></g>
+<text x="276" y="118">68 %</text><text x="276" y="60">95 %</text></g>
 </svg>'''
 
 def plate(color, shape, name, kind, st, pos, age, bat, ticket=None):
@@ -91,17 +91,28 @@ def plate(color, shape, name, kind, st, pos, age, bat, ticket=None):
 TEMPLATE = (HERE / "template.html").read_text()
 
 def feature_items(items):
-    marks = [("red", "stripe"), ("blue", "triangle"), ("green", "circle"), ("yellow", "square"), ("red", "diag")]
     out = []
-    for i, (h, p) in enumerate(items):
-        c, s = marks[i % len(marks)]
-        out.append(f'<li>{blaze(c, s)}<div><h3>{h}</h3><p>{p}</p></div></li>')
+    for h, p in items:
+        out.append(f'<li><h3>{h}</h3><p>{p}</p></li>')
     return "\n".join(out)
+
+def app_shots(t, lang):
+    """Two phone screenshots next to "How it works": img/app-tag-<lang>.webp and img/app-map-<lang>.webp
+    (English when a language has none). Without both files the three columns take the full width."""
+    figs = []
+    for name in ("tag", "map"):
+        f = next((f for f in (f"img/app-{name}-{lang}.webp", f"img/app-{name}-en.webp") if (HERE / f).exists()), None)
+        if not f:
+            return "", ""
+        figs.append(f'<figure><img src="[[root]]{f}" width="540" height="1200" loading="lazy" decoding="async" alt="{t["shot_" + name + "_alt"]}">'
+                    f'<figcaption>{t["shot_" + name + "_cap"]}</figcaption></figure>')
+    return " with-shots", '<div class="shots">' + "".join(figs) + "</div>"
 
 def build(lang):
     t = dict(T[lang]); t.update(SHARED)
     lang_keys(t, lang, "")
     t["map"] = MAP
+    t["shots_cls"], t["shots_html"] = app_shots(t, lang)
     # the hero lede is long: the first two sentences lead, the rest is a quieter second paragraph
     sents = re.split(r"(?<=[.!?])\s+", t["lede"])
     assert len(sents) >= 3, lang
@@ -139,7 +150,7 @@ def build(lang):
     print("wrote", out)
 
 def code_block(text, copy, copied):
-    return (f'<div class="code"><pre><code>{htmlmod.escape(text, quote=False)}</code></pre>'
+    return (f'<div class="code"><pre tabindex="0"><code>{htmlmod.escape(text, quote=False)}</code></pre>'
             f'<button class="btn small ghost" type="button" data-copy="" data-copied="{copied}">{copy}</button></div>')
 
 

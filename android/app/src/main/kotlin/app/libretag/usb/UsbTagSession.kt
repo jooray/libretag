@@ -184,6 +184,12 @@ class UsbTagSession(private val app: LibreTagApp) {
         } else if (key != null) {
             tagId = app.store.trackers.value.firstOrNull { it.keyHex.equals(key, ignoreCase = true) }?.id
             if (tagId != null) find = UsbFind.MINE
+            // a tag of ours that is open: pairing or a new key stopped before its `lock`. K0 is stored here, so close it now
+            val keys = tagId?.let { app.store.get(it) }?.let { app.consoleFor(it) }
+            if (keys != null && c.command("lock").any { it.startsWith("OK locked") }) {
+                DiagLog.i(TAG, "a tag of ours was not locked: locked now")
+                if (c.unlock(keys.usbKey)) s = c.status() else find = UsbFind.UNLOCK_FAILED
+            }
         }
         val commands = if (find == UsbFind.MINE || find == UsbFind.NEW) helpCommands(c.command("help", maxMs = 2000)) else emptySet()
         // 0.8.8: our tag without an owner npub (the wizard's owner step failed in 0.8.7, or the

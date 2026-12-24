@@ -1,0 +1,778 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Thu, 24 Dec 2026 01:02:32 +0100
+Subject: [PATCH] LibreTag bridge: deletions are asked again until the relays
+ answered, hints only delay a command, no old command after its replacement
+
+A relay that refuses queries no longer blocks commands. A "command sent" note of a key that is only announced delays
+the send and does not end it. A replaced command is dropped just before the radio. Reconnects back off, the publish
+delay has its own queue, an interrupted backlog is read again, and open floods are counted per hour.
+---
+ zephcore/app/BridgeMesh.cpp | 321 ++++++++++++++++++++++++++----------
+ zephcore/app/BridgeMesh.h   |  33 ++++
+ zephcore/app/NostrPool.cpp  |  42 +++--
+ 3 files changed, 296 insertions(+), 100 deletions(-)
+
+diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
+index fe2f075..1610afb 100644
+--- a/zephcore/app/BridgeMesh.cpp
++++ b/zephcore/app/BridgeMesh.cpp
+@@ -86,6 +86,10 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
+ 	_heardp_pos = 0;
+ 	memset(_cmdtx, 0, sizeof(_cmdtx));
+ 	memset(_ack_tx_s, 0, sizeof(_ack_tx_s));
++	memset(&_eose, 0, sizeof(_eose));
++	_eose_miss_s = 0;
++	memset(&_open_floods, 0, sizeof(_open_floods));
++	memset(_delayed, 0, sizeof(_delayed));
+ 	memset(_bridge_pk, 0, sizeof(_bridge_pk));
+ 	memset(_bridge_npub, 0, sizeof(_bridge_npub));
+ 	memset(_bridge_id16, 0, sizeof(_bridge_id16));
+@@ -413,37 +417,10 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 		}
+ 	}
+ 
+-	/* Publish kind 4243 with fresh ephemeral key */
++	/* The report event for the relays: a report waits its random delay, a Wi-Fi or BLE packet goes at once */
+ 	if (now > 0) {
+-		uint8_t eph_sk[32], ev_id[32];
+-		sys_csrand_get(eph_sk, sizeof(eph_sk));
+-		char xh[9], b64[256], tags[128], json[NOSTR_MAX_EVENT_JSON];
+-		lt_hex_encode(inner, 4, xh);
+-		size_t b64_len = lt_base64_encode(inner, inner_len, b64, sizeof(b64));
+-		snprintf(tags, sizeof(tags), "[[\"y\",\"%s\"],[\"expiration\",\"%lu\"]]",
+-			 xh, (unsigned long)(now + LT_REPORT_EXPIRY_S));
+-		size_t jlen = lt_bridge_sign_event_json(eph_sk, now, LT_KIND_LT2_REPORT, tags,
+-							b64, b64_len, json, sizeof(json), ev_id);
+-		if (jlen > 0) {
+-			nostr_pool_publish(json, jlen);
+-		}
+-
+-		/* Direct-only receipt (kind 4245), for reports only */
+-		if (heard_direct && jlen > 0 && inner_len == LT_REPORT_P_LEN) {
+-			char eid_h[65], rtags[200];
+-			lt_hex_encode(ev_id, 32, eid_h);
+-			snprintf(rtags, sizeof(rtags),
+-				 "[[\"e\",\"%s\"],[\"y\",\"%s\"],[\"%s\",\"%s\"],[\"expiration\",\"%lu\"]]",
+-				 eid_h, xh,
+-				 is_direct ? "route" : "hops",
+-				 is_direct ? "direct" : "0",
+-				 (unsigned long)(now + 48u * 3600u)); /* PROTOCOL.md: heard + 48 h; the app names us in anchors made hours later */
+-			size_t rlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_RECEIPT,
+-								rtags, "", 0, json, sizeof(json), NULL);
+-			if (rlen > 0) {
+-				nostr_pool_publish(json, rlen);
+-			}
+-		}
++		if (inner_len == LT_REPORT_P_LEN) delayReport(inner, now, is_direct, hops);
++		else publishReport(inner, inner_len, now, is_direct, heard_direct);
+ 	}
+ 
+ 	/* Lock mailbox keys against commitment c (anchors first, then untimed entries) */
+@@ -513,6 +490,70 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
+ 	}
+ }
+ 
++void BridgeMesh::publishReport(const uint8_t *inner, size_t inner_len, uint32_t heard_ts, bool is_direct, bool heard_direct)
++{
++	/* kind 4243 with a fresh ephemeral key */
++	uint8_t eph_sk[32], ev_id[32];
++	sys_csrand_get(eph_sk, sizeof(eph_sk));
++	char xh[9], b64[256], tags[128], json[NOSTR_MAX_EVENT_JSON];
++	lt_hex_encode(inner, 4, xh);
++	size_t b64_len = lt_base64_encode(inner, inner_len, b64, sizeof(b64));
++	snprintf(tags, sizeof(tags), "[[\"y\",\"%s\"],[\"expiration\",\"%lu\"]]",
++		 xh, (unsigned long)(heard_ts + LT_REPORT_EXPIRY_S));
++	size_t jlen = lt_bridge_sign_event_json(eph_sk, heard_ts, LT_KIND_LT2_REPORT, tags,
++						b64, b64_len, json, sizeof(json), ev_id);
++	if (jlen > 0) {
++		nostr_pool_publish(json, jlen);
++	}
++
++	/* Direct-only receipt (kind 4245), for reports only */
++	if (heard_direct && jlen > 0 && inner_len == LT_REPORT_P_LEN) {
++		char eid_h[65], rtags[200];
++		lt_hex_encode(ev_id, 32, eid_h);
++		snprintf(rtags, sizeof(rtags),
++			 "[[\"e\",\"%s\"],[\"y\",\"%s\"],[\"%s\",\"%s\"],[\"expiration\",\"%lu\"]]",
++			 eid_h, xh,
++			 is_direct ? "route" : "hops",
++			 is_direct ? "direct" : "0",
++			 (unsigned long)(heard_ts + 48u * 3600u)); /* PROTOCOL.md: heard + 48 h; the app names us in anchors made hours later */
++		size_t rlen = lt_bridge_sign_event_json(_cfg->nsec, heard_ts, LT_KIND_LT2_RECEIPT,
++							rtags, "", 0, json, sizeof(json), NULL);
++		if (rlen > 0) {
++			nostr_pool_publish(json, rlen);
++		}
++	}
++}
++
++void BridgeMesh::delayReport(const uint8_t *p, uint32_t heard_ts, bool is_direct, uint8_t hops)
++{
++	/* PROTOCOL.md 4: 2-5 s over 4 or more hops, and when an untimed command waits for this report (its claim round
++	 * needs P still secret, or a key that only read the relay could make a valid proof), else 0.3-0.8 s */
++	bool slow = hops > 3;
++	for (size_t i = 0; i < MB_CAP && !slow; i++) {
++		const MailboxEntry &e = _mb[i];
++		if (!e.used || e.sent || e.is_ack || e.has_at) continue;
++		for (uint8_t k = 0; k < e.y_count; k++) {
++			if (memcmp(e.y_tags[k], p, 4) == 0) slow = true;
++		}
++	}
++	DelayedReport *d = nullptr, *first = &_delayed[0];
++	for (size_t i = 0; i < DELAYED_CAP && !d; i++) {
++		if (!_delayed[i].used) d = &_delayed[i];
++		else if ((int32_t)(_delayed[i].due_ms - first->due_ms) < 0) first = &_delayed[i];
++	}
++	if (!d) { /* full: the one due first goes now */
++		d = first;
++		publishReport(d->p, LT_REPORT_P_LEN, d->heard_ts, d->is_direct, d->heard_direct);
++	}
++	d->used = true;
++	d->is_direct = is_direct;
++	d->heard_direct = hops == 0; /* a DIRECT arrival has hops 0 too */
++	memcpy(d->p, p, LT_REPORT_P_LEN);
++	d->heard_ts = heard_ts;
++	d->due_ms = (uint32_t)k_uptime_get() +
++		    (slow ? 2000u + sys_rand32_get() % 3000u : 300u + sys_rand32_get() % 500u);
++}
++
+ bool BridgeMesh::isGroupDone(const uint8_t group[8]) const
+ {
+ 	return group && lt_done_ring_has(&_done, group, nowUnix());
+@@ -631,6 +672,16 @@ void BridgeMesh::onLiveReportAnswer(const uint8_t x[4], uint32_t now)
+ 		bridge_diag("fb cancelled by %02x%02x%02x%02x", x[0], x[1], x[2], x[3]);
+ 	}
+ 
++	/* 1b. A command held back by a hint: the tag answered, so the note was true (cmdWait) */
++	for (size_t i = 0; i < CMDTX_CAP; i++) {
++		CmdTx &q = _cmdtx[i];
++		if (q.state != CMDTX_ROUND && q.state != CMDTX_TAKEOVER) continue;
++		const MailboxEntry *e = cmdEntry(q);
++		if (!e || !e->has_group) continue;
++		const MailboxEntry *ex = findUntimedGroupY(e->group, x);
++		if (ex && ex != e) q.answered = true; /* another report of the group, not a copy of this one */
++	}
++
+ 	/* 2. Close groups where a command was actually sent and this report answers it (P1.1) */
+ 	for (size_t i = 0; i < SREF_CAP; i++) {
+ 		if (!_srefs[i].used || !_srefs[i].own) continue; /* another bridge's send proves nothing about our group */
+@@ -748,6 +799,19 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		.is_timed = e.has_at,
+ 	};
+ 	lt_plan_out_t po = lt_bridge_plan(&pi);
++	bool open_flood = !e.is_ack && po.how == LT_BPLAN_FLOOD && !e.has_target_p;
++	if (open_flood && lt_hour_ring_full(&_open_floods, uptimeS())) {
++		/* PROTOCOL.md 4.1, "Airtime order": checked before the claim round, so a bridge at the cap wins none */
++		CmdTx *own = cmdOf(e);
++		if (own && own->state != CMDTX_GO) return -1; /* on its way already */
++		bridge_diag("LT cmd y=%02x%02x%02x%02x open flood cap", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
++		if (own) cmdSettle(*own, &e, false);
++		if (e.has_at) {
++			e.sent = true;
++			publishMissNote(e, "blocked");
++		}
++		return -1;
++	}
+ 	if (po.how == LT_BPLAN_SKIP) {
+ 		bridge_diag("LT entry y=%02x%02x%02x%02x skipped by plan", lk.x[0], lk.x[1], lk.x[2], lk.x[3]);
+ 		if (e.has_at) {
+@@ -848,7 +912,11 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 			if (!e.has_at) e.retry = true;
+ 			return -1;
+ 		}
+-		if (!e.has_at && !newestOfKey(e, lk.x)) return -1;
++	}
++	if (!e.has_at && !newestOfKey(e, lk.x)) {
++		/* a replacement that came during the round or a wait goes by its own delivery: this one is dropped */
++		if (go) e.sent = true;
++		return -1;
+ 	}
+ 
+ 	const uint8_t *tx_buf = e.payload;
+@@ -933,6 +1001,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 		onairAdd(tx_buf, tx_len);
+ 		e.sent = true;
+ 		_stats.lt_tx_cmds++;
++		if (open_flood) lt_hour_ring_add(&_open_floods, uptimeS());
+ 		if (e.has_group) addSendRef(e.group, lk.x, now, true);
+ 		return (int32_t)tx_delay_ms;
+ 	}
+@@ -942,6 +1011,7 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
+ 	memcpy(q->ev8, e.ev_id, 8);
+ 	memcpy(q->lock_x, lk.x, 4);
+ 	q->arm_fb = po.arm_fallback && tx_len == LT_CMD_P_LEN;
++	q->open_flood = open_flood;
+ 	q->fb_scoped = scope != nullptr;
+ 	memset(q->fb_scope, 0, sizeof(q->fb_scope));
+ 	if (scope) strncpy(q->fb_scope, scope, sizeof(q->fb_scope) - 1);
+@@ -1576,20 +1646,21 @@ BridgeMesh::CmdTx *BridgeMesh::cmdOf(const MailboxEntry &e)
+ 
+ bool BridgeMesh::cmdNoted(const MailboxEntry &e) const
+ {
+-	/* a counting "command sent" note (either form) for this entry, whenever it came: before our round, or before
+-	 * the entry reached this node. The entry is for one report, so it went on air (lt2svc.py _cmd_noted) */
+-	return lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, -1, (uint32_t)k_uptime_get()) != nullptr;
++	/* a "command sent" note (either form) of a key the entry names in p, whenever it came: before our round, or
++	 * before the entry reached this node. The entry is for one report, so it went on air (lt2svc.py _cmd_noted).
++	 * A key that is only announced gives a hint (cmdWait); this node has no configured peers */
++	return lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, false, -1, (uint32_t)k_uptime_get()) != nullptr;
+ }
+ 
+ void BridgeMesh::applyCmdNotes(MailboxEntry &e)
+ {
+-	/* an entry that arrives after another bridge's note for it: the group knows the send (F10), and a "1" note
+-	 * answers its report for this key */
++	/* an entry that arrives after another bridge's note for it: the group knows the send (F10), and a "1" note of
++	 * a key the entry names answers its report for this key */
+ 	uint32_t up = (uint32_t)k_uptime_get();
+-	const lt_cmd_note_t *n = lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, -1, up);
++	const lt_cmd_note_t *n = lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, true, -1, up);
+ 	if (!n) return;
+ 	if (e.has_group) addSendRef(e.group, n->y, nowUnix(), false);
+-	if (lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, 0, up)) e.sent = true;
++	if (lt_note_ring_find(&_cmd_notes, e.ev_id, e.p_keys, e.p_count, false, 0, up)) e.sent = true;
+ }
+ 
+ size_t BridgeMesh::cmdPlace(const CmdTx &q, const MailboxEntry &e) const
+@@ -1651,6 +1722,7 @@ void BridgeMesh::cmdTransmitted(CmdTx &q)
+ 	/* on air: only now counted, deduplicated, the group's send, the fallback armed and the note published */
+ 	uint32_t now = nowUnix();
+ 	MailboxEntry *e = cmdEntry(q);
++	if (q.open_flood) lt_hour_ring_add(&_open_floods, uptimeS());
+ 	if (q.fallback) {
+ 		_stats.lt_tx_fallbacks++;
+ 		if (e) publishCmdNote(q.lock_x, *e, true);
+@@ -1664,6 +1736,19 @@ void BridgeMesh::cmdTransmitted(CmdTx &q)
+ 		e->sent = true;
+ 		e->inflight = false;
+ 		e->retry = false;
++		/* older commands of this key for the same report that still wait here were replaced by this one */
++		for (size_t i = 0; i < CMDTX_CAP; i++) {
++			CmdTx &w = _cmdtx[i];
++			if (&w == &q || (w.state != CMDTX_ROUND && w.state != CMDTX_TAKEOVER && w.state != CMDTX_WAIT)) continue;
++			MailboxEntry *o = cmdEntry(w);
++			if (!o || e->has_at || o->created_at >= e->created_at || memcmp(o->author_pk, e->author_pk, 32) != 0) continue;
++			for (uint8_t k = 0; k < e->y_count; k++) {
++				if (memcmp(e->y_tags[k], w.lock_x, 4) == 0) {
++					cmdSettle(w, o, true);
++					break;
++				}
++			}
++		}
+ 		if (e->has_group) addSendRef(e->group, q.lock_x, now, true);
+ 		if (q.arm_fb) {
+ 			for (size_t i = 0; i < FB_CAP; i++) {
+@@ -1678,6 +1763,7 @@ void BridgeMesh::cmdTransmitted(CmdTx &q)
+ 				memcpy(f.ref_x, q.lock_x, 4);
+ 				f.sent_ts = now;
+ 				f.reply_scoped = q.fb_scoped;
++				f.open = !e->has_target_p;
+ 				memcpy(f.reply_scope, q.fb_scope, sizeof(f.reply_scope));
+ 				f.mb_idx = q.mb_idx;
+ 				memcpy(f.ev8, q.ev8, 8);
+@@ -1689,6 +1775,50 @@ void BridgeMesh::cmdTransmitted(CmdTx &q)
+ 	q.state = CMDTX_FREE;
+ }
+ 
++void BridgeMesh::cmdWait(CmdTx &q, MailboxEntry &e, int stage, size_t place, int64_t up)
++{
++	/* one step of the claim round, the runner-up's wait or a hint's wait (lt_bridge_cmd_round_step) */
++	const PathLock *lk = findLock(q.lock_x);
++	uint32_t age = lk ? (uint32_t)up - lk->heard_ms : UINT32_MAX;
++	/* a known send of the group: the winner may be in its answer wait, no takeover before LT_CMD_TAKEOVER_MS after
++	 * it (PROTOCOL.md 4.3) */
++	uint32_t aw = (stage == LT_CMD_STAGE_TAKEOVER && !q.won && !q.aw_done && lk && groupSentBefore(e, *lk))
++		      ? LT_ANSWER_WAIT_MS : 0;
++	uint32_t hint = lk ? lt_note_ring_hint(&_cmd_notes, e.ev_id, lk->heard_ms, (uint32_t)up) : LT_HINT_NONE;
++	bool pending = !(hint != LT_HINT_NONE && q.answered);
++	switch (lt_bridge_cmd_round_step(stage, place, cmdNoted(e), pending, age, aw, hint, e.late)) {
++	case LT_CMD_STEP_TAKEOVER:
++		q.state = CMDTX_TAKEOVER;
++		q.due_ms = up + LT_CMD_TAKEOVER_MS;
++		break;
++	case LT_CMD_STEP_WAIT: {
++		uint32_t left = aw && age < aw + LT_CMD_TAKEOVER_MS ? aw + LT_CMD_TAKEOVER_MS - age : 0u;
++		uint32_t hw = lt_hint_wait_ms(place);
++		if (hint < hw && hw - hint > left) left = hw - hint;
++		if (stage == LT_CMD_STAGE_ROUND) q.won = true;
++		if (aw) q.aw_done = true;
++		q.state = CMDTX_TAKEOVER;
++		q.due_ms = up + (int64_t)left;
++		break;
++	}
++	case LT_CMD_STEP_SEND:
++		if (stage == LT_CMD_STAGE_TAKEOVER) {
++			bridge_diag("LT cmd y=%02x%02x%02x%02x takeover", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++		}
++		cmdGo(q, e, up);
++		break;
++	case LT_CMD_STEP_NOTED:
++	case LT_CMD_STEP_GONE:
++		cmdSettle(q, &e, true);
++		break;
++	default:
++		/* lost or late: a trusted note settles the report later; without one a later copy gets a new round */
++		bridge_diag("LT cmd y=%02x%02x%02x%02x lost claim", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
++		cmdSettle(q, &e, false);
++		break;
++	}
++}
++
+ void BridgeMesh::cmdTick(int64_t up)
+ {
+ 	for (size_t i = 0; i < CMDTX_CAP; i++) {
+@@ -1717,36 +1847,9 @@ void BridgeMesh::cmdTick(int64_t up)
+ 			continue;
+ 		}
+ 		if (q.state == CMDTX_ROUND) {
+-			size_t place = cmdPlace(q, *e);
+-			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_ROUND, place, false, true, 0, 0);
+-			if (s == LT_CMD_STEP_TAKEOVER) {
+-				q.state = CMDTX_TAKEOVER;
+-				q.due_ms = up + LT_CMD_TAKEOVER_MS;
+-			} else if (s == LT_CMD_STEP_SEND) {
+-				cmdGo(q, *e, up);
+-			} else {
+-				/* lost: the winner's note settles the report; without one a later copy gets a new round */
+-				bridge_diag("LT cmd y=%02x%02x%02x%02x lost claim", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
+-				cmdSettle(q, e, false);
+-			}
++			cmdWait(q, *e, LT_CMD_STAGE_ROUND, cmdPlace(q, *e), up);
+ 		} else if (q.state == CMDTX_TAKEOVER) {
+-			const PathLock *lk = findLock(q.lock_x);
+-			uint32_t age = lk ? (uint32_t)up - lk->heard_ms : UINT32_MAX;
+-			/* a known send of the group: the winner may be in its answer wait, no takeover before
+-			 * LT_CMD_TAKEOVER_MS after it (PROTOCOL.md 4.3) */
+-			uint32_t aw = (!q.aw_done && lk && groupSentBefore(*e, *lk)) ? LT_ANSWER_WAIT_MS : 0;
+-			lt_cmd_step_t s = lt_bridge_cmd_round_step(LT_CMD_STAGE_TAKEOVER, 1, cmdNoted(*e), true, age, aw);
+-			if (s == LT_CMD_STEP_WAIT) {
+-				q.aw_done = true;
+-				q.due_ms = up + (int64_t)(aw + LT_CMD_TAKEOVER_MS - age);
+-				continue;
+-			}
+-			if (s == LT_CMD_STEP_SEND) {
+-				bridge_diag("LT cmd y=%02x%02x%02x%02x takeover", q.lock_x[0], q.lock_x[1], q.lock_x[2], q.lock_x[3]);
+-				cmdGo(q, *e, up);
+-			} else {
+-				cmdSettle(q, e, s == LT_CMD_STEP_NOTED);
+-			}
++			cmdWait(q, *e, LT_CMD_STAGE_TAKEOVER, q.won ? 0 : 1, up);
+ 		} else if (q.state == CMDTX_WAIT) {
+ 			cmdGo(q, *e, up);
+ 		} else {
+@@ -1776,13 +1879,15 @@ void BridgeMesh::addSendRef(const uint8_t group[8], const uint8_t x[4], uint32_t
+ 
+ void BridgeMesh::onCmdNote(const HeardClaim &c, bool fallback)
+ {
+-	/* another bridge's radio took a command frame for entry e (report y): the group's Pc went on air (the answer
+-	 * wait, F10); "1": the report is answered for that entry; "2": an armed fallback of it is not needed twice */
++	/* another bridge says its radio took a command frame for entry e (report y): the group's Pc went on air (the
++	 * answer wait, F10). From a key the entry names, "1": the report is answered for that entry; "2": an armed
++	 * fallback of it is not needed twice. From a key that is only announced it is a hint (cmdWait) */
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		MailboxEntry &e = _mb[i];
+ 		if (!e.used || e.is_ack || memcmp(e.ev_id, c.e8, 8) != 0) continue;
+ 		if (!noteCounts(e, c)) return;
+ 		if (e.has_group) addSendRef(e.group, c.y, nowUnix(), false);
++		if (!lt_bridge_ack_claim_counts(false, false, c.c.id, e.p_keys, e.p_count)) return;
+ 		if (!fallback) {
+ 			if (!e.inflight) e.sent = true; /* a round of ours in flight is settled by cmdTick (cmdNoted) */
+ 		} else {
+@@ -1997,7 +2102,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 	MailboxEntry *slot = nullptr;
+ 	MailboxEntry *oldest_unlocked = nullptr;
+ 	MailboxEntry *furthest_timed = nullptr;
+-	MailboxEntry *oldest_any = &_mb[0];
++	MailboxEntry *oldest_any = nullptr;
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		bool expired = (now > 0 && _mb[i].expires_ts > 0 && now >= _mb[i].expires_ts);
+ 		if (!_mb[i].used || (_mb[i].sent && !_mb[i].inflight) || expired) {
+@@ -2006,7 +2111,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			break;
+ 		}
+ 		if (_mb[i].inflight) continue;
+-		if (_mb[i].seq < oldest_any->seq) oldest_any = &_mb[i];
++		if (!oldest_any || _mb[i].seq < oldest_any->seq) oldest_any = &_mb[i];
+ 		if (!authorHasLock(_mb[i].author_pk)) {
+ 			if (!oldest_unlocked || _mb[i].seq < oldest_unlocked->seq) {
+ 				oldest_unlocked = &_mb[i];
+@@ -2032,6 +2137,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			}
+ 		} else {
+ 			slot = furthest_timed ? furthest_timed : oldest_any;
++			if (!slot) return; /* every slot holds an entry on its way to the radio */
+ 		}
+ 	}
+ 	if (slot->used && slot->deleted) {
+@@ -2071,6 +2177,7 @@ void BridgeMesh::handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[3
+ 			if (now > _locks[i].heard_ts + 40u) continue;
+ 			for (uint8_t k = 0; k < e.y_count; k++) {
+ 				if (memcmp(e.y_tags[k], _locks[i].x, 4) == 0) {
++					slot->late = true;
+ 					executeMailboxEntry(*slot, _locks[i]);
+ 					return;
+ 				}
+@@ -2168,31 +2275,46 @@ void BridgeMesh::handleRelayDelete5(const uint8_t pk[32], const char *tags_json)
+ 	}
+ }
+ 
++uint8_t BridgeMesh::relaysUp() const
++{
++	uint8_t up = 0;
++	for (uint8_t i = 0; _cfg && i < _cfg->relay_count && i < LT_EOSE_RELAYS; i++)
++		if (nostr_pool_relay_state(i) == NOSTR_RELAY_UP) up |= (uint8_t)(1u << i);
++	return up;
++}
++
+ void BridgeMesh::askDeletions(MailboxEntry &e)
+ {
+ 	/* PROTOCOL.md 4, "Cancelling": the subscription asks for at most 50 deletions, so a deletion made while the
+ 	 * bridge was off, or pushed out by a flood of them, may be missing. Every command entry is checked: a REQ
+-	 * for deletions of this very event from every connected relay, sent once all of them answered EOSE. */
++	 * for deletions of this very event by its own key (no other key can delete it) from every connected relay, sent
++	 * once all that answer queries sent EOSE (lt_eose_complete). */
++	uint8_t up = relaysUp();
++	if (e.del_state == DEL_ASKED && uptimeS() - _eose_miss_s >= 10u) {
++		/* asked again: these did not answer in time (one miss in 10 s, however many entries wait) */
++		_eose_miss_s = uptimeS();
++		for (unsigned i = 0; i < LT_EOSE_RELAYS; i++)
++			if ((up & ~e.del_mask) & (1u << i)) lt_eose_note(&_eose, i, LT_EOSE_TIMEOUT);
++	}
+ 	e.del_state = DEL_NONE;
+ 	e.del_mask = 0;
+-	uint8_t up = 0;
+-	for (uint8_t i = 0; _cfg && i < _cfg->relay_count && i < 8; i++)
+-		if (nostr_pool_relay_state(i) == NOSTR_RELAY_UP) up++;
+ 	uint32_t now = nowUnix();
+ 	if (up == 0 || now == 0) {
+ 		e.del_ticks = 120; /* no relay (or no clock) yet: again in 30 s */
+ 		return;
+ 	}
+-	char idh[65], req[200];
++	char idh[65], pkh[65], req[280];
+ 	lt_hex_encode(e.ev_id, 32, idh);
+-	int n = snprintf(req, sizeof(req), "[\"REQ\",\"d%.16s\",{\"kinds\":[5],\"#e\":[\"%s\"],\"since\":%lu}]", idh, idh,
++	lt_hex_encode(e.author_pk, 32, pkh);
++	int n = snprintf(req, sizeof(req),
++			 "[\"REQ\",\"d%.16s\",{\"kinds\":[5],\"authors\":[\"%s\"],\"#e\":[\"%s\"],\"since\":%lu}]", idh, pkh, idh,
+ 			 (unsigned long)(now > LT_DEL_KEEP_S ? now - LT_DEL_KEEP_S : 0u));
+ 	if (n <= 0 || (size_t)n >= sizeof(req) || !nostr_pool_publish(req, (size_t)n)) {
+ 		e.del_ticks = 20;
+ 		return;
+ 	}
+ 	e.del_state = DEL_ASKED;
+-	e.del_ticks = 40; /* no EOSE from every relay in 10 s: asked again */
++	e.del_ticks = 40; /* not complete in 10 s: asked again */
+ }
+ 
+ void BridgeMesh::onDeletionEose(const char *msg)
+@@ -2205,19 +2327,12 @@ void BridgeMesh::onDeletionEose(const char *msg)
+ 	if (!lt_hex_decode(s + 2, pre, 8)) return;
+ 	const char *ix = strchr(s + 18, ',');
+ 	unsigned idx = ix ? (unsigned)strtoul(ix + 1, NULL, 10) : 0u;
++	lt_eose_note(&_eose, idx, closed ? LT_EOSE_CLOSED : LT_EOSE_ANSWERED);
+ 	for (size_t i = 0; i < MB_CAP; i++) {
+ 		MailboxEntry &e = _mb[i];
+ 		if (!e.used || e.del_state != DEL_ASKED || memcmp(e.ev_id, pre, 8) != 0) continue;
+-		if (closed) {
+-			e.del_state = DEL_NONE; /* the relay refused the query: asked again later */
+-			e.del_ticks = 40;
+-			continue;
+-		}
+-		if (idx < 8) e.del_mask |= (uint8_t)(1u << idx);
+-		bool all = true;
+-		for (uint8_t r = 0; _cfg && r < _cfg->relay_count && r < 8; r++)
+-			if (nostr_pool_relay_state(r) == NOSTR_RELAY_UP && !(e.del_mask & (1u << r))) all = false;
+-		if (!all) continue;
++		if (!closed && idx < LT_EOSE_RELAYS) e.del_mask |= (uint8_t)(1u << idx);
++		if (!lt_eose_complete(&_eose, relaysUp(), e.del_mask)) continue; /* asked again after del_ticks */
+ 		e.del_state = DEL_CHECKED;
+ 		char close[40];
+ 		int n = snprintf(close, sizeof(close), "[\"CLOSE\",\"d%02x%02x%02x%02x%02x%02x%02x%02x\"]",
+@@ -2326,11 +2441,29 @@ void BridgeMesh::publishAnnouncement(bool radio_up)
+ 	}
+ }
+ 
++bool BridgeMesh::viaHeard(const MailboxEntry &e) const
++{
++	for (size_t j = 0; j < LOCK_CAP; j++) {
++		if (!_locks[j].used || !lt_lock_has(&_locks[j].keys, e.author_pk)) continue;
++		for (uint8_t v = 0; v < e.via_count; v++) {
++			if (memcmp(_locks[j].x, e.vias[v], 4) == 0) return true;
++		}
++	}
++	return false;
++}
++
+ void BridgeMesh::tick()
+ {
+ 	int64_t up_ms = k_uptime_get();
+ 	uint32_t now = nowUnix();
+ 
++	for (size_t i = 0; i < DELAYED_CAP; i++) {
++		DelayedReport &d = _delayed[i];
++		if (!d.used || (int32_t)((uint32_t)up_ms - d.due_ms) < 0) continue;
++		d.used = false;
++		publishReport(d.p, LT_REPORT_P_LEN, d.heard_ts, d.is_direct, d.heard_direct);
++	}
++
+ 	/* 0. ACKs in flight: claim rounds, runner-up takeovers, queued ACKs past their window (ackTick) */
+ 	ackTick(up_ms);
+ 	cmdTick(up_ms);
+@@ -2367,6 +2500,10 @@ void BridgeMesh::tick()
+ 	for (size_t i = 0; i < FB_CAP; i++) {
+ 		if (!_fb[i].used || up_ms < _fb[i].due_ms) continue;
+ 		_fb[i].used = false;
++		if (_fb[i].open && lt_hour_ring_full(&_open_floods, uptimeS())) {
++			bridge_diag("fb: open flood cap");
++			continue;
++		}
+ 		const char *scope = _fb[i].reply_scoped ? _fb[i].reply_scope : nullptr;
+ 		Packet *pkt = nullptr;
+ 		if (sendChannelFlood(_key_libretag, LT_CHANNEL_DATA_TYPE_RETRY,
+@@ -2376,6 +2513,7 @@ void BridgeMesh::tick()
+ 			if (q) {
+ 				q->state = CMDTX_QUEUED;
+ 				q->fallback = true;
++				q->open_flood = _fb[i].open;
+ 				q->mb_idx = _fb[i].mb_idx;
+ 				memcpy(q->ev8, _fb[i].ev8, 8);
+ 				memcpy(q->lock_x, _fb[i].ref_x, 4);
+@@ -2407,7 +2545,12 @@ void BridgeMesh::tick()
+ 					continue;
+ 				}
+ 				if (now > e.at_ts + 20u) {
+-					e.sent = true; /* missed window */
++					/* the window ended without a send; the miss note only from a bridge that heard its via */
++					e.sent = true;
++					if (viaHeard(e)) {
++						publishMissNote(e, now - uptimeS() > e.at_ts ? "late"
++							: !e.is_ack && e.del_state != DEL_CHECKED ? "blocked" : "radio");
++					}
+ 					continue;
+ 				}
+ 				if (e.via_count > 0) {
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 93f2df5..91c2baa 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -96,6 +96,8 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t del_state;  /* a command's deletion check with the relays: DEL_* (it goes out only when DEL_CHECKED) */
+ 		uint8_t del_mask;   /* relays (bit = pool index) that answered the check with EOSE */
+ 		uint8_t del_ticks;  /* ticks (250 ms) until the check is asked again */
++		bool late;          /* an untimed entry that came after its report was heard: no delayed send
++		                     * (lt_bridge_cmd_round_step late_entry) */
+ 		uint8_t wait_ticks; /* a timed entry not sent at its try: next try after this many ticks (~2 s) */
+ 		uint8_t route;      /* lt_mb_route_t */
+ 		uint8_t p_count;    /* the ["p"] keys in the entry's order: the claim rank is the index in p */
+@@ -116,6 +118,8 @@ class BridgeMesh : public Dispatcher {
+ 	};
+ 	enum { DEL_NONE = 0, DEL_ASKED = 1, DEL_CHECKED = 2 };
+ 	lt_del_ring_t _del_ring; /* deletions of entries not seen yet */
++	lt_eose_health_t _eose;  /* relays that refuse queries are left out of the deletion checks */
++	uint32_t _eose_miss_s;   /* uptimeS() of the last counted miss */
+ #ifdef CONFIG_ESP_SPIRAM
+ 	static constexpr size_t ANCHOR_CAP = 384;
+ 	static constexpr size_t MB_CAP = 32;
+@@ -166,6 +170,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t ref_x[4];
+ 		uint32_t sent_ts;
+ 		bool reply_scoped;
++		bool open;           /* the entry names no bridge: counted in _open_floods */
+ 		uint8_t mb_idx;      /* the entry it floods (checked against ev8): the "command sent" note names it */
+ 		uint8_t ev8[8];
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
+@@ -272,6 +277,9 @@ class BridgeMesh : public Dispatcher {
+ 		bool aw_done;     /* TAKEOVER: the wait for the winner's answer wait is over (PROTOCOL.md 4.3) */
+ 		bool fb_scoped;
+ 		bool cancelled;   /* the entry went away while the packet was being sent */
++		bool won;         /* TAKEOVER: won the round, waits only because of a hint (lt_note_ring_hint) */
++		bool answered;    /* the tag answered the group while this waited (own hearing) */
++		bool open_flood;  /* QUEUED: a flood for an entry that names no bridge: counted in _open_floods */
+ 		uint8_t mb_idx;   /* its _mb[] slot (checked against ev8) */
+ 		uint8_t hops;     /* the claim's ranking */
+ 		uint8_t ev8[8];
+@@ -285,6 +293,26 @@ class BridgeMesh : public Dispatcher {
+ 	static constexpr size_t CMDTX_CAP = 4;
+ 	CmdTx _cmdtx[CMDTX_CAP];
+ 
++	/* Floods of entries that name no bridge, a rolling hour (PROTOCOL.md 4.1, "Airtime order") */
++	lt_hour_ring_t _open_floods;
++
++	/* Reports waiting to be published (PROTOCOL.md 4: a random 0.3-0.8 s; 2-5 s over 4 or more hops, or when a
++	 * command waits for them, so P stays secret while the claim round runs). Wi-Fi and BLE packets carry no proof and go out at once. */
++	struct DelayedReport {
++		bool used;
++		bool is_direct;
++		bool heard_direct;
++		uint8_t p[LT_REPORT_P_LEN];
++		uint32_t heard_ts;
++		uint32_t due_ms;     /* uptime ms, wrapping */
++	};
++#ifdef CONFIG_ESP_SPIRAM
++	static constexpr size_t DELAYED_CAP = 8;
++#else
++	static constexpr size_t DELAYED_CAP = 4;
++#endif
++	DelayedReport _delayed[DELAYED_CAP];
++
+ 	/* ACK budget: at most ACKS_PER_HOUR ACKs on air per rolling hour (acks_per_hour of the other bridges) */
+ 	static constexpr size_t ACKS_PER_HOUR = 120;
+ 	uint32_t _ack_tx_s[ACKS_PER_HOUR]; /* uptime s of the last ACKs on air, ring */
+@@ -308,6 +336,8 @@ class BridgeMesh : public Dispatcher {
+ 	void publishDoneClaim(const uint8_t group[8], const uint8_t x[4], uint32_t now);
+ 
+ 	void handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype);
++	void publishReport(const uint8_t *inner, size_t inner_len, uint32_t heard_ts, bool is_direct, bool heard_direct);
++	void delayReport(const uint8_t *p, uint32_t heard_ts, bool is_direct, uint8_t hops);
+ 	void handleRoadstrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
+ 	void handleNostrRx(Packet *pkt, const uint8_t *inner, size_t inner_len);
+ 
+@@ -316,6 +346,7 @@ class BridgeMesh : public Dispatcher {
+ 	void handleRelayMailbox4244(const uint8_t id[32], const uint8_t pk[32], uint32_t created_at,
+ 				    const char *tags_json, const char *content, size_t content_len);
+ 	void handleRelayDelete5(const uint8_t pk[32], const char *tags_json);
++	uint8_t relaysUp() const; /* bit = relay index */
+ 	void askDeletions(MailboxEntry &e);
+ 	void onDeletionEose(const char *msg);
+ 	bool newestOfKey(const MailboxEntry &e, const uint8_t x[4]) const;
+@@ -355,6 +386,8 @@ class BridgeMesh : public Dispatcher {
+ 	CmdTx *cmdOf(const MailboxEntry &e);
+ 	CmdTx *cmdAlloc();
+ 	bool cmdNoted(const MailboxEntry &e) const;
++	void cmdWait(CmdTx &q, MailboxEntry &e, int stage, size_t place, int64_t up);
++	bool viaHeard(const MailboxEntry &e) const;
+ 	void applyCmdNotes(MailboxEntry &e);
+ 	size_t cmdPlace(const CmdTx &q, const MailboxEntry &e) const;
+ 	void cmdSettle(CmdTx &q, MailboxEntry *e, bool answered);
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index 664fc13..a42d460 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -5,6 +5,7 @@
+ #include "NostrPool.h"
+ 
+ #include <ZephyrWiFiStation.h>
++#include <lt_bridge_core.h>
+ #include <lt_road.h>
+ 
+ #include <errno.h>
+@@ -46,7 +47,10 @@ struct relay_conn {
+ 	int64_t up_ms;          /* when it came up */
+ 	int64_t last_sub_ms;    /* last REQ sent */
+ 	int64_t resub_due_ms;   /* > 0: renew the REQs at this time (after a CLOSED) */
+-	uint32_t last_rx_unix;  /* unix time of the last frame, for the since of a renewed REQ */
++	uint32_t last_rx_unix;  /* unix time of the last frame, for the since of a renewed REQ. It moves only while
++				 * `synced`: until the stored events all arrived, a renewal asks for them again */
++	bool synced;            /* the EOSE of "lt2" came and no event was dropped since the REQ */
++	uint32_t sub_dropped;   /* g_stats.rx_dropped at the last REQ */
+ 	uint32_t backoff_ms;
+ 	uint8_t tmp_buf[WS_TMP_BUF_LEN];
+ 	char url[BRIDGE_RELAY_URL_LEN];
+@@ -135,6 +139,14 @@ static bool parse_ws_url(const char *url, bool *is_tls, char *host, size_t host_
+ 
+ void bridge_diag(const char *fmt, ...);
+ 
++static bool other_up(const struct relay_conn *c)
++{
++	for (uint8_t i = 0; i < POOL_MAX_ACTIVE; i++) {
++		if (&g_conns[i] != c && g_conns[i].state == NOSTR_RELAY_UP) return true;
++	}
++	return false;
++}
++
+ static void close_relay(struct relay_conn *c)
+ {
+ 	if (c->ws_sock >= 0) {
+@@ -149,6 +161,9 @@ static void close_relay(struct relay_conn *c)
+ 		g_stats.reconnects++;
+ 		bridge_diag("close %.22s %s up=%lds", c->url + 6, c->last_err,
+ 			    (long)((k_uptime_get() - c->up_ms) / 1000));
++		int64_t t = k_uptime_get();
++		uint32_t up_for = (uint32_t)MIN(t - c->up_ms, (int64_t)LT_RELAY_STABLE_MS);
++		c->next_try_ms = t + lt_relay_retry_ms(&c->backoff_ms, true, up_for, other_up(c));
+ 	}
+ 	c->state = NOSTR_RELAY_DOWN;
+ }
+@@ -163,6 +178,8 @@ static void send_subscriptions(struct relay_conn *c, uint32_t resume_from = 0)
+ 	}
+ 	c->last_sub_ms = k_uptime_get();
+ 	c->resub_due_ms = 0;
++	c->synced = false;
++	c->sub_dropped = g_stats.rx_dropped;
+ 	uint32_t since_60s = (now > 60u) ? (now - 60u) : 0u;
+ 	uint32_t since_4h = (now > 14400u) ? (now - 14400u) : 0u;
+ 
+@@ -264,7 +281,6 @@ static bool connect_relay(struct relay_conn *c)
+ 	c->ws_sock = ws;
+ 	c->state = NOSTR_RELAY_UP;
+ 	c->last_err[0] = '\0';
+-	c->backoff_ms = 5000;
+ 	c->last_ping_ms = k_uptime_get();
+ 	c->last_rx_ms = c->last_ping_ms;
+ 	c->up_ms = c->last_ping_ms;
+@@ -274,7 +290,6 @@ static bool connect_relay(struct relay_conn *c)
+ 	 * the mailbox is still in RAM, and a relay that drops us often must not make us
+ 	 * verify its whole 48 h backlog again each time. */
+ 	send_subscriptions(c, c->last_rx_unix);
+-	c->last_rx_unix = now_unix_s();
+ 	return true;
+ }
+ 
+@@ -319,7 +334,8 @@ static void handle_relay_rx(struct relay_conn *c)
+ 		return;
+ 	}
+ 	c->last_rx_ms = k_uptime_get();
+-	c->last_rx_unix = now_unix_s();
++	if (g_stats.rx_dropped != c->sub_dropped) c->synced = false; /* the next renewal covers the lost ones */
++	if (c->synced) c->last_rx_unix = now_unix_s();
+ 	if (mtype & WEBSOCKET_FLAG_PONG) return;
+ 	if (mtype & WEBSOCKET_FLAG_PING) {
+ 		websocket_send_msg(c->ws_sock, rx_buf, (size_t)n,
+@@ -356,6 +372,11 @@ static void handle_relay_rx(struct relay_conn *c)
+ 		int k = snprintf(m, sizeof(m), "[\"%s\",\"%.17s\",%u]", eose ? "EOSE" : "CLOSED", q ? q + 1 : "",
+ 				 (unsigned)(c - g_conns));
+ 		if (q && k > 0 && (size_t)k < sizeof(m)) push_rx_event(m, (size_t)k);
++	} else if (strncmp((const char *)rx_buf, "[\"EOSE\",\"lt2\"", 13) == 0) {
++		if (g_stats.rx_dropped == c->sub_dropped) {
++			c->synced = true;
++			c->last_rx_unix = now_unix_s();
++		}
+ 	} else if (strncmp((const char *)rx_buf, "[\"EVENT\",", 9) == 0) {
+ 		push_rx_event((const char *)rx_buf, (size_t)n);
+ 	} else if (strncmp((const char *)rx_buf, "[\"OK\",", 6) == 0) {
+@@ -416,7 +437,7 @@ static void sync_config_urls(uint8_t *active_n)
+ 	for (uint8_t i = 0; i < POOL_MAX_ACTIVE; i++) {
+ 		close_relay(&g_conns[i]);
+ 		g_conns[i].state = NOSTR_RELAY_IDLE;
+-		g_conns[i].backoff_ms = 5000;
++		g_conns[i].backoff_ms = LT_RELAY_BACKOFF_MS;
+ 		g_conns[i].next_try_ms = 0;
+ 		g_conns[i].last_rx_unix = 0; /* a relay list change asks the full 48 h again */
+ 		if (i < n) {
+@@ -502,11 +523,11 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 			if (c->url[0] == '\0') continue;
+ 
+ 			if (c->state != NOSTR_RELAY_UP) {
+-				if (now >= c->next_try_ms) {
+-					if (!connect_relay(c)) {
+-						c->next_try_ms = k_uptime_get() + c->backoff_ms;
+-						if (c->backoff_ms < 60000) c->backoff_ms *= 2;
+-					}
++				bool other = other_up(c);
++				/* the long wait of a dead relay holds only while another one is up */
++				if (!other) c->next_try_ms = MIN(c->next_try_ms, now + (int64_t)LT_RELAY_BACKOFF_MAX_MS);
++				if (now >= c->next_try_ms && !connect_relay(c)) {
++					c->next_try_ms = k_uptime_get() + lt_relay_retry_ms(&c->backoff_ms, false, 0, other);
+ 				}
+ 			}
+ 			if (c->state == NOSTR_RELAY_UP) {
+@@ -523,7 +544,6 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)
+ 					snprintf(c->last_err, sizeof(c->last_err), "rx timeout");
+ 					bridge_diag("relay %.30s silent, reconnect", c->url);
+ 					close_relay(c);
+-					c->next_try_ms = now + 2000;
+ 					up--;
+ 					nfds--;
+ 					continue;

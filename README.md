@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1, experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.18.5, web app 0.7.0 (`pwa/`), Android bridge 0.8.0, Python bridge 0.9.0, protocol LT2 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1, experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.19.0, web app 0.8.1 (`pwa/`), Android bridge 0.8.1, Python bridge 0.9.1, protocol LT3 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
@@ -33,7 +33,7 @@ Everything is on the project's GitHub releases page. Battery life has not been m
 
 
 - `SPEC.md`: specification, decisions, research, what is still to be found out
-- `PROTOCOL.md`: wire format v2 (LT2)
+- `PROTOCOL.md`: wire format v3 (LT3)
 - `firmware/README.md`: pinned ZephCore base and the firmware update procedure
 - `host/`: base station, tracker simulator, battery calculator (Python, uv)
 - `firmware/lt_core/`: C protocol core for the firmware (ZephCore)
@@ -84,7 +84,7 @@ make -C ../firmware/lt_core/test test   # lt_core + lt_nostr (libsecp256k1 is in
 
 ## Tracker firmware (ZephCore, Wio Tracker L1 / L1 Pro)
 
-Version 0.10.4. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
+Version 0.12.0. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
 
 Build (workspace `firmware/zephcore`; the changes against ZephCore are a series of patches in `firmware/zephcore-patches/`, the base is pinned in `firmware/zephcore.lock`; how the base changes and what to check after each change is in `firmware/README.md`):
 
@@ -124,7 +124,7 @@ The same role builds for the Heltec Wireless Stick Lite V3 (ESP32-S3, SX1262, no
 
 ## Android app
 
-Version 0.15.0, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
+Version 0.19.0, signed with the certificate SHA-256 `79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d` (see "Install"). Procedure:
 
 1. In MeshCore Open (the jooray/meshcore-open fork with the Local API) turn on the Local API and connect to your companion node.
 2. Open LibreTag. MeshCore Open asks whether to allow it (the fingerprint is in the LibreTag menu), then whether to add the `#libretag` channel.
@@ -146,7 +146,7 @@ Both Android projects use the Kotlin client of [MeshCore Local API](https://gith
 
 ### Privacy and security
 
-LT2: the report is encrypted in SIV mode (a repeated counter reveals nothing) and has a rotating 4-byte tag. The keys for reading and for commands are separate, and a ratchet advances them every 64 reports, so a stolen tracker does not reveal old reports. After pairing the key leaves the tracker (USB lock). It has to be said openly, though: the `#libretag` channel is public, and a radio observer sees that a LibreTag report was sent and roughly from where (the first repeater in the path). They cannot see which tracker it was or what the report contains. Details are in `PROTOCOL.md`.
+LT3: the report is encrypted in SIV mode (a repeated counter reveals nothing) and has a rotating 4-byte tag. The keys for reading and for commands are separate, and a ratchet advances them every 64 reports, so a stolen tracker does not reveal old reports. After pairing the key leaves the tracker (USB lock). It has to be said openly, though: the `#libretag` channel is public, and a radio observer sees that a LibreTag report was sent and roughly from where (the first repeater in the path). They cannot see which tracker it was or what the report contains. Details are in `PROTOCOL.md`.
 
 ## Nostr ↔ MeshCore bridge (`nostrmesh`)
 
@@ -171,7 +171,7 @@ uv run nostrmesh decode <hex>    # / encode event.json / vectors
 
 ### Android app "Nostr bridge" (`android-bridge/`)
 
-Version 0.6.0. It does what the Python bridge does: LT2 reports and BLE packets go up as kind 4243, the command mailbox handles timed entries (0.7 checks) and cancelling, low-battery DMs (`dm4x`) go up from any tracker, and DMs also reach the recipient's inbox relays. Since 0.3.2 it also keeps unpublished events in an outbox across restarts, reconnects the radio after 30 min of silence, writes an hourly heartbeat (`status.json`) and limits `#libretag` uplink per first hop (10 per minute). The bridge runs directly on the phone through MeshCore Open (the radio stays in MeshCore Open, chat keeps working):
+Version 0.8.1. It does what the Python bridge does: LT3 reports and BLE packets go up as kind 4243, the command mailbox handles timed entries (0.7 checks) and cancelling, low-battery DMs (`dm4x`) go up from any tracker, and DMs also reach the recipient's inbox relays. Since 0.3.2 it also keeps unpublished events in an outbox across restarts, reconnects the radio after 30 min of silence, writes an hourly heartbeat (`status.json`) and limits `#libretag` uplink per first hop (10 per minute). The bridge runs directly on the phone through MeshCore Open (the radio stays in MeshCore Open, chat keeps working):
 
 1. In MeshCore Open turn on the Local API, open the Nostr bridge and turn on the switch. MeshCore Open asks whether to allow it and whether to add `#nostr` (and `#roadstr`).
 2. Radio → Nostr works right away: Roadstr reports, messages from registered devices, and LibreTag reports from `#libretag`, which the bridge publishes as kind 4243 (it decrypts nothing and does not know the tracker's key; it signs with a random key and does not publish what is already on the relays).

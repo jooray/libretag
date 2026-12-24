@@ -186,7 +186,24 @@ class MainActivity : AppCompatActivity(), DetailHost {
         super.onResume()
         allMap?.onResume(); trailMap?.onResume()
         render()
+        // here too: the first tag comes with the wizard, long after this screen was created
+        askBatteryExemption()
         offerWelcome()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.detailOpenId = selected
+    }
+
+    /** Off the screen no detail is open, whichever tag it shows: the app asks and sends less often for it. */
+    override fun onStop() {
+        app.detailOpenId = null
+        super.onStop()
+    }
+
+    private fun noteDetail() {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.detailOpenId = selected
     }
 
     override fun onPause() {
@@ -303,7 +320,12 @@ class MainActivity : AppCompatActivity(), DetailHost {
     private fun makeFab(): ExtendedFloatingActionButton = ExtendedFloatingActionButton(this).apply {
         text = getString(R.string.add_tag)
         setIconResource(R.drawable.ic_plus)
+        contentDescription = text
         setOnClickListener { startActivity(Intent(this@MainActivity, AddTagActivity::class.java)) }
+        // while the list is scrolled down only the icon stays, so it covers less of the rows
+        list?.recycler?.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { if (dy > 0) shrink() else if (dy < 0 && !rv.canScrollVertically(-1)) extend() }
+        })
     }.also { fab = it }
 
     private fun listPane(): View {
@@ -361,11 +383,12 @@ class MainActivity : AppCompatActivity(), DetailHost {
     private fun allMapView(home: Boolean = false): TagMap {
         val m = TagMap(this)
         val o = AllTagsOverlay(this) { open(it) }
+        o.room = m::room
         m.setOverlays(o)
         m.contentDescription = getString(R.string.a11y_map_all)
-        m.bottomEnd.addView(button(getString(R.string.fit_all), Btn.ON_MAP, R.drawable.ic_fit) { fitAll(true) }, lp(WRAP, WRAP).margins(l = dp(8)))
+        m.bottomEnd.addView(button(getString(R.string.fit_all), Btn.ON_MAP, R.drawable.ic_fit) { fitAll(true) })
         if (home) {
-            m.bottomEnd.addView(button(getString(R.string.hide_map), Btn.ON_MAP, R.drawable.ic_up) { homeSheet?.setCollapsed(true, true) }, lp(WRAP, WRAP).margins(l = dp(8)))
+            m.bottomEnd.addView(button(getString(R.string.hide_map), Btn.ON_MAP, R.drawable.ic_up) { homeSheet?.setCollapsed(true, true) })
             m.bottomInset = dp(20)
         }
         allMap = m; allOverlay = o
@@ -384,7 +407,8 @@ class MainActivity : AppCompatActivity(), DetailHost {
                 intArrayOf(col(R.color.primary), col(R.color.chip)))
             setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(col(R.color.on_primary), col(R.color.ink))))
-            chipStrokeWidth = 0f
+            chipStrokeWidth = if (isDark()) dpf(1f) else 0f
+            chipStrokeColor = android.content.res.ColorStateList.valueOf(col(R.color.outline))
             elevation = dpf(2f)
             chipIcon = tinted(R.drawable.ic_rpt, col(R.color.ink), 18)
             isChipIconVisible = !showReps
@@ -392,9 +416,9 @@ class MainActivity : AppCompatActivity(), DetailHost {
             setOnCheckedChangeListener { _, c -> showReps = c; isChipIconVisible = !c; o.bubble = -1; updateTrail() }
         }
         m.topStart.addView(repsChip)
-        m.bottomEnd.addView(button(getString(R.string.zoom_in), Btn.ON_MAP, R.drawable.ic_zoom) { trailZoomIn = true; updateTrail() }, lp(WRAP, WRAP).margins(l = dp(8)))
-        m.bottomEnd.addView(button(getString(R.string.fit), Btn.ON_MAP, R.drawable.ic_fit) { trailFitAll = true; updateTrail() }, lp(WRAP, WRAP).margins(l = dp(8)))
-        if (allTagsButton) m.bottomEnd.addView(button(getString(R.string.all_tags), Btn.ON_MAP, R.drawable.ic_map) { closeDetail() }, lp(WRAP, WRAP).margins(l = dp(8)))
+        m.bottomEnd.addView(button(getString(R.string.zoom_in), Btn.ON_MAP, R.drawable.ic_zoom) { trailZoomIn = true; updateTrail() })
+        m.bottomEnd.addView(button(getString(R.string.fit), Btn.ON_MAP, R.drawable.ic_fit) { trailFitAll = true; updateTrail() })
+        if (allTagsButton) m.bottomEnd.addView(button(getString(R.string.all_tags), Btn.ON_MAP, R.drawable.ic_map) { closeDetail() })
         trailMap = m; trailOverlay = o
         return m
     }
@@ -444,7 +468,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
             return
         }
         homeBar?.bind(app.reach.value)
-        app.detailOpenId = selected
+        noteDetail()
         renderList()
         renderAllMap()
         root.findViewWithTag<LinearLayout>("hint")?.let { renderHint(it) }
@@ -466,6 +490,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
         list?.render(sorted(), if (layout == Layout.COMPACT) null else selected, app.reach.value)
         // 0.12: a bootloader on the cable that fits no tag (tag-diagnosis 7.4)
         list?.let { l ->
+            homeSheet?.hasTags = tags().isNotEmpty()
             l.extra.removeAllViews()
             if (app.cableUnattributed()) l.extra.addView(bootStrip())
         }
@@ -555,7 +580,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
         val pts = dayReps.mapNotNull { x -> point(x)?.copy(at = fixAt(x)) }
         o.points = pts
         o.timeOf = { ms -> Format.time(this, ms) }
-        o.bubbleOf = { tp -> Triple(Format.at(this, tp.at, now), Format.agoLong(this, tp.at, now), getString(R.string.map_point_n, tp.n.toInt())) }
+        o.bubbleOf = { tp -> Triple(Format.at(this, tp.at, now), Format.agoLong(this, tp.at, now), if (tp.n >= 0) getString(R.string.map_point_n, tp.n.toInt()) else "") }
         val sp = p?.let { point(it)?.copy(at = fixAt(it)) }
         o.selected = sp
         val latest = p != null && p.n == t.last?.n
@@ -647,7 +672,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
 
     /** The open detail now shows another tag: its header, map and the list's highlight follow. */
     private fun onTagSwitched() {
-        app.detailOpenId = selected
+        noteDetail()
         showReps = false; repsChip?.isChecked = false
         updateDetailChrome()
         list?.let { renderList() }
@@ -748,7 +773,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
         }
         fun chips(values: List<Int>, sel: Int, label: (Int) -> String, pick: (Int) -> Unit) =
             com.google.android.material.chip.ChipGroup(this).apply {
-                isSingleSelection = true; isSelectionRequired = true
+                isSingleSelection = true; isSelectionRequired = true; chipSpacingVertical = 0
                 values.forEach { v ->
                     addView(com.google.android.material.chip.Chip(this@MainActivity).apply {
                         text = label(v); isCheckable = true; isChecked = v == sel
@@ -1092,6 +1117,7 @@ class MainActivity : AppCompatActivity(), DetailHost {
                 }
             }
             .setNegativeButton(R.string.not_now, null)
+            .setOnDismissListener { battAskedNow = false }
             .show()
     }
 
@@ -1140,7 +1166,6 @@ class HomeSheet(ctx: android.content.Context, private val map: TagMap, private v
         sheet.elevation = ctx.dpf(6f)
         handle.addView(View(ctx).apply { background = ctx.rounded(ctx.col(R.color.outline), 2f); alpha = 0.6f },
             flp(ctx.dp(32), ctx.dp(4), Gravity.CENTER))
-        handle.minimumHeight = ctx.dp(22)
         handle.isClickable = true
         handle.isFocusable = true
         handle.setOnClickListener { setCollapsed(!collapsed, true) }
@@ -1158,6 +1183,10 @@ class HomeSheet(ctx: android.content.Context, private val map: TagMap, private v
         sheet.addView(handle, LinearLayout.LayoutParams(MATCH, ctx.dp(22)))
         sheet.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
         addView(sheet, LayoutParams(MATCH, MATCH))
+        // the handle is thin to look at; touches on the free part of the header under it count too
+        sheet.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+            sheet.touchDelegate = android.view.TouchDelegate(android.graphics.Rect(0, 0, r - l, ctx.dp(48)), handle)
+        }
         list.recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (dy > ctx.dp(4) && !collapsed) setCollapsed(true, true)
@@ -1175,6 +1204,10 @@ class HomeSheet(ctx: android.content.Context, private val map: TagMap, private v
         }
         handle.contentDescription = ctx.getString(R.string.a11y_hide_map)
     }
+
+    /** Without tags there is nothing to map: the sheet takes the whole height. */
+    var hasTags = true
+        set(v) { if (field != v) { field = v; handle.visibility = if (v) VISIBLE else GONE; relayout() } }
 
     fun setCollapsed(c: Boolean, animate: Boolean) {
         collapsed = c
@@ -1201,6 +1234,7 @@ class HomeSheet(ctx: android.content.Context, private val map: TagMap, private v
         if (h == 0) return
         val mapH = (h * 0.4f).toInt()
         (map.layoutParams as LayoutParams).height = mapH
+        val frac = if (hasTags) frac else 0f
         map.visibility = if (frac <= 0.01f) INVISIBLE else VISIBLE
         val overlap = context.dp(20)
         val top = ((mapH - overlap) * frac).toInt().coerceAtLeast(0)

@@ -139,8 +139,10 @@ class MarketTest {
         for (v in steps) {
             assertEquals(v.toString(), v.s("step"), Market.cmdRoundStep(v.s("stage"), v["place"]!!.jsonPrimitive.int,
                 v["noted"]!!.jsonPrimitive.boolean, v["pending"]!!.jsonPrimitive.boolean, v["age_ms"]!!.jsonPrimitive.long,
-                cr["late_max_ms"]!!.jsonPrimitive.long, v["answer_wait_ms"]!!.jsonPrimitive.long, cr["takeover_ms"]!!.jsonPrimitive.long))
+                cr["late_max_ms"]!!.jsonPrimitive.long, v["answer_wait_ms"]!!.jsonPrimitive.long, cr["takeover_ms"]!!.jsonPrimitive.long,
+                v["hint_age_ms"]!!.jsonPrimitive.longOrNull, v["late_entry"]!!.jsonPrimitive.boolean, cr["hint_wait_ms"]!!.jsonPrimitive.long))
         }
+        assertEquals(Market.HINT_WAIT_MS, cr["hint_wait_ms"]!!.jsonPrimitive.long)
         assertEquals(setOf("send", "takeover", "lost", "noted", "gone", "late", "wait"), steps.map { it.s("step") }.toSet())
         assertEquals(QuietMesh.CMD_TAKEOVER_MS, cr["takeover_ms"]!!.jsonPrimitive.long)
         for (v in v2["lock"]!!.jsonArray.map { it.jsonObject }) {

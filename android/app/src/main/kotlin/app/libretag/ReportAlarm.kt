@@ -26,9 +26,21 @@ object ReportAlarm {
     private fun pending(c: Context) = PendingIntent.getBroadcast(c, 13, Intent(c, ReportAlarmReceiver::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    /** the earliest expected report of any tag, still ahead */
-    fun nextAt(trackers: List<Tracker>, now: Long): Long? =
-        trackers.mapNotNull { Status.nextAt(it, now) }.map { it - AHEAD_MS }.filter { it > now + 1_000L }.minOrNull()
+    /** a late tag is still waited for this long after its expected report: a lost report is not the last one */
+    const val LATE_MS = 48 * 3600_000L
+    /** while a tag is late, no more often than this (Track every 2 min must not keep the phone awake) */
+    const val LATE_STEP_MS = 15 * 60_000L
+
+    /** the earliest expected report of any tag, still ahead; for a late tag its next chance on the same schedule */
+    fun nextAt(trackers: List<Tracker>, now: Long): Long? = trackers.mapNotNull { t ->
+        val next = Status.nextAt(t, now) ?: return@mapNotNull null
+        val soonest = now + AHEAD_MS + 1_000L
+        when {
+            next > soonest -> next
+            now - next > LATE_MS -> null
+            else -> Status.nextChance(t, next, soonest, LATE_STEP_MS)
+        }
+    }.minOrNull()?.let { it - AHEAD_MS }
 
     fun schedule(c: Context, trackers: List<Tracker>) {
         val am = c.getSystemService(AlarmManager::class.java) ?: return

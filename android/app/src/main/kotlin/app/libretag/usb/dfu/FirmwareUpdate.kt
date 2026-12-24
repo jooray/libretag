@@ -13,6 +13,7 @@ import app.libretag.BuildConfig
 import app.libretag.usb.Via
 import app.libretag.DiagLog
 import app.libretag.LibreTagApp
+import app.libretag.data.Tracker
 import app.libretag.usb.UsbFind
 import app.libretag.usb.UsbSerial
 import app.libretag.usb.esp.EspLoader
@@ -203,11 +204,15 @@ object FirmwareUpdate {
 
     private fun start(ctx: Context, fromBootloader: Boolean, foreign: Boolean) {
         if (active) return
-        active = true
         val c = ctx.applicationContext
+        launchRun { flow(c, fromBootloader, foreign) }
+    }
+
+    private fun launchRun(work: suspend (UsbManager) -> Unit) {
+        active = true
         job = app.scope.launch {
             try {
-                run(c, fromBootloader, foreign)
+                run(work)
             } catch (e: CancellationException) {
                 _state.value = DfuStep.Idle
             } catch (e: Exception) {
@@ -219,6 +224,35 @@ object FirmwareUpdate {
         }
     }
 
+    /** An ESP32 update that started and did not finish: which board and image, for which tag. */
+    data class EspStopped(val board: String, val tagId: String?, val fresh: Boolean, val bridge: Boolean)
+
+    @Volatile private var espLast: EspStopped? = null
+
+    /**
+     * An ESP32 board whose update stopped can't say what it is (the image on it may be half written), and its CP2102 looks
+     * the same in every state. [last]: the update this process started; after a restart of the app, the tag that is still
+     * marked as being updated ([Tracker.dfuStartedAt]) and has sent nothing since.
+     */
+    fun espStoppedOf(last: EspStopped?, trackers: List<Tracker>, isEsp: (String?) -> Boolean): EspStopped? =
+        last ?: trackers.filter { t -> t.dfuStartedAt?.let { it > (t.last?.receivedAt ?: 0) } == true && isEsp(t.board) }.maxByOrNull { it.dfuStartedAt!! }
+            ?.let { EspStopped(it.board!!, it.id, fresh = false, bridge = false) }
+
+    /** The stopped ESP32 update that can go on now: its board is on the cable and does not answer as a tag or a bridge. */
+    fun espStopped(ctx: Context): EspStopped? {
+        if (active || app.usb.connected?.version != null) return null
+        if (ctx.getSystemService(UsbManager::class.java)?.deviceList?.values?.none { UsbSerial.isCp210x(it) } != false) return null
+        return espStoppedOf(espLast, app.store.trackers.value, BundledFirmware::isEsp)
+    }
+
+    /** Write the image of [s] again, from the start: the ROM loader answers whatever is in the flash. */
+    fun resumeEsp(ctx: Context, s: EspStopped) {
+        if (active) return
+        foreignBoard = s.board.takeIf { s.fresh }
+        bridgeMode = s.bridge
+        launchRun { usbFlow -> espFlow(ctx.applicationContext, usbFlow, s.board, s.fresh, s.bridge, s.tagId) }
+    }
+
     /** Only before the transfer starts: the screen offers it while waiting. */
     fun cancel() { job?.cancel() }
 
@@ -226,9 +260,9 @@ object FirmwareUpdate {
 
     private fun fail(why: DfuFail, detail: String? = null): Nothing = throw Stop(DfuStep.Failed(why, detail))
 
-    private suspend fun run(ctx: Context, fromBootloader: Boolean, foreign: Boolean) {
+    private suspend fun run(work: suspend (UsbManager) -> Unit) {
         try {
-            flow(ctx, fromBootloader, foreign)
+            work(app.getSystemService(UsbManager::class.java) ?: fail(DfuFail.NOT_CONNECTED))
         } catch (s: Stop) {
             DiagLog.w(TAG, "update failed: ${s.step.why} ${s.step.detail ?: ""}")
             _state.value = s.step
@@ -346,12 +380,13 @@ object FirmwareUpdate {
      * (the storage partition with the tag's keys lies far above it and stays), check its MD5, reset
      * into the new firmware and read `version`.
      */
-    private suspend fun espFlow(ctx: Context, usb: UsbManager, board: String, fresh: Boolean, bridge: Boolean = false) {
+    private suspend fun espFlow(ctx: Context, usb: UsbManager, board: String, fresh: Boolean, bridge: Boolean = false, resumed: String? = null) {
         val (image, version) = try {
             withContext(Dispatchers.IO) { if (bridge) BundledFirmware.loadBridge(ctx, board) else BundledFirmware.loadEsp(ctx, board) }
         } catch (e: Exception) { fail(DfuFail.NO_FIRMWARE, e.message) }
         DiagLog.i(TAG, "ESP ${if (bridge) "bridge" else "tag"} image $version (${image.size} B) on $board")
-        val tagId = if (fresh) null else app.usb.connected?.tagId
+        val tagId = if (fresh) null else resumed ?: app.usb.connected?.tagId
+        espLast = EspStopped(board, tagId, fresh, bridge)
         tagId?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = System.currentTimeMillis(), dfuNotified = false) } }
         val dev = usb.deviceList.values.firstOrNull { UsbSerial.isCp210x(it) } ?: fail(DfuFail.NOT_CONNECTED)
         if (!usb.hasPermission(dev)) {
@@ -406,6 +441,7 @@ object FirmwareUpdate {
         if (bridge) {
             // the bridge prints ZephCore's version, not the release's: the MD5 check above proved the image
             if (tag.find != UsbFind.BRIDGE) fail(DfuFail.WRONG_VERSION, tag.version ?: "no bridge")
+            espLast = null
             foreignBoard = null
             bridgeMode = false
             _state.value = DfuStep.Done(version, null)
@@ -413,6 +449,7 @@ object FirmwareUpdate {
         }
         val v = tag.version ?: fail(DfuFail.WRONG_VERSION, "no version")
         if (v != version) fail(DfuFail.WRONG_VERSION, v)
+        espLast = null
         val paired = if (tagId == null && tag.tagId == null) null else tag.find == UsbFind.MINE
         (tag.tagId ?: tagId)?.let { id -> app.store.updateTracker(id) { it.copy(dfuStartedAt = null, dfuNotified = false) } }
         foreignBoard = null

@@ -163,7 +163,7 @@ describe('publishing a command entry by entry', () => {
     rec.positions = [{ n: 5, receivedAt: Date.now() - 60_000, mode: 'IDLE', cmdAck: false, cmdSeq: 0, quiet: false, checks: false, nextInS: 3600, hasFix: false }];
     const published = [];
     let gate = null;
-    app.pool = { publish: (_r, ev) => [(gate ?? Promise.resolve()).then(() => { published.push(ev); return 'ok'; })], subscribeMany: () => ({ close() {} }),
+    app.pool = { publish: (_r, ev) => [(gate ?? Promise.resolve()).then(() => { published.push(ev); return 'ok'; })], subscribeMap: () => ({ close() {} }),
       querySync: async () => [], listConnectionStatus: () => new Map(), close() {} };
     return { app, rec, published, hold: () => { let open; gate = new Promise((r) => { open = r; }); return () => { gate = null; open(); }; } };
   };

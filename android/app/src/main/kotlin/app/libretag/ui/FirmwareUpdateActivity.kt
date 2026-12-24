@@ -75,6 +75,12 @@ class FirmwareUpdateActivity : ScreenActivity() {
                     lp(WRAP, WRAP).margins(t = dp(12)))
             })
         }
+        FirmwareUpdate.espStopped(this)?.let { s ->
+            content.addView(card(getString(R.string.fw_boot_found), R.drawable.ic_usb) {
+                addView(text(R.style.TextAppearance_LibreTag_BodyMedium, getString(R.string.fw_boot_text), R.color.ink2), lp().margins(t = dp(6)))
+                addView(button(getString(R.string.fw_continue)) { FirmwareUpdate.resumeEsp(this@FirmwareUpdateActivity, s) }, lp(WRAP, WRAP).margins(t = dp(12)))
+            })
+        }
         if (!BundledFirmware.available || bundled == null) {
             para(getString(R.string.fw_none_bundled))
             pad(hbox { addView(button(getString(R.string.svc_fw_update), Btn.TONAL, R.drawable.ic_open) { computerGuide() }) })
@@ -151,8 +157,10 @@ class FirmwareUpdateActivity : ScreenActivity() {
         content.addView(card(getString(R.string.fw_fail_title), R.drawable.ic_alert) {
             addView(text(R.style.TextAppearance_LibreTag_BodyMedium, msg, R.color.ink2), lp().margins(t = dp(6)))
             val boot = FirmwareUpdate.bootloaderOnCable(this@FirmwareUpdateActivity)
+            val esp = FirmwareUpdate.espStopped(this@FirmwareUpdateActivity)
             addView(hbox {
-                if (boot != null) addView(button(getString(R.string.fw_continue)) { FirmwareUpdate.start(this@FirmwareUpdateActivity, fromBootloader = true) })
+                if (esp != null) addView(button(getString(R.string.fw_continue)) { FirmwareUpdate.resumeEsp(this@FirmwareUpdateActivity, esp) })
+                else if (boot != null) addView(button(getString(R.string.fw_continue)) { FirmwareUpdate.start(this@FirmwareUpdateActivity, fromBootloader = true) })
                 else addView(button(getString(R.string.fw_try_again)) { FirmwareUpdate.reset(); usbh.reconnect() })
             }, lp().margins(t = dp(12)))
         })

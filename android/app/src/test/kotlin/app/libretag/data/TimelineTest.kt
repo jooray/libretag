@@ -28,6 +28,21 @@ class TimelineTest {
         assertEquals(listOf(1L, 2L), days[1].reports.map { it.n })
     }
 
+    /** Quiet since yesterday: today has a day chip and no report, and the detail must not say "No position yet". */
+    @Test fun quietSinceBeforeMidnightShowsTheLastReport() {
+        val t = Tracker(name = "T", keyHex = "00", zones = listOf(Zone("Home", 48.70, 21.25, 100)),
+            positions = listOf(pos(at(15, 18), 1), pos(at(15, 19), 2, quiet = true)))
+        val days = Timeline.days(t, z, now = at(16, 1))
+        assertEquals(0, days[0].reports.size)
+        assertEquals(2L, Timeline.shown(t, days, 0, null).p?.n)
+        assertTrue(Timeline.shown(t, days, 0, null).latest)
+        // the day before: its own reports, the newest of them is still the tag's newest but another day is chosen
+        assertEquals(1L, Timeline.shown(t, days, 1, 0).p?.n)
+        assertEquals(false, Timeline.shown(t, days, 1, 0).latest)
+        // no report at all
+        assertEquals(null, Timeline.shown(Tracker(name = "T", keyHex = "00"), emptyList(), 0, null).p)
+    }
+
     @Test fun stillQuietNow() {
         val t = Tracker(name = "T", keyHex = "00", positions = listOf(pos(at(16, 8), 1, quiet = true)))
         val d = Timeline.days(t, z, now = at(16, 12))

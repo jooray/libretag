@@ -536,10 +536,15 @@ Floods are one kind of event. The others, from main_tracker.cpp and lt_link.c: a
 nothing (`lt_ladder_delivered`: copy 10 was on air, the answer may belong to copy 11, or a command came at
 a check slot), an answer attributed to copy 0 after the copy 10 check already ran (`ladder_answer` →
 `lt_ladder_evidence` at the level copy 0 went out at), a routed ACK (`lt_link_on_ack` clears `quiet`), a
-near ACK or an area change (`lt_ladder_reset`: a fresh climb), and a reboot (only `lvl` is saved). -/
+near ACK or an area change (`lt_ladder_reset`: a fresh climb), and a reboot (only `lvl` is saved).
+
+A flood whose copy 10 check never runs is `copy0Only`: copy 0 went out (`ladder_commit` stored the level) and
+an answer, or a command that starts the next report, closed the window first (`report_wide` returns). The
+answer is then an event of its own. A probe can so still be running at the next flood. -/
 
 inductive Ev where
   | flood (i : FloodIn)
+  | copy0Only (now : Nat)
   | delivered
   | lateEvidence (l now : Nat)
   | routedAck
@@ -553,6 +558,7 @@ def Lad.boot (l : Nat) : Lad :=
 
 def Lad.step (m : Nat) (s : Lad) : Ev → Lad
   | .flood i => (s.flood m i).2
+  | .copy0Only now => (s.levelNext m now).2
   | .delivered => s.delivered
   | .lateEvidence l now => s.evidence l now
   | .routedAck => { s with quiet := false }
@@ -565,9 +571,10 @@ def Lad.runEv (m : Nat) (s : Lad) (evs : List Ev) : Lad := evs.foldl (Lad.step m
 def Lad.copy0s (m : Nat) : Lad → List Ev → List Nat
   | _, [] => []
   | s, .flood i :: es => (s.flood m i).1.1 :: Lad.copy0s m (s.step m (.flood i)) es
+  | s, .copy0Only now :: es => (s.levelNext m now).1 :: Lad.copy0s m (s.step m (.copy0Only now)) es
   | s, e :: es => Lad.copy0s m (s.step m e) es
 
-/-- Theorem 5u: over any sequence of events (floods, answers of every kind, ACKs, area changes, reboots
+/-- Theorem 5u: over any sequence of events (floods with or without the copy 10 check, answers of every kind, ACKs, area changes, reboots
     at any saved level), from any state, no copy 0 is unscoped. -/
 theorem copy0_never_unscoped_events (m : Nat) (hm : 0 < m) :
     ∀ (evs : List Ev) (s : Lad), ∀ c ∈ Lad.copy0s m s evs, c < m := by
@@ -581,6 +588,11 @@ theorem copy0_never_unscoped_events (m : Nat) (hm : 0 < m) :
       simp only [Lad.copy0s, List.mem_cons] at hc
       rcases hc with hc | hc
       · rw [hc]; exact flood_copy0_scoped m hm s i
+      · exact ih _ c hc
+    | copy0Only now =>
+      simp only [Lad.copy0s, List.mem_cons] at hc
+      rcases hc with hc | hc
+      · rw [hc]; exact copy0_never_unscoped m hm s now
       · exact ih _ c hc
     | delivered => exact ih _ c hc
     | lateEvidence l now => exact ih _ c hc
@@ -656,6 +668,7 @@ theorem flood_ok (m : Nat) (s : Lad) (i : FloodIn) (h : s.Ok) : (s.flood m i).2.
 theorem step_ok (m : Nat) (s : Lad) (e : Ev) (h : s.Ok) : (s.step m e).Ok := by
   cases e with
   | flood i => exact flood_ok m s i h
+  | copy0Only now => exact levelNext_ok m s now h
   | delivered => exact delivered_ok s h
   | lateEvidence l now => exact evidence_ok s l now h
   | routedAck => exact ⟨h.probeProven, h.provenClean, h.bkLe, h.backZero⟩

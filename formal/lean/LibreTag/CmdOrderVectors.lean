@@ -7,7 +7,7 @@ import LibreTag.CmdOrder
 
 namespace LibreTag.CmdOrder.Vectors
 
--- version 1: 16 order, 3 sequences, 10 next_seq, 15 app, 10 superseded
+-- version 1: 16 order, 3 sequences, 10 next_seq, 15 app, 10 superseded, 3 fingerprints, 9 old_order
 
 /-! ### `order`: `cmdOrder` (new rule) and `cmdOrderOld` (firmware up to 0.11.x) -/
 
@@ -157,5 +157,32 @@ example : supersededAction 100 [101, 102, 103, 104, 105, 106, 107, 108, 109, 110
 example : supersededAction 100 [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164] 164 false = .requeue := by decide
 -- counters seen before the command was queued do not count
 example : supersededAction 100 [99, 100, 102] 102 false = .unknown := by decide
+
+/-! ### `fingerprints`: the 24 bits and the report's bytes 38, 44, 45 (the hash is not modelled) -/
+
+example : reportFp 169 45 48 = 3157417 ∧ fpSame 3157417 169 = true := by decide
+example : reportFp 145 79 170 = 11161489 ∧ fpSame 11161489 145 = true := by decide
+example : reportFp 3 62 186 = 12205571 ∧ fpSame 12205571 3 = true := by decide
+
+/-! ### `old_order`: may the tag still run an older command -/
+
+-- nothing known
+example : mayRunOlder none 0 0 = true := by decide
+-- report shows a pair with an 8-bit fp: 0.11.x
+example : mayRunOlder none 42 77 = true := by decide
+-- report shows a 24-bit fp: 0.12.0
+example : mayRunOlder none 42 2760525 = false := by decide
+-- no command yet, USB says 0.11.4
+example : mayRunOlder (some (0, 11)) 0 0 = true := by decide
+-- no command yet, USB says 0.12.0
+example : mayRunOlder (some (0, 12)) 0 0 = false := by decide
+-- no command yet, USB says 1.0
+example : mayRunOlder (some (1, 0)) 0 0 = false := by decide
+-- the report wins over a stale USB version (8-bit fp)
+example : mayRunOlder (some (0, 12)) 42 77 = true := by decide
+-- the report wins over a stale USB version (24-bit fp)
+example : mayRunOlder (some (0, 11)) 42 2760525 = false := by decide
+-- an unreadable version
+example : mayRunOlder none 0 0 = true := by decide
 
 end LibreTag.CmdOrder.Vectors

@@ -52,5 +52,19 @@ object Timeline {
         return byDay.entries.map { Day(it.key, it.value) }.sortedByDescending { it.date }.take(maxDays)
     }
 
+    /** The report the detail shows. [latest]: the tag's newest, so the rows speak of now. */
+    data class Shown(val p: Position?, val latest: Boolean, /** index among the day's reports */ val index: Int)
+
+    /**
+     * The report for the chosen day ([day] into [days]) and report ([index]; null: the day's newest). A day without a
+     * report is today inside a quiet stretch that began before midnight: the newest report still holds.
+     */
+    fun shown(t: Tracker, days: List<Day>, day: Int, index: Int?): Shown {
+        val reps = days.getOrNull(day)?.reports.orEmpty()
+        if (reps.isEmpty()) return Shown(t.last, true, 0)
+        val i = index?.coerceIn(0, reps.size - 1) ?: (reps.size - 1)
+        return Shown(reps[i], day == 0 && i == reps.size - 1 && reps[i].n == t.last?.n, i)
+    }
+
     const val GAP_MIN_MS = 2 * 3600_000L
 }

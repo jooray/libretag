@@ -117,10 +117,20 @@ describe('why a tag is late (Diagnosis.kt, the web part)', () => {
     expect(diagnose(t, ctx({ online: false }), NOW).cause).toBe('PHONE_OFFLINE');
     expect(diagnose(t, ctx({ relaysUp: 0 }), NOW)).toMatchObject({ cause: 'RELAYS_DOWN', facts: { count: 3 } });
     expect(diagnose(t, ctx({ syncing: true }), NOW).cause).toBe('JUST_BACK');
+    // while the page opens, a relay that has not connected yet is no fault; one that did not answer is
+    expect(diagnose(t, ctx({ relaysUp: 0, syncing: true }), NOW).cause).toBe('JUST_BACK');
+    expect(diagnose(t, ctx({ relaysUp: 0, syncing: true, unanswered: true }), NOW).cause).toBe('RELAYS_DOWN');
     const s = statusOf(t, NOW);
     const d = diagnose(t, ctx({ syncing: true }), NOW);
     expect(causeText(t, s, d, NOW)).toBe('Checking for missed reports…');
     expect(band(d, s, levelOf(s))).toBe(false); // a calm note explains the silence: no warning band
+  });
+  it('leaves Lost and a guard alarm on the plate while the page is offline', () => {
+    const t = late();
+    const s = statusOf(t, NOW);
+    const d = diagnose(t, ctx({ online: false }), NOW);
+    expect(causeText(t, s, d, NOW)).not.toBeNull();
+    for (const kind of ['LOST', 'ALARM']) expect(causeText(t, { ...s, kind }, d, NOW)).toBeNull();
   });
   it('finds restarts from boot reports and shows a WARN cause only once the tag is silent', () => {
     const r = [pos({ n: 1, receivedAt: NOW - 8 * HOUR }), pos({ n: 2, receivedAt: NOW - 5 * HOUR, boot: true, bootCause: 'watchdog', bootResets: 3 })];

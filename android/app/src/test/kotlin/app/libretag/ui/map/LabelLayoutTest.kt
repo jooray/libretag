@@ -59,6 +59,21 @@ class LabelLayoutTest {
         reqs.forEachIndexed { i, q -> assertEquals(LabelLayout.candidates(q, u)[0], boxes[i]) }
     }
 
+    @Test fun labelsStayInTheVisibleMapAndOffItsButtons() {
+        val room = Box(0f, 0f, 1080f, 800f)
+        val buttons = Box(500f, 660f, 1050f, 790f)
+        val left = TagLabelReq(30f, 400f, 300f, h, area = false)
+        val right = TagLabelReq(1060f, 400f, 300f, h, area = true)
+        val top = TagLabelReq(500f, 20f, 300f, h, area = false)
+        val bottom = TagLabelReq(700f, 780f, 300f, h, area = true)
+        val boxes = LabelLayout.placeTags(listOf(left, right, top, bottom), emptyList(), u, room, listOf(buttons))
+        boxes.forEach { assertTrue("$it", it.l >= room.l && it.r <= room.r && it.t >= room.t && it.b <= room.b) }
+        assertFalse(boxes[3].intersects(buttons))
+        // a tag the map was panned away from keeps its label outside
+        val away = TagLabelReq(-400f, 400f, 300f, h, area = false)
+        assertEquals(LabelLayout.candidates(away, u)[0], LabelLayout.placeTags(listOf(away), emptyList(), u, room)[0])
+    }
+
     @Test fun twoZonesWithTheSameCircleGetSeparateNames() {
         // "Domov" and "Zóna 2" around the same house
         val a = ZoneLabelReq(500f, 1000f, 80f, 120f, 16 * u)

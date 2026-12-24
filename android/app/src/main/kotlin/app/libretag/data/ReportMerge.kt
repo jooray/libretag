@@ -24,6 +24,12 @@ object ReportMerge {
     fun upgrades(t: Tracker, pos: Position): Boolean =
         !pos.approx && pos.n >= 0 && pos.n == t.lastN && existing(t.positions, pos.n)?.approx == true
 
+    /**
+     * The guard alarm goes off: a fix farther than the guard distance ([moved]: on an exact report only) that is either the
+     * newest report or the exact copy of the newest one, which so far was approximate and could not raise it.
+     */
+    fun guardFires(moved: Boolean, alerted: Boolean, isNew: Boolean, upgrade: Boolean): Boolean = moved && !alerted && (isNew || upgrade)
+
     /** [pos] with the narrower time range when both it and the copy before it are approximate */
     fun narrowed(positions: List<Position>, pos: Position): Position {
         val old = existing(positions, pos.n) ?: return pos

@@ -978,7 +978,7 @@ def test_radio_outage_down_announced_miss_note_hooks_and_back(tmp_path):
         await br.on_relay_event(ev.to_dict(), "wss://a")
         radio.radio_connected = False                 # the USB cable is pulled
         downs = []
-        for s in range(10, 130, 10):                  # the health loop, every 10 s
+        for s in range(10, 90, 10):                   # the health loop, every 10 s (up to the slot at 90 s)
             br.clock_ref["t"] = t0 + s
             await br.health.tick(br.clock_ref["t"])
             downs.append(br.health.state)
@@ -997,7 +997,7 @@ def test_radio_outage_down_announced_miss_note_hooks_and_back(tmp_path):
         await br.stop()
         return br, downs, ev
 
-    br, downs, ev = run(go())
+    br, downs, ev = asyncio.run(go())  # the hooks are real processes: real time
     assert downs[0] == "down" and br.health.state == "up"      # within 10 s of the cable, well under 2 minutes
     anns = [Event.from_dict(e) for e in br.pool.published if e["kind"] == market.ANNOUNCE_KIND]
     states = [market.parse_announcement(a, T0)["radio"][0] for a in anns]

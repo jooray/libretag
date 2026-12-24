@@ -464,7 +464,8 @@ static void test_done_ring(void)
 static void test_cmd_round(void)
 {
 	assert(V_CMD_CLAIM_WAIT_MS == LT_CMD_CLAIM_WAIT_MS && V_CMD_TAKEOVER_MS == LT_CMD_TAKEOVER_MS &&
-	       V_CMD_LATE_MAX_MS == LT_CMD_LATE_MAX_MS && V_CMD_ANSWER_WAIT_MS == LT_ANSWER_WAIT_MS);
+	       V_CMD_LATE_MAX_MS == LT_CMD_LATE_MAX_MS && V_CMD_ANSWER_WAIT_MS == LT_ANSWER_WAIT_MS &&
+	       V_CMD_HINT_WAIT_MS == LT_HINT_WAIT_MS);
 	size_t nc = sizeof(V_CMD_COUNTS) / sizeof(V_CMD_COUNTS[0]), yes = 0;
 	for (size_t i = 0; i < nc; i++) {
 		const struct vcmdcount *v = &V_CMD_COUNTS[i];
@@ -483,7 +484,7 @@ static void test_cmd_round(void)
 	for (size_t i = 0; i < ns; i++) {
 		const struct vcmdstep *v = &V_CMD_STEPS[i];
 		lt_cmd_step_t s = lt_bridge_cmd_round_step(v->stage, v->place, v->noted, v->pending, v->age_ms,
-							   v->answer_wait_ms);
+							   v->answer_wait_ms, v->hint_age_ms, v->late_entry);
 		assert(s == v->step);
 		seen |= 1u << s;
 	}
@@ -501,26 +502,90 @@ static void test_note_ring(void)
 	memcpy(p[0], named, 8);
 	uint32_t t = 4000000000u; /* near the uptime wrap */
 	lt_note_ring_add(&r, e1, y, stranger, false, false, t);
-	assert(lt_note_ring_find(&r, e1, NULL, 0, -1, t + 10) == NULL); /* a stranger's note does not count */
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, -1, t + 10) == NULL); /* a stranger's note does not count */
 	lt_note_ring_add(&r, e1, y, named, false, false, t + 20);
-	assert(lt_note_ring_find(&r, e1, p, 1, -1, t + 30) != NULL);    /* named in the entry's p */
-	assert(lt_note_ring_find(&r, e1, NULL, 0, -1, t + 30) == NULL);
+	assert(lt_note_ring_find(&r, e1, p, 1, true, -1, t + 30) != NULL);    /* named in the entry's p */
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, -1, t + 30) == NULL);
 	lt_note_ring_add(&r, e1, y, known, true, true, t + 40);
-	const lt_cmd_note_t *n = lt_note_ring_find(&r, e1, NULL, 0, -1, t + 50);
+	const lt_cmd_note_t *n = lt_note_ring_find(&r, e1, NULL, 0, true, -1, t + 50);
 	assert(n && (n->flags & LT_NOTE_F_FALLBACK) && memcmp(n->y, y, 4) == 0);
-	assert(lt_note_ring_find(&r, e1, NULL, 0, 0, t + 50) == NULL);   /* only the fallback form from a known one */
-	assert(lt_note_ring_find(&r, e1, NULL, 0, 1, t + 50) != NULL);
-	assert(lt_note_ring_find(&r, e2, NULL, 0, -1, t + 50) == NULL);
-	assert(lt_note_ring_find(&r, e1, NULL, 0, -1, t + 40 + LT_NOTE_KEEP_MS + 1) == NULL); /* too old */
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, 0, t + 50) == NULL);   /* only the fallback form from a known one */
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, 1, t + 50) != NULL);
+	assert(lt_note_ring_find(&r, e2, NULL, 0, true, -1, t + 50) == NULL);
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, -1, t + 40 + LT_NOTE_KEEP_MS + 1) == NULL); /* too old */
 	/* a full ring of live notes drops the oldest written */
 	for (uint8_t i = 0; i < LT_NOTE_RING; i++) {
 		uint8_t e[8] = {0x40, i};
 		lt_note_ring_add(&r, e, y, known, true, false, t + 100 + i);
 	}
 	uint8_t last[8] = {0x40, LT_NOTE_RING - 1};
-	assert(lt_note_ring_find(&r, last, NULL, 0, 0, t + 200) != NULL);
-	assert(lt_note_ring_find(&r, e1, NULL, 0, -1, t + 200) == NULL);
+	assert(lt_note_ring_find(&r, last, NULL, 0, true, 0, t + 200) != NULL);
+	assert(lt_note_ring_find(&r, e1, NULL, 0, true, -1, t + 200) == NULL);
+	/* a key that is only announced: a hint, not a trusted note, and only since the report was heard */
+	memset(&r, 0, sizeof(r));
+	lt_note_ring_add(&r, e1, y, known, true, false, t);
+	assert(lt_note_ring_find(&r, e1, p, 1, false, -1, t + 10) == NULL);
+	assert(lt_note_ring_find(&r, e1, p, 1, true, -1, t + 10) != NULL);
+	assert(lt_note_ring_hint(&r, e1, t + 5, t + 10) == LT_HINT_NONE); /* it came before the hearing */
+	assert(lt_note_ring_hint(&r, e1, t, t + 10) == 10);
+	lt_note_ring_add(&r, e1, y, stranger, true, false, t + 300);
+	assert(lt_note_ring_hint(&r, e1, t, t + 400) == 400);            /* the first one: more notes add no delay */
+	assert(lt_note_ring_hint(&r, e1, t + 200, t + 400) == 100);
+	assert(lt_note_ring_hint(&r, e2, t, t + 400) == LT_HINT_NONE);
+	lt_note_ring_add(&r, e2, y, stranger, false, false, t + 300);
+	assert(lt_note_ring_hint(&r, e2, t, t + 400) == LT_HINT_NONE);   /* no announcement: nothing */
+	lt_note_ring_add(&r, e2, y, named, false, false, t + 300);
+	assert(lt_note_ring_find(&r, e2, p, 1, false, -1, t + 400) != NULL); /* named by the owner: trusted */
 }
+
+/* which relays a deletion check waits for (PROTOCOL.md 4, "Cancelling") */
+static void test_eose_health(void)
+{
+	lt_eose_health_t h = {{0}};
+	assert(!lt_eose_complete(&h, 0x3, 0x1));       /* relay 1 has not answered yet */
+	assert(lt_eose_complete(&h, 0x3, 0x3));
+	assert(lt_eose_complete(&h, 0x1, 0x1));        /* relay 1 is not connected */
+	lt_eose_note(&h, 1, LT_EOSE_CLOSED);           /* it refuses queries: left out */
+	assert(lt_eose_complete(&h, 0x3, 0x1));
+	assert(!lt_eose_complete(&h, 0x2, 0x0));       /* but alone it checks nothing */
+	lt_eose_note(&h, 0, LT_EOSE_CLOSED);
+	assert(!lt_eose_complete(&h, 0x3, 0x0));
+	lt_eose_note(&h, 1, LT_EOSE_ANSWERED);         /* an EOSE brings it back */
+	assert(!lt_eose_complete(&h, 0x3, 0x1));
+	for (int i = 0; i < 2; i++) lt_eose_note(&h, 1, LT_EOSE_TIMEOUT);
+	assert(!lt_eose_complete(&h, 0x3, 0x1));
+	for (int i = 0; i < 300; i++) lt_eose_note(&h, 1, LT_EOSE_TIMEOUT); /* no wrap */
+	assert(lt_eose_complete(&h, 0x3, 0x1));
+	lt_eose_note(&h, 9, LT_EOSE_CLOSED);           /* outside the table: ignored */
+}
+
+static void test_open_flood_ring(void)
+{
+	lt_hour_ring_t r;
+	memset(&r, 0, sizeof(r));
+	for (uint32_t i = 0; i < LT_OPEN_FLOODS_PER_HOUR; i++) {
+		assert(!lt_hour_ring_full(&r, 5 + i));
+		lt_hour_ring_add(&r, 5 + i * 60);
+	}
+	assert(lt_hour_ring_full(&r, 400) && lt_hour_ring_full(&r, 3604));
+	assert(!lt_hour_ring_full(&r, 3605)); /* the first one is an hour old */
+	lt_hour_ring_add(&r, 3605);
+	assert(lt_hour_ring_full(&r, 3606) && !lt_hour_ring_full(&r, 3665));
+}
+
+static void test_relay_backoff(void)
+{
+	uint32_t b = 0;
+	/* accepts and closes at once: later each time, never at once */
+	assert(lt_relay_retry_ms(&b, true, 100, false) == 5000 && lt_relay_retry_ms(&b, true, 100, false) == 10000);
+	for (int i = 0; i < 10; i++) lt_relay_retry_ms(&b, false, 0, false);
+	assert(lt_relay_retry_ms(&b, false, 0, false) == 60000);
+	for (int i = 0; i < 10; i++) lt_relay_retry_ms(&b, false, 0, true);
+	assert(lt_relay_retry_ms(&b, false, 0, true) == 300000); /* another relay is up: rarely */
+	assert(lt_relay_retry_ms(&b, false, 0, false) == 60000);
+	assert(lt_relay_retry_ms(&b, true, 60000, true) == 2000 && b == 5000); /* it had lasted */
+}
+
 
 int main(void)
 {
@@ -534,6 +599,9 @@ int main(void)
 	test_done_ring();
 	test_cmd_round();
 	test_note_ring();
+	test_eose_health();
+	test_open_flood_ring();
+	test_relay_backoff();
 	printf("OK (bridge_test: road, dm4x, base64, plan, reverse_path, claim election, lock, deletion ring, done ring, "
 	       "cmd round)\n");
 	return 0;

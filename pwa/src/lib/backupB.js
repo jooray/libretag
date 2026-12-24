@@ -3,6 +3,7 @@
 import { b64decode } from './bytes.js';
 import { parsePlaintext } from './merge.js';
 import { BACKUP_KIND } from './backup.js';
+import { queryAll } from './sync.js';
 
 /** A NIP-44 v2 payload is base64 with a first byte of 2 (and at least 99 bytes). */
 export function looksLikeNip44(content) {
@@ -23,27 +24,41 @@ export async function ownerRelays(pool, relays, pubkey) {
   return [...new Set([...relays, ...extra])];
 }
 
+/** Does the signer decrypt what it encrypted? */
+async function decrypts(signer) {
+  try { return (await signer.nip44Decrypt(await signer.nip44Encrypt('LibreTag'))) === 'LibreTag'; } catch { return false; }
+}
+
 /**
  * Find copy B: the owner's kind 30078 events whose content is a NIP-44 v2 payload, newest first (at most
  * `max`), decrypt through the signer, take the first plaintext that is the v1 JSON with a matching "d".
- * Returns { payload, event, d } or null.
+ * Returns { payload, event, d }, or null when there is none. Throws when it can't tell: no relay answered ("no relay"),
+ * or the signer did not decrypt our own copy (`knownD`), or none at all ("not decrypted").
  */
-export async function findBackupB(pool, relays, signer, max = 10, knownId = null) {
-  const evs = await pool.querySync(relays, { kinds: [BACKUP_KIND], authors: [signer.pubkey] }, { maxWait: 8000 });
+export async function findBackupB(pool, relays, signer, max = 10, knownId = null, knownD = null) {
+  const { events: evs, answered } = await queryAll(pool, relays, { kinds: [BACKUP_KIND], authors: [signer.pubkey] }, 8000);
+  if (!answered && !evs.length) throw new Error('no relay');
   const cands = evs.filter((e) => looksLikeNip44(e.content)).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
   if (knownId && cands[0]?.id === knownId) return { unchanged: true };
   const seen = new Set();
   let tried = 0;
+  let failed = 0;
   for (const e of cands) {
     const dtag = e.tags.find((t) => t[0] === 'd')?.[1];
     if (seen.has(dtag)) continue; // an older copy of the same replaceable event
     seen.add(dtag);
     if (++tried > max) break;
     let text;
-    try { text = await signer.nip44Decrypt(e.content); } catch { continue; }
+    try { text = await signer.nip44Decrypt(e.content); } catch {
+      if (dtag === knownD) throw new Error('not decrypted');
+      failed++;
+      continue;
+    }
     const payload = parsePlaintext(text);
     if (payload && payload.d && payload.d === dtag) return { payload, event: e, d: payload.d };
   }
+  // other apps' data may be meant for another key: only a signer that decrypts nothing at all has not answered
+  if (failed && failed === Math.min(tried, max) && !(await decrypts(signer))) throw new Error('not decrypted');
   return null;
 }
 

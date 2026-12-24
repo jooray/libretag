@@ -70,7 +70,6 @@
     <string name="dg_card_battery_empty">De laatste melding (%1$s) gaf %2$s aan. Onder ongeveer 7 %% stopt de tracker met melden. Laad hem op.</string>
     <string name="dg_card_schedule_pending">Je hebt het schema veranderd naar %1$s. Tot de tracker het bevestigt, kan de volgende melding volgens beide schema\'s komen, uiterlijk %2$s.</string>
     <string name="dg_card_schedule_mismatch">De tracker meldt %1$s. De app heeft %2$s. Tot ze overeenkomen, kunnen commando\'s de tracker missen.</string>
-    <string name="dg_card_schedule_unsent">Gewijzigde instellingen moeten nog via de kabel worden geschreven. Tot dan houdt de tracker zijn oude schema.</string>
     <string name="dg_card_out_of_range">Geen repeater hoorde de laatste twee meldingen, dus de tracker is misschien buiten bereik van het mesh. Hij blijft het proberen %1$s.</string>
     <string name="dg_card_node_down">De meldingen van deze tracker kwamen via je eigen MeshCore-knooppunt, dat sinds %1$s niet verbonden is.</string>
     <string name="dg_card_maybe_with_you">De tracker zwijgt als hij je apparaten ziet, en de melding die dat zegt kan verloren zijn gegaan. Deze telefoon kan het hem via Bluetooth vragen als hij weer wakker wordt, rond %1$s.</string>

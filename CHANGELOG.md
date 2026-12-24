@@ -2,6 +2,29 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.19.0 (2026-12-24): fewer missed reports and alerts, safer keys
+
+| Part | Version |
+|---|---|
+| Android app (with the in-app bridge) | 0.19.0 (bundles tracker firmware 0.12.0, unchanged) |
+| Web app | 0.8.1 |
+| Nostr bridge app for Android | 0.8.1 |
+| Python host and bridge | 0.9.1 |
+| Tracker firmware, Heltec bridge image | unchanged; patches 0095 to 0098 are in the source, built and simulated, not yet run on hardware |
+
+A review of all parts against PROTOCOL.md, the Lean proofs and the TLA+ models. No wire change.
+
+- **Android, alerts.** A setting that still waits for the cable and a single report with an odd time no longer hold back the silent alert: only a live report of an own tag judges the phone's clock. After a missed report the wake-ups go on for 48 h, at least 15 minutes apart.
+- **Android, keys.** A new key keeps the tag's history; pairing, "New key" and unpairing survive a rotation, and the key is stored before the tag is locked. A phone removed from the known devices leaves the tag. A share link of a later epoch finds the tag it belongs to. A tag list the app cannot read is kept as `trackers.bad` and never overwritten.
+- **Android, transport.** Relays are paged one by one, a stopped Heltec update can go on, Bluetooth scans start again after Bluetooth was off.
+- **Android, screens.** "While my devices are near" crashed without a cable since 0.10.0 (the page rendered before both console helpers existed). Lost and a guard alarm keep their own plate (`Diagnosis.onPlate`; the web app's `causeText` too), the cause is on the Why card. A quiet stretch that began before midnight shows its last report (`Timeline.shown`). The place editor has a fixed footer, lies beside the map in landscape and keeps its draft over a rotation. Rows, headers and touch targets fit German at a font scale of 1.5. Labels stay in the visible part of the map, the OpenStreetMap credit is shown.
+- **Web app.** The live subscription sent an array as a filter, which relays refuse, so reports arrived only when the page asked. Two tabs merge what they store and sign out together. A cancelled command is deleted on every relay, also on one that was offline. A tag added by its key stays in the backup. Late reports of a bridge are shown. New: Czech, German, Spanish and Dutch.
+- **Bridges (Python, both Android bridges, ZephCore patch 0098).** A "command sent" note from a key the bridge knows only by announcement delays a send (8 or 12 s) and no longer ends it; only the bridge's own radio confirms it. The newest command of a key is checked again just before the radio, so a replaced one never goes out after its replacement. A refused command keeps its report open. A relay that refuses queries blocks nothing. The phone's own node sends commands without a relay. PROTOCOL.md 2.6, 4 and 4.1.
+- **Tag firmware, not released (patches 0095 to 0097).** `unpair` erases the field log, zones, known devices and the last position before the console unlocks. The log keeps the newest records when a segment is damaged. ThinkNode M3: battery divider corrected (it read about 14 % too high) and the GPS supply is really switched off.
+- **Lean proofs.** Late reports, the confirm step, mailbox slots in flight and the claim round rule for unknown bridges, with vectors checked at build time.
+
+Release notes: `docs/release-notes/app-0.19.0.md`.
+
 ## 0.18.5 (2026-12-22): the tag you tap is the tag you see on a large screen
 
 Only the Android app (0.18.5); everything else as in 0.18.4.

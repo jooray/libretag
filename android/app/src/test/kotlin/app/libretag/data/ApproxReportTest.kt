@@ -99,4 +99,33 @@ class ApproxReportTest {
         assertEquals(now - 200 * min, m.receivedAt)
         assertEquals(now - 60 * min, m.approxUntil)
     }
+
+    @Test fun lateApproximateReportDoesNotRenewTheScheduleClaim() {
+        // every 60 min, a report each 3 h: anchored on 100, then 101 comes late with only an approximate time
+        val h = 60 * min
+        val p100 = quiet(100, now).copy(quiet = false, quietReason = null, nextInS = 3 * 3600L)
+        val p101 = quiet(101, now + 5 * h, approxUntil = now + 5 * h + 10 * min).copy(nextInS = 24 * 3600L)
+        val t = Tracker(name = "T", keyHex = "00".repeat(32), intervalMin = 60, reportEvery = 3, lastN = 101, positions = listOf(p100, p101),
+            anchor = AnchorState(a = plan(p100), lastN = 100, known = true))
+        assertTrue(Status.claimsSchedule(t.copy(positions = listOf(p100), lastN = 100), now + 3 * h))
+        assertFalse(Status.claimsSchedule(t, now + 5 * h))
+        assertNull(Status.checkPlan(t, now + 5 * h))
+    }
+
+    @Test fun approximateConfirmationDoesNotSettleTheSchedule() {
+        val unknown = AnchorState(a = plan(quiet(5, now)), lastN = 5, known = false)
+        assertSame(unknown, QuietPlan.confirmed(unknown, 5, approx = true))
+        assertTrue(QuietPlan.confirmed(unknown, 5).known)
+    }
+
+    @Test fun guardAlarmOnTheExactCopy() {
+        fun fires(isNew: Boolean, upgrade: Boolean, moved: Boolean = true, alerted: Boolean = false) = ReportMerge.guardFires(moved, alerted, isNew, upgrade)
+        assertTrue(fires(isNew = true, upgrade = false))
+        // the approximate copy came first and could not raise it
+        val t = Tracker(name = "T", keyHex = "00".repeat(32), lastN = 7, positions = listOf(quiet(7, now, approxUntil = now + min)))
+        assertTrue(fires(isNew = false, upgrade = ReportMerge.upgrades(t, quiet(7, now))))
+        assertFalse(fires(isNew = false, upgrade = false))
+        assertFalse(fires(isNew = true, upgrade = true, alerted = true))
+        assertFalse(fires(isNew = true, upgrade = true, moved = false))
+    }
 }

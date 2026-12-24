@@ -70,7 +70,6 @@
     <string name="dg_card_battery_empty">The last report (%1$s) said %2$s. Below about 7 %% the tag stops reporting. Charge it.</string>
     <string name="dg_card_schedule_pending">You changed the schedule to %1$s. Until the tag confirms it, the next report can come on either schedule, by %2$s at the latest.</string>
     <string name="dg_card_schedule_mismatch">The tag reports %1$s. The app has %2$s. Commands may miss the tag until both agree.</string>
-    <string name="dg_card_schedule_unsent">Settings you changed still have to be written over the cable. Until then the tag keeps its old schedule.</string>
     <string name="dg_card_out_of_range">The last two reports heard no repeater, so the tag may be out of mesh range. It keeps trying %1$s.</string>
     <string name="dg_card_node_down">This tag\'s reports came through your own MeshCore node, and it hasn\'t been connected since %1$s.</string>
     <string name="dg_card_maybe_with_you">The tag goes quiet when it sees your devices, and the report that says so may have been lost. This phone can ask it over Bluetooth at its next wake-up, around %1$s.</string>

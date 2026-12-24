@@ -80,7 +80,6 @@
     <string name="dg_card_battery_empty">Posledné hlásenie (%1$s) uvádzalo %2$s. Pod približne 7 %% lokátor prestane hlásiť. Nabi ho.</string>
     <string name="dg_card_schedule_pending">Zmenil si plán na %1$s. Kým ho lokátor nepotvrdí, ďalšie hlásenie môže prísť podľa ktoréhokoľvek plánu, najneskôr %2$s.</string>
     <string name="dg_card_schedule_mismatch">Lokátor hlási %1$s. Aplikácia má %2$s. Kým sa nezhodnú, príkazy môžu lokátor minúť.</string>
-    <string name="dg_card_schedule_unsent">Zmenené nastavenia treba ešte zapísať cez kábel. Dovtedy má lokátor starý plán.</string>
     <string name="dg_card_out_of_range">Posledné dve hlásenia nezachytil žiadny repeater, lokátor môže byť mimo dosahu mesh. Skúša to ďalej %1$s.</string>
     <string name="dg_card_node_down">Hlásenia tohto lokátora chodili cez tvoj uzol MeshCore, ktorý nie je pripojený od %1$s.</string>
     <string name="dg_card_maybe_with_you">Lokátor mlčí, keď vidí tvoje zariadenia, a hlásenie, ktoré to oznamovalo, sa mohlo stratiť. Telefón sa ho môže spýtať cez Bluetooth pri ďalšom prebudení, okolo %1$s.</string>

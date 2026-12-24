@@ -312,7 +312,7 @@ export function statusText(tag, s, now = Date.now(), compact = false) {
     }
     case 'WAITING': return t('st.waiting');
     default: {
-      if (compact) return heardRow(s.heardAt, now);
+      if (compact) return heardRow(s.heardAt, now, s.approx);
       if (s.missed) return t('st.missed', { n: s.missed, t: '~' + clock(s.nextAt, now) });
       const heard = agoAt(s.heardAt, now, s.approx);
       // an approximate report: only the latest time of the next one, in the detail
@@ -323,6 +323,7 @@ export function statusText(tag, s, now = Date.now(), compact = false) {
 }
 
 export function statusSub(tag, s, now = Date.now(), d = null) {
+  const about = s.approx ? '~' : '';
   const heard = s.heardAt ? agoAt(s.heardAt, now, s.approx) : '';
   const heardNext = s.nextAt && !s.approx ? t('sub.heard_next', { heard, t: clock(s.nextAt, now) }) : t('sub.heard', { heard });
   const calmExplained = !!d && d.level !== 'WARN';
@@ -331,11 +332,11 @@ export function statusSub(tag, s, now = Date.now(), d = null) {
       if (calmExplained) return tag.share ? sharedLabel(tag) : '';
       const iv = Math.max(60, s.intervalS ?? 3600);
       const missed = Math.floor(s.silentForMs / 1000 / iv);
-      if (s.battery != null && s.battery <= CRITICAL_BATTERY_PCT) return t('sub.silent_battery', { t: at(s.heardAt ?? now, now), n: s.battery });
-      return t('sub.silent', { t: at(s.heardAt ?? now, now), missed: t('sub.missed', { n: missed }) });
+      if (s.battery != null && s.battery <= CRITICAL_BATTERY_PCT) return t('sub.silent_battery', { t: about + at(s.heardAt ?? now, now), n: s.battery });
+      return t('sub.silent', { t: about + at(s.heardAt ?? now, now), missed: t('sub.missed', { n: missed }) });
     }
     case 'QUIET': {
-      const since = (s.approx ? '~' : '') + at(s.heardAt ?? now, now);
+      const since = about + at(s.heardAt ?? now, now);
       const checks = s.checkEveryS != null;
       if (s.quietWhere === 'parked') return t('sub.quiet_parked', { t: since });
       if (s.quietWhere === 'owner') return t(checks ? 'sub.quiet_owner_checks' : 'sub.quiet_owner', { t: since });

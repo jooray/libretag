@@ -22,7 +22,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -73,6 +75,7 @@ class BridgeRuntime(
     @Volatile private var watchdog = Watchdog(startedAt = System.currentTimeMillis())
     private val alarmCheck = Channel<Unit>(Channel.CONFLATED)
     private val subIds = mutableSetOf<String>()
+    private var outboxJob: kotlinx.coroutines.Job? = null
 
     init {
         FieldLog.init(fieldLogBase)
@@ -91,6 +94,9 @@ class BridgeRuntime(
         val pub = object : Publisher {
             // own entries only (the switch off): nothing leaves for the relays, and nothing is waited for
             override suspend fun publish(event: JsonObject) = if (forOthers) relays.publish(event) else true
+            override suspend fun publishOneTry(event: JsonObject) = if (forOthers) relays.publish(event, retry = false) else true
+            override suspend fun awaitConnected(timeoutMs: Long) =
+                !forOthers || withTimeoutOrNull(timeoutMs) { relays.connected.first { it.first > 0 } } != null
             override fun subscribe(subId: String, filters: List<JsonObject>) { if (forOthers) relays.subscribe(subId, filters) }
             override val publishUrls get() = if (forOthers) relays.publishUrls else emptyList()
             override suspend fun query(filters: List<JsonObject>) = if (forOthers) relays.query(filters) else emptyList()
@@ -213,7 +219,11 @@ class BridgeRuntime(
      * status.json in app storage, same keys as the host bridge).
      */
     private suspend fun minuteTick() {
-        bridge.retryOutbox()
+        // in its own job: relays that do not answer must not hold up the watchdog and the rest of the tick
+        if (outboxJob?.isActive != true) {
+            outboxJob = scope.launch { runCatching { bridge.retryOutbox() }.onFailure { Log.w(TAG, "outbox", it) } }
+        }
+        if (forOthers) bridge.retryDeletionLoad()
         bridge.radioTick()
         bridge.clockTick()
         bridge.announceIfDue()

@@ -275,7 +275,10 @@ class Lt2BridgeTest {
         assertEquals("equal created_at: seen first", "b",
             Mailbox().apply { add(cmd("b", listOf("00000003"), 200, 5), 200); add(cmd("c", listOf("00000003"), 300, 5), 300) }
                 .match("00000003", 301, 1000, setOf("")).first().id)
-        mb.take(mb.match("00000003", 301, 1000, setOf("")).firstOrNull()!!, 1000)
+        val c = mb.match("00000003", 301, 1000, setOf("")).firstOrNull()!!
+        mb.take(c)
+        assertNull("one delivery at a time", mb.match("00000003", 2000, 2000, setOf("")).firstOrNull())
+        mb.markSent(c, 1500)
         assertNull("one downlink per x", mb.match("00000003", 2000, 2000, setOf("")).firstOrNull())
         assertFalse("tag already handled", mb.add(cmd("d", listOf("00000003"), 2100), 2100))
         assertEquals(0, mb.size)
@@ -321,7 +324,7 @@ class Lt2BridgeTest {
         b.onRelayEvent(Lt2.claimEvent(y, 0, now / 1000, testKey(88)).toJson(), "wss://a")
         advanceUntilIdle()
         assertEquals(0, m.sent.size)
-        assertEquals(0, b.mailbox.size) // handled: lost, not retried
+        assertEquals(1, b.mailbox.size) // no "command sent" note: it waits for the next copy of the report
     }
 
     /** Runner-up of a command round against peer 88 (hops 0): with [note] the winner's "command sent" note comes. */

@@ -81,14 +81,18 @@ class Sheet(val ctx: Context, title: String, sub: String? = null) {
 
 /** A list row (icon, text with a small second line, optional end view). */
 fun Context.listItem(icon: Int?, title: CharSequence, sub: CharSequence? = null, end: View? = null, onClick: (() -> Unit)? = null): LinearLayout = hbox {
+    // beside a wide button (a long word, large text) the column gets so narrow that words break: it goes under the text
+    val under = end is com.google.android.material.button.MaterialButton && !end.text.isNullOrEmpty() &&
+        end.apply { measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED) }.measuredWidth > resources.displayMetrics.widthPixels * 0.28f
     minimumHeight = dp(56)
     setPadding(0, dp(8), 0, dp(8))
     icon?.let { addView(this@listItem.icon(it, R.color.ink2), LinearLayout.LayoutParams(dp(24), dp(24)).margins(r = dp(16))) }
     addView(vbox {
         addView(text(R.style.TextAppearance_LibreTag_BodyLarge, title))
         sub?.let { addView(text(R.style.TextAppearance_LibreTag_BodySmall, it)) }
+        if (under) addView(end, lp(WRAP, WRAP))
     }, LinearLayout.LayoutParams(0, WRAP, 1f))
-    end?.let { addView(it, lp(WRAP, WRAP).margins(l = dp(12))) }
+    if (!under) end?.let { addView(it, lp(WRAP, WRAP).margins(l = dp(12))) }
     if (onClick != null) {
         isClickable = true; isFocusable = true
         val tv = android.util.TypedValue()
@@ -250,7 +254,7 @@ object TagSheets {
         val p = t.last
         val rows = mutableListOf<Pair<String, String>>()
         if (p != null) {
-            rows += a.getString(R.string.diag_last) to "n ${p.n} · ${Format.at(a, p.receivedAt)}"
+            rows += a.getString(R.string.diag_last) to (if (p.n >= 0) "n ${p.n} · " else "") + Format.at(a, p.receivedAt)
             rows += a.getString(R.string.route) to TagText.route(a, p)
             if (p.via == "mesh") rows += "SNR" to String.format(java.util.Locale.ROOT, "%+.1f dB", p.snrDb)
             p.hops?.let { rows += a.getString(R.string.diag_hops) to it.toString() }
@@ -272,7 +276,7 @@ object TagSheets {
                 (it.settled?.let { st -> " · $st" } ?: "") + " · ${Format.at(a, it.at)}" }
             p.bleDevices?.let { rows += a.getString(R.string.diag_ble) to "$it · ${p.bleStable ?: 0} stable" }
             p.wifi?.let { rows += "Wi-Fi" to "${it.apCount} APs" }
-            rows += a.getString(R.string.diag_epoch) to LibreTag.epoch(p.n).toString()
+            if (p.n >= 0) rows += a.getString(R.string.diag_epoch) to LibreTag.epoch(p.n).toString()
         }
         rows += a.getString(R.string.diag_stored) to t.positions.size.toString()
         rows += a.getString(R.string.diag_interval) to Format.every(a, t.reportPeriodMin * 60) +
@@ -281,7 +285,7 @@ object TagSheets {
             if (ConsoleParsers.isOlder(fw, BuildConfig.FIRMWARE_LATEST))
                 a.getString(R.string.fw_available_short, fw, BuildConfig.FIRMWARE_LATEST) else fw
         } ?: a.getString(R.string.diag_unknown_usb))
-        t.board?.let { rows += a.getString(R.string.diag_hardware) to it }
+        t.board?.let { rows += a.getString(R.string.diag_hardware) to a.boardName(it) }
         app.trackerNpub(t)?.let { rows += a.getString(R.string.menu_nostr_contact) to it }
         val grid = android.widget.GridLayout(a).apply { columnCount = 2 }
         for ((k, v) in rows) {
@@ -359,7 +363,7 @@ object TagSheets {
         if (t.shares.isNotEmpty()) {
             s.label(a.getString(R.string.share_with))
             for (r in t.shares) s.body.addView(a.listItem(R.drawable.ic_person, r.who,
-                a.getString(levelName(r.level())) + " · " + a.getString(R.string.share_since, Format.date(r.since)),
+                a.getString(levelName(r.level())) + " · " + a.getString(R.string.share_since, Format.date(a, r.since)),
                 a.button(a.getString(R.string.share_stop), Btn.TEXT) {
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(a)
                         .setTitle(a.getString(R.string.share_stop_title, r.who))

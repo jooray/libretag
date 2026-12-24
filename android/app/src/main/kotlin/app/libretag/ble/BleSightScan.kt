@@ -2,6 +2,7 @@ package app.libretag.ble
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanFilter
@@ -10,7 +11,9 @@ import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import androidx.core.content.ContextCompat
 import app.libretag.DiagLog
 import app.libretag.LibreTagApp
 import app.libretag.proto.BleConsole
@@ -62,6 +65,27 @@ object BleSightScan {
         DiagLog.i(TAG, "background scan off")
     }
 
+    /** The stack dropped the scan (Bluetooth went off, or it reported an error): the next [update] starts it again. */
+    fun lost() { running = false }
+
+    /**
+     * Bluetooth going off ends every scan and advertising set without telling their owner. Off and on again between two
+     * looks at the adapter would leave them marked as running, so both moments are taken from the system.
+     */
+    fun watchAdapter(app: LibreTagApp) {
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                    BluetoothAdapter.STATE_OFF -> { lost(); app.ble.stop() }
+                    BluetoothAdapter.STATE_ON -> { update(app); app.ble.start(app) }
+                    else -> return
+                }
+                app.bleBeacon.poke()
+                app.bleWake.poke()
+            }
+        }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
     /** Android 12+ (the scan permission without location). */
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 31
 }
@@ -70,7 +94,7 @@ object BleSightScan {
 class BleSightReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val err = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, 0)
-        if (err != 0) { DiagLog.w("BleSight", "scan error $err"); return }
+        if (err != 0) { DiagLog.w("BleSight", "scan error $err"); BleSightScan.lost(); return }
         val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33)
             intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java) ?: emptyList()
         else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT) ?: emptyList()

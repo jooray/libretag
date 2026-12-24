@@ -70,7 +70,6 @@
     <string name="dg_card_battery_empty">Die letzte Meldung (%1$s) zeigte %2$s. Unter etwa 7 %% hört der Tracker auf zu melden. Lade ihn auf.</string>
     <string name="dg_card_schedule_pending">Du hast den Takt auf %1$s geändert. Bis der Tracker ihn bestätigt, kann die nächste Meldung nach dem alten oder dem neuen Takt kommen, spätestens %2$s.</string>
     <string name="dg_card_schedule_mismatch">Der Tracker meldet %1$s. Die App hat %2$s. Solange beide nicht übereinstimmen, können Befehle den Tracker verfehlen.</string>
-    <string name="dg_card_schedule_unsent">Geänderte Einstellungen müssen noch per Kabel geschrieben werden. Bis dahin behält der Tracker seinen alten Takt.</string>
     <string name="dg_card_out_of_range">Die letzten zwei Meldungen hat kein Repeater gehört, der Tracker ist vielleicht außerhalb der Mesh-Reichweite. Er versucht es weiter %1$s.</string>
     <string name="dg_card_node_down">Die Meldungen dieses Trackers kamen über deinen eigenen MeshCore-Knoten, der seit %1$s nicht verbunden ist.</string>
     <string name="dg_card_maybe_with_you">Der Tracker schweigt, wenn er deine Geräte sieht, und die Meldung, die das mitteilt, kann verloren gegangen sein. Dieses Handy kann ihn bei seinem nächsten Aufwachen per Bluetooth fragen, gegen %1$s.</string>

@@ -70,6 +70,11 @@ def targeting(tags) -> Targeting | None:
     return Targeting(route, list(dict.fromkeys(ps))[:MAX_P], rs[0] if rs else None)
 
 
+# A "command sent" note of a key that is only announced: how long the tag's answer or the owner's deletion may take
+# (the answer leaves the tag within 2 s, PROTOCOL.md 3.5; the same time as answer_wait_s in 4.3).
+HINT_WAIT_S = 8.0
+
+
 def claim_proof(p: bytes, pubkey_hex: str) -> str:
     """Hearing proof on an untimed claim: only a bridge that heard report P can make it before P is on the relays."""
     return hashlib.sha256(p + bytes.fromhex(pubkey_hex)).hexdigest()
@@ -88,22 +93,37 @@ def cmd_claim_counts(peer: bool, announced: bool, named: bool, timed: bool, proo
 
 
 def cmd_round_step(stage: str, place: int, noted: bool, pending: bool, age_s: float,
-                   late_max_s: float = 40.0, answer_wait_s: float = 0.0, takeover_s: float = 4.0) -> str:
+                   late_max_s: float = 40.0, answer_wait_s: float = 0.0, takeover_s: float = 4.0,
+                   hint_age_s: float | None = None, late_entry: bool = False,
+                   hint_wait_s: float = HINT_WAIT_S) -> str:
     """The command claim round (PROTOCOL.md 4.1), one decision per stage; lt_bridge_cmd_round_step in C.
-    stage "round" (after claim_wait_s): send (won), takeover (the runner-up waits cmd_takeover_s) or lost.
-    stage "takeover": noted (a counting "command sent" note for the entry came, at any time), gone (the entry was
-    deleted), wait, late (the report is older than late_max_s) or send. age_s counts from the hearing of the
+    stage "round" (after claim_wait_s): noted, send (won), wait (won, but a hint came), takeover (the runner-up
+    waits cmd_takeover_s) or lost.
+    stage "takeover": noted (a "command sent" note of a trusted key, a peer or a key the entry names in p, came
+    at any time), gone (the entry was deleted, or the tag answered), wait, lost, late (the report is older than
+    late_max_s) or send. hint_age_s: the age of the first note of a key that is only announced, since the report
+    was heard (None: no such note). It proves nothing, so it delays the send by hint_wait_s instead of ending it.
+    The runner-up waits takeover_s longer: after one note both wait, and it must see the winner's send.
+    late_entry: the entry came after its report. The tag may then have an ACK without MORE and stop listening
+    before hint_wait_s is over, so a late entry has no delayed send: the winner sends at once, the runner-up not
+    at all. age_s counts from the hearing of the
     report. answer_wait_s > 0: this bridge knows a send of the entry's group for another report, so the winner
     may be in its answer wait (PROTOCOL.md 4.3) and sends only answer_wait_s after the hearing; the runner-up
     gives its note takeover_s after that ("wait" until age_s reaches answer_wait_s + takeover_s, then ask again
     with answer_wait_s 0)."""
-    if stage == "round":
-        return "send" if place == 0 else "takeover" if place == 1 else "lost"
     if noted:
         return "noted"
+    if stage == "round":
+        if place == 0:
+            return "wait" if hint_age_s is not None and not late_entry else "send"
+        return "takeover" if place == 1 else "lost"
     if not pending:
         return "gone"
+    if hint_age_s is not None and late_entry:
+        return "lost"
     if answer_wait_s > 0 and age_s < answer_wait_s + takeover_s:
+        return "wait"
+    if hint_age_s is not None and hint_age_s < hint_wait_s + (takeover_s if place else 0.0):
         return "wait"
     return "send" if age_s <= late_max_s else "late"
 
@@ -294,7 +314,7 @@ def vectors() -> dict:
                        "proof": proof, "p": p_arg.hex() if p_arg is not None else None, "pubkey": other,
                        "counts": cmd_claim_counts(peer, ann, named, timed, proof, p_arg, other)})
     steps = []
-    for stage, place, noted, pending, age, aw, note in [
+    for stage, place, noted, pending, age, aw, note, *hint in [
         ("round", 0, False, True, 2, 0, None), ("round", 0, True, True, 2, 0, None),
         ("round", 1, False, True, 2, 0, None), ("round", 2, False, True, 2, 0, None),
         ("round", 3, False, True, 2, 0, None),
@@ -306,20 +326,44 @@ def vectors() -> dict:
         ("takeover", 1, False, True, 12, 8, "answer wait and takeover over, no note"),
         ("takeover", 1, True, True, 9, 8, "the winner's note after its answer wait"),
         ("takeover", 1, False, False, 6, 8, "deleted during the answer wait (the tag answered)"),
+        ("round", 1, True, True, 2, 0, "a trusted note during the own round, runner-up"),
+        ("round", 0, False, True, 2, 0, "won, but an announced key says it sent: wait for the answer", 1, False),
+        ("round", 1, False, True, 2, 0, "the runner-up looks at the hint after its takeover wait", 1, False),
+        ("round", 2, False, True, 2, 0, "third place never sends", 1, False),
+        ("round", 0, False, True, 2, 0, "a late entry: the winner sends at once", 1, True),
+        ("takeover", 0, False, True, 9.5, 0, "the winner, 7.999 s after the hint", 7.999, False),
+        ("takeover", 0, False, True, 9.5, 0, "the winner, 8 s after the hint, no answer", 8, False),
+        ("takeover", 1, False, True, 6, 0, "the runner-up, 4 s after the hint", 4, False),
+        ("takeover", 1, False, True, 13.5, 0, "the runner-up, 11.999 s after the hint", 11.999, False),
+        ("takeover", 1, False, True, 13.5, 0, "the runner-up, 12 s after the hint, no answer", 12, False),
+        ("takeover", 1, False, False, 10, 0, "answered or deleted after the hint", 8, False),
+        ("takeover", 1, True, True, 10, 0, "a trusted note after the hint", 8, False),
+        ("takeover", 1, False, True, 6, 0, "a late entry: no delayed send", 4, True),
+        ("takeover", 1, False, True, 40.5, 0, "the hint came too late in the window", 12, False),
+        ("takeover", 1, False, True, 11.9, 8, "hint nearly over, still inside answer wait + takeover", 11.5, False),
+        ("takeover", 1, False, True, 12, 8, "answer wait over, the hint is newer", 4, False),
     ]:
+        hint_age, late_entry = hint or (None, False)
         c = {"stage": stage, "place": place, "noted": noted, "pending": pending, "age_ms": int(round(age * 1000)),
-             "answer_wait_ms": aw * 1000, "step": cmd_round_step(stage, place, noted, pending, age, 40.0, aw, 4.0)}
+             "answer_wait_ms": aw * 1000,
+             "hint_age_ms": None if hint_age is None else int(round(hint_age * 1000)), "late_entry": late_entry,
+             "step": cmd_round_step(stage, place, noted, pending, age, 40.0, aw, 4.0, hint_age, late_entry)}
         steps.append({"note": note, **c} if note else c)
     out["cmd_round"] = {
         "note": "PROTOCOL.md 4.1 command claim round: claim_wait 1.5 s, cmd_takeover 4 s, late_max 40 s. counts: "
                 "whether a rival command claim counts (p null: this bridge has no P for y). steps: the decision "
                 "after the round (place among the counted claims) and after the runner-up's takeover wait. "
-                "noted: a counting \"command sent\" note names the entry, whenever it came (also before the round, "
-                "or before the entry reached this bridge). answer_wait_ms: 8000 when this bridge knows a send of "
+                "noted: a \"command sent\" note of a trusted key (a peer, or a key the entry names in p) names the "
+                "entry, whenever it came (also before the round, or before the entry reached this bridge). "
+                "hint_age_ms: the age of the first such note of a key that is only announced, since this bridge heard "
+                "the report (null: none); it delays the winner's send by hint_wait_ms, the runner-up's by "
+                "takeover_ms more. late_entry: the entry came after its report. pending: not deleted, and no answer of "
+                "the tag seen. answer_wait_ms: 8000 when this bridge knows a send of "
                 "the entry's group for another report, so the winner may be in its answer wait (PROTOCOL.md 4.3); "
                 "the runner-up then waits until the report is answer_wait_ms + takeover_ms old and asks again "
                 "with answer_wait_ms 0. age_ms counts from the hearing of the report.",
         "claim_wait_ms": 1500, "takeover_ms": 4000, "late_max_ms": 40000, "answer_wait_ms": 8000,
+        "hint_wait_ms": int(HINT_WAIT_S * 1000),
         "counts": counts, "steps": steps,
     }
 

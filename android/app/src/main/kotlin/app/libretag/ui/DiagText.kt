@@ -39,7 +39,7 @@ object DiagText {
 
     /** Status icon for a row and the detail plate: respects a shown CALM or NOTE diagnosis. */
     fun icon(s: TagStatus, d: Diagnosis.Result?): Int? {
-        val shown = d != null && Diagnosis.shown(d, s)
+        val shown = d != null && Diagnosis.onPlate(d, s)
         return when {
             shown && d!!.level == Diagnosis.Level.NOTE -> R.drawable.ic_info
             shown && d!!.level == Diagnosis.Level.CALM -> null
@@ -72,8 +72,7 @@ object DiagText {
             Cause.BATTERY_EMPTY -> f.count?.let { ctx.getString(R.string.dg_row_battery_empty, Format.pct(it), at(ctx, f.at, now)) }
                 ?: ctx.getString(R.string.dg_row_battery_empty_unknown)
             Cause.SCHEDULE_PENDING -> ctx.getString(R.string.dg_row_schedule_pending, Format.clock(ctx, f.deadline ?: now, now))
-            Cause.SCHEDULE_MISMATCH -> if (f.periodS == null) ctx.getString(R.string.dg_row_schedule_unsent)
-                else ctx.getString(R.string.dg_row_schedule_mismatch, Format.every(ctx, f.periodS), Format.every(ctx, f.period2S ?: t.reportPeriodMin * 60))
+            Cause.SCHEDULE_MISMATCH -> ctx.getString(R.string.dg_row_schedule_mismatch, Format.every(ctx, f.periodS ?: 3600), Format.every(ctx, f.period2S ?: t.reportPeriodMin * 60))
             Cause.OUT_OF_RANGE -> ctx.getString(R.string.dg_row_out_of_range, silent(ctx, t, s, now))
             Cause.NODE_DOWN -> f.deadline?.let { ctx.getString(R.string.dg_row_node_off, Format.clock(ctx, it, now)) }
                 ?: ctx.getString(R.string.dg_row_node_down, heard)
@@ -115,8 +114,7 @@ object DiagText {
             Cause.BATTERY_EMPTY -> ctx.getString(R.string.dg_card_battery_empty, at(ctx, f.at, now), f.count?.let { Format.pct(it) } ?: "?")
             Cause.SCHEDULE_PENDING -> ctx.getString(R.string.dg_card_schedule_pending, Format.every(ctx, f.periodS ?: 3600),
                 Format.clock(ctx, f.deadline ?: now, now))
-            Cause.SCHEDULE_MISMATCH -> if (f.periodS == null) ctx.getString(R.string.dg_card_schedule_unsent)
-                else ctx.getString(R.string.dg_card_schedule_mismatch, Format.every(ctx, f.periodS), Format.every(ctx, f.period2S ?: t.reportPeriodMin * 60))
+            Cause.SCHEDULE_MISMATCH -> ctx.getString(R.string.dg_card_schedule_mismatch, Format.every(ctx, f.periodS ?: 3600), Format.every(ctx, f.period2S ?: t.reportPeriodMin * 60))
             Cause.OUT_OF_RANGE -> ctx.getString(R.string.dg_card_out_of_range, Format.every(ctx, f.periodS ?: t.reportPeriodMin * 60))
             Cause.NODE_DOWN -> f.deadline?.let { ctx.getString(R.string.dg_card_node_off, t.name, Format.clock(ctx, it, now)) }
                 ?: ctx.getString(R.string.dg_card_node_down, at(ctx, f.at, now))
@@ -208,7 +206,8 @@ object DiagText {
                 (if ((f.count ?: 0) == 0) ctx.getString(R.string.dg_val_none_known)
                 else ctx.resources.getQuantityString(R.plurals.dg_val_restarts, f.count!!, f.count, at(ctx, f.at, now)))
             Diagnosis.Check.SCHEDULE -> ctx.getString(R.string.dg_chk_schedule) to
-                ctx.getString(R.string.dg_val_schedule, Format.every(ctx, f.periodS ?: 3600), Format.every(ctx, f.period2S ?: 3600))
+                ctx.getString(R.string.dg_val_schedule, Format.every(ctx, f.periodS ?: 3600), Format.every(ctx, f.period2S ?: 3600)) +
+                (if (f.word == Diagnosis.SETTINGS_UNSENT) " · " + ctx.getString(R.string.dg_row_schedule_unsent) else "")
             Diagnosis.Check.FIRMWARE -> ctx.getString(R.string.dg_chk_firmware) to when {
                 f.version == null -> unknown
                 r.state == Diagnosis.CheckState.WARN -> ctx.getString(R.string.dg_val_firmware_old, f.version)
@@ -225,7 +224,7 @@ object DiagText {
 
     /** The status sentence a row and the plate show: the cause when it is shown, else the status as before. */
     fun status(ctx: Context, t: Tracker, s: TagStatus, d: Diagnosis.Result?, now: Long = System.currentTimeMillis(), compact: Boolean = true): String =
-        if (d != null && Diagnosis.shown(d, s) && d.cause != Cause.UNKNOWN) row(ctx, t, s, d, now) else TagText.status(ctx, t, s, now, compact)
+        if (d != null && Diagnosis.onPlate(d, s) && d.cause != Cause.UNKNOWN) row(ctx, t, s, d, now) else TagText.status(ctx, t, s, now, compact)
 
     /** the report interval a SILENT row falls back to */
     fun expected(t: Tracker, s: TagStatus) = s.intervalS ?: (t.reportPeriodMin * 60).coerceAtLeast(Status.TRACK_INTERVAL_S)

@@ -97,6 +97,8 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
     private var t: Tracker? = null
     private var dayList: List<Timeline.Day> = emptyList()
     private var bindingSlider = false
+    private var stationsKey: List<Any?>? = null
+    private var commandsKey: List<Any?>? = null
     var onScrollChange: ((Int) -> Unit)? = null
 
     init {
@@ -176,7 +178,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         bigSub.text = sub ?: ""
         bigSub.visibility = if (sub == null) GONE else VISIBLE
         bigSub.setTextColor(ctx.col(if (lvl == TagStatus.Level.NONE) R.color.ink2 else fg))
-        bigSub.setPaddingRelative(if (lvl != TagStatus.Level.NONE && ic != null) dp(34) else 0, 0, 0, 0)
+        bigSub.setPaddingRelative(if (ic != null) dp(34) else 0, 0, 0, 0)
         (bigText.parent.parent as View).contentDescription = bigText.text.toString() + (sub?.let { ". $it" } ?: "")
         guardActs.visibility = if (s.kind == StatusKind.ALARM) VISIBLE else GONE
         if (s.kind == StatusKind.ALARM) {
@@ -200,12 +202,8 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
 
     private fun selected(tag: Tracker): Triple<Position?, Boolean, Int> {
         val sel = host.selOf(tag.id)
-        val day = dayList.getOrNull(sel.day) ?: return Triple(tag.last, true, 0)
-        val reps = day.reports
-        val i = sel.index?.coerceIn(0, maxOf(0, reps.size - 1)) ?: (reps.size - 1)
-        val p = reps.getOrNull(i)
-        val latest = sel.day == 0 && (sel.index == null || i == reps.size - 1) && p?.n == tag.last?.n
-        return Triple(p, latest, i)
+        val s = Timeline.shown(tag, dayList, sel.day, sel.index)
+        return Triple(s.p, s.latest, s.index)
     }
 
     private fun bindRows(tag: Tracker, s: TagStatus, d: app.libretag.data.Diagnosis.Result?, now: Long) {
@@ -238,7 +236,8 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 ctx.copyText("coordinates", Format.coord(target.first, target.second))
                 it.snack(ctx.getString(R.string.coordinates_copied))
             }.small())
-        } else if (p != null && p.est?.state == "nodb") {
+        }
+        if (p != null && p.est?.state == "nodb") {
             acts.addView(ctx.button(ctx.getString(R.string.banner_action_map), Btn.OUTLINED, R.drawable.ic_download) { host.openRepeaterMap() }.small())
         }
         // the lookup does not need a position to exist: a Wi-Fi-only tag has none until it runs
@@ -253,8 +252,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
             if (tag.guarding) acts.addView(ctx.button(ctx.getString(R.string.guard_stop), Btn.OUTLINED, R.drawable.ic_lock) { host.guard(tag, false) }.small())
             else if (p?.hasFix == true) acts.addView(ctx.button(ctx.getString(R.string.guard_here), Btn.OUTLINED, R.drawable.ic_lock) { host.guard(tag, true) }.small())
         }
-        if (acts.childCount > 0) where.addView(acts, lp().margins(t = dp(10)))
-        rows.addView(row(ctx.getString(R.string.where), where))
+        rows.addView(row(ctx.getString(R.string.where), where, acts.takeIf { it.childCount > 0 }))
         // When
         val whenBox = ctx.vbox()
         if (p == null) {
@@ -272,7 +270,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 ctx.getString(R.string.when_report_before, Format.duration(ctx, last.receivedAt - p.receivedAt))
             else ctx.getString(R.string.when_report_earlier)
             // the report number is for the curious: small, after the times
-            val sub = ctx.getString(R.string.stn_sub, p.n.toInt(), rel)
+            val sub = if (p.n >= 0) ctx.getString(R.string.stn_sub, p.n.toInt(), rel) else rel
             whenBox.addView(ctx.text(R.style.TextAppearance_LibreTag_BodySmall, sub))
         }
         rows.addView(row(ctx.getString(R.string.`when`), whenBox))
@@ -345,7 +343,9 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 ctx.getString(R.string.where_area_sub, Format.coord(e.lat, e.lon), Format.distance(ctx, e.r95))
             e?.state == "ambiguous" -> ctx.getString(R.string.where_no_gps) to (lastGps?.let {
                 ctx.getString(R.string.where_ambiguous_sub) + " " + it } ?: ctx.getString(R.string.where_ambiguous_sub))
-            e?.state == "nodb" -> ctx.getString(R.string.where_no_gps) to ctx.getString(R.string.where_need_map_sub)
+            // the last fix too: the buttons below open and copy it
+            e?.state == "nodb" -> ctx.getString(R.string.where_no_gps) to (lastGps?.let {
+                ctx.getString(R.string.where_need_map_sub) + " " + it } ?: ctx.getString(R.string.where_need_map_sub))
             e == null && p.neighbours.isNotEmpty() -> ctx.getString(R.string.where_no_gps) to ctx.getString(R.string.where_estimating_sub)
             p.nbTotal == 0 && lastGps == null -> ctx.getString(R.string.where_no_gps) to ctx.getString(R.string.pos_no_repeater)
             else -> ctx.getString(R.string.where_no_gps) to (lastGps ?: ctx.getString(R.string.where_none_sub))
@@ -366,20 +366,20 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         }
     }
 
-    private fun row(key: String, value: View): View {
+    /** [below]: actions under the row, across the full width (beside the key they would stack one per line). */
+    private fun row(key: String, value: View, below: View? = null): View {
         val ctx = context
         val r = ctx.hbox {
             gravity = Gravity.TOP
-            setPadding(0, dp(12), 0, dp(12))
+            setPadding(0, dp(12), 0, dp(if (below != null) 4 else 12))
             addView(ctx.text(R.style.TextAppearance_LibreTag_RowKey, key), LinearLayout.LayoutParams(dp(76), WRAP))
             addView(value, LinearLayout.LayoutParams(0, WRAP, 1f).margins(l = dp(8)))
         }
-        return ctx.vbox { addView(r); addView(ctx.divider()) }
+        return ctx.vbox { addView(r); below?.let { addView(it, lp().margins(b = dp(6))) }; addView(ctx.divider()) }
     }
 
     private fun bindCommands(tag: Tracker, s: TagStatus, now: Long) {
         val ctx = context
-        cmdGrid.removeAllViews()
         val mode = Status.modeNow(tag, now)
         // in Lost or Track a fourth button ends it, and it is the primary action
         val stop = when (mode) {
@@ -408,7 +408,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 k == CommandKind.LOST -> Btn.CRIT
                 else -> Btn.FILLED
             }
-            return ctx.button(label, kind, icon) { host.command(tag, k) }.apply {
+            return ctx.button(label, kind, icon) { host.command(t ?: tag, k) }.apply {
                 minHeight = dp(52)
                 isEnabled = enabled
                 maxLines = 1
@@ -418,12 +418,18 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                 iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             }
         }
-        stop?.let { cmdGrid.addView(btn(CommandKind.NORMAL, ctx.getString(it)), lp().margins(b = dp(8))) }
-        // one row of equal buttons when the labels fit, else wrapped rows; never a word broken (0.12)
-        cmdGrid.addView(CommandRow(ctx).apply {
-            listOf(CommandKind.LOST, CommandKind.TRACK, CommandKind.BEEP).forEach { k -> addView(btn(k)) }
-        }, lp())
-        if (mode == "LOST") cmdGrid.addView(btn(CommandKind.BLE_SCAN), lp().margins(t = dp(8)))
+        // the buttons stay while they are the same: a refresh under a finger would drop the press
+        val key = listOf(tag.id, mode, primary, enabled)
+        if (key != commandsKey) {
+            commandsKey = key
+            cmdGrid.removeAllViews()
+            stop?.let { cmdGrid.addView(btn(CommandKind.NORMAL, ctx.getString(it)), lp().margins(b = dp(8))) }
+            // one row of equal buttons when the labels fit, else wrapped rows; never a word broken (0.12)
+            cmdGrid.addView(CommandRow(ctx).apply {
+                listOf(CommandKind.LOST, CommandKind.TRACK, CommandKind.BEEP).forEach { k -> addView(btn(k)) }
+            }, lp())
+            if (mode == "LOST") cmdGrid.addView(btn(CommandKind.BLE_SCAN), lp().margins(t = dp(8)))
+        }
         cmdNotes.removeAllViews()
         slipBox.removeAllViews()
         val slip = TagText.slip(ctx, tag, s, now)
@@ -445,7 +451,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
             val v = SlipView(ctx).apply { bind(sl); textSize = 14f; setPadding(dp(10), dp(6), dp(10), dp(6)) }
             slipBox.addView(ctx.hbox {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(v, LinearLayout.LayoutParams(0, WRAP, 1f).apply { gravity = Gravity.START })
+                addView(v, LinearLayout.LayoutParams(0, WRAP, 1f))
                 if (tag.pending != null && enabled) {
                     addView(ctx.button(ctx.getString(R.string.slip_cancel), Btn.TEXT) { host.cancelCommand(tag) })
                 } else if (tag.pending == null && enabled && tag.lastCommand?.unknown == true) {
@@ -498,10 +504,14 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         scrubLabel.text = if (p != null && reps.isNotEmpty()) ctx.getString(R.string.scrub_label, idx + 1, reps.size, Format.time(ctx, p.receivedAt))
             else ctx.getString(R.string.scrub_none)
         scrubRange.text = if (reps.size > 1) ctx.getString(R.string.scrub_range, Format.time(ctx, reps.first().receivedAt), Format.time(ctx, reps.last().receivedAt)) else ""
-        // stations, newest first
+        // stations, newest first; built again only when one of them changed, or the regular refresh would take
+        // a press or TalkBack's focus away
+        val items = day?.items?.reversed() ?: emptyList()
+        val key = listOf(tag.id, tag.markColor, tag.wifiFixes, items, idx, dIdx, LocalDate.now())
+        if (key == stationsKey) return
+        stationsKey = key
         stations.removeAllViews()
         val c = BlazeColors.of(ctx, tag.markColor)
-        val items = day?.items?.reversed() ?: emptyList()
         items.forEachIndexed { k, it ->
             val first = k == 0; val last = k == items.size - 1
             when (it) {
@@ -510,7 +520,9 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
                     stations.addView(StationView(ctx, c, false, first, last, on).apply {
                         time.text = Format.time(ctx, it.p.receivedAt)
                         what.text = stationWhat(tag, it.p)
-                        sub.text = it.p.battery?.let { b -> ctx.getString(R.string.stn_sub_batt, it.p.n.toInt(), b) }
+                        // a report from before a new key has no number
+                        sub.text = if (it.p.n < 0) it.p.battery?.let { b -> ctx.getString(R.string.batt_value, b) } ?: TagText.route(ctx, it.p)
+                            else it.p.battery?.let { b -> ctx.getString(R.string.stn_sub_batt, it.p.n.toInt(), b) }
                             ?: ctx.getString(R.string.stn_sub, it.p.n.toInt(), TagText.route(ctx, it.p))
                         setOnClickListener { _ -> host.select(tag.id, Sel(dIdx, it.index)) }
                         contentDescription = time.text.toString() + ", " + what.text + ", " + sub.text
@@ -560,7 +572,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         return when (d) {
             today -> context.getString(R.string.day_today)
             today.minusDays(1) -> context.getString(R.string.day_yesterday)
-            else -> Format.day(d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+            else -> Format.day(context, d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
         }
     }
 
@@ -573,39 +585,45 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
 }
 
 internal fun MaterialButton.small(): MaterialButton = apply {
-    minHeight = dp(36); minimumHeight = dp(36)
+    // 48 dp to touch, 36 dp to see
+    minHeight = dp(48); minimumHeight = dp(48)
     textSize = 13f
     setPadding(dp(14), 0, dp(14), 0)
-    insetTop = dp(4); insetBottom = dp(4)
+    insetTop = dp(6); insetBottom = dp(6)
 }
 
-/** A row of views that wraps to the next line (for action buttons under a row). */
-class FlowRow(ctx: Context) : android.view.ViewGroup(ctx) {
+/** A row of views that wraps to the next line (for action buttons under a row). [end]: lines sit at the right edge. */
+class FlowRow(ctx: Context, private val end: Boolean = false) : android.view.ViewGroup(ctx) {
     private val gap = ctx.dp(8)
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val maxW = MeasureSpec.getSize(widthMeasureSpec)
-        var x = 0; var y = 0; var rowH = 0
+        var x = 0; var y = 0; var rowH = 0; var used = 0
         for (i in 0 until childCount) {
             val c = getChildAt(i)
             if (c.visibility == GONE) continue
             measureChild(c, MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), heightMeasureSpec)
             if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH; rowH = 0 }
+            used = maxOf(used, x + c.measuredWidth)
             x += c.measuredWidth + gap
             rowH = maxOf(rowH, c.measuredHeight)
         }
-        setMeasuredDimension(maxW, y + rowH)
+        setMeasuredDimension(if (end && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.EXACTLY) used else maxW, y + rowH)
     }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val maxW = r - l
         var x = 0; var y = 0; var rowH = 0
+        val line = ArrayList<android.view.View>()
+        fun flush() { if (end) line.forEach { it.offsetLeftAndRight(maxW - (x - gap)) }; line.clear() }
         for (i in 0 until childCount) {
             val c = getChildAt(i)
             if (c.visibility == GONE) continue
-            if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH; rowH = 0 }
+            if (x > 0 && x + c.measuredWidth > maxW) { flush(); x = 0; y += rowH; rowH = 0 }
             c.layout(x, y, x + c.measuredWidth, y + c.measuredHeight)
+            line += c
             x += c.measuredWidth + gap
             rowH = maxOf(rowH, c.measuredHeight)
         }
+        flush()
     }
 }
 
@@ -649,7 +667,9 @@ class StationView(ctx: Context, private val color: Int, private val quiet: Boole
         orientation = HORIZONTAL
         minimumHeight = dp(48)
         setPadding(dp(4), dp(6), dp(4), dp(6))
-        addView(time, LayoutParams(dp(56), WRAP))
+        // "10:58 PM" on one line at any font size
+        val widest = Format.time(ctx, java.time.LocalDateTime.of(2026, 1, 1, 22, 58).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+        addView(time, LayoutParams(maxOf(dp(56), kotlin.math.ceil(time.paint.measureText(widest)).toInt() + dp(4)), WRAP))
         addView(lineCol, LayoutParams(dp(26), MATCH))
         addView(ctx.vbox { addView(what); addView(sub) }, LayoutParams(0, WRAP, 1f).margins(l = dp(6)))
         isSelected = on

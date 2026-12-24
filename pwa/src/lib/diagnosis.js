@@ -83,7 +83,7 @@ function outOfRange(tag) {
 
 /**
  * The headline cause for a late tag, first match in the order of the design, or null when the tag is not late (or never
- * heard). `ctx` = { online, relaysUp, relaysAll, syncing }. A WARN cause shows once the status is SILENT, a NOTE at once.
+ * heard). `ctx` = { online, relaysUp, relaysAll, unanswered (no relay answered the last sync), syncing }. A WARN cause shows once the status is SILENT, a NOTE at once.
  */
 export function diagnose(tag, ctx, now = Date.now()) {
   if (!late(tag, now)) return null;
@@ -91,7 +91,8 @@ export function diagnose(tag, ctx, now = Date.now()) {
   if (!p) return null;
   const res = (cause, confidence, facts = {}) => ({ cause, level: LEVEL[cause], confidence, facts });
   if (!ctx.online) return res('PHONE_OFFLINE', 'HIGH', { at: p.receivedAt });
-  if (ctx.relaysUp === 0 && ctx.relaysAll > 0) return res('RELAYS_DOWN', 'HIGH', { at: p.receivedAt, count: ctx.relaysAll });
+  // while the first sync runs, a relay that has not connected yet is no fault
+  if (ctx.relaysUp === 0 && ctx.relaysAll > 0 && (ctx.unanswered || !ctx.syncing)) return res('RELAYS_DOWN', 'HIGH', { at: p.receivedAt, count: ctx.relaysAll });
   if (ctx.syncing) return res('JUST_BACK', 'HIGH');
   const r = restarting(tag, now);
   if (r) return r;
@@ -246,5 +247,8 @@ export function checkText(r, now = Date.now()) {
   }
 }
 
-/** The status sentence a row and the plate show: the cause when it is shown, else null (the caller keeps the status). */
-export const causeText = (tag, s, d, now = Date.now()) => (shown(d, s) && d.cause !== 'UNKNOWN' ? rowText(tag, s, d, now) : null);
+/**
+ * The status sentence a row and the plate show: the cause when it is shown, else null (the caller keeps the status).
+ * Lost and a guard alarm keep their own: that a tag is lost must not disappear because the page is offline; the Why card says the cause.
+ */
+export const causeText = (tag, s, d, now = Date.now()) => (shown(d, s) && d.cause !== 'UNKNOWN' && s.kind !== 'LOST' && s.kind !== 'ALARM' ? rowText(tag, s, d, now) : null);

@@ -1,9 +1,10 @@
 # LibreTag formal model and Lean 4 proofs
 
-This directory checks the LT3 protocol in three ways. The Lean proofs and the TLA+ models follow the
-code of 2026-12-19: tag firmware 0.12.0, Android app 0.18.0, web app 0.7.0, Python bridge 0.9.0, Android
-bridge 0.8.0, ZephCore bridge patches up to 0092. The simulator sections
-below describe firmware 0.11.2 and were not revisited.
+This directory checks the LT3 protocol in three ways. The TLA+ models follow the code of 2026-12-19: tag
+firmware 0.12.0, Android app 0.18.0, web app 0.7.0, Python bridge 0.9.0, Android bridge 0.8.0, ZephCore
+bridge patches up to 0092. The Lean proofs follow the code of 2026-12-23, which adds the claim round's rule
+for notes of announced keys (PROTOCOL.md 4.1). The simulator sections below describe firmware 0.11.2 and
+were not revisited.
 
 - `model/` is an executable multi-actor simulator. It runs adversarial scenarios and a fault matrix.
 - `lean/` holds machine-checked proofs about single transition functions, for all values and for
@@ -20,8 +21,9 @@ below describe firmware 0.11.2 and were not revisited.
 - The Lean proofs are about the functions written in `lean/LibreTag/*.lean`, not about the C, Kotlin,
   Python or JavaScript code. Each function names the code it mirrors and was written by reading it.
   Where the C core and the Python reference differ, Lean follows C. The implementations are tied
-  together by their own tests and the shared vectors in `docs/vectors/`; the command-order vectors are
-  also run against the proved Lean functions at build time.
+  together by their own tests and the shared vectors in `docs/vectors/`. Most of the command-order vectors
+  and three sections of the quiet-mesh vectors are also run against the proved Lean functions at build
+  time. Everything else in Lean is tied to the code by reading only.
 - Not covered: 32-bit counter wrap, large clock drift, and the time between a reboot and the BOOT
   report.
 
@@ -110,12 +112,26 @@ Build:
 cd formal/lean && lake build
 ```
 
-`LibreTag/CmdOrderVectors.lean` is generated from `docs/vectors/command-order-v1.json` and checks every
-case of that file against the proved functions with `decide`. After a change of the vectors:
+Three modules are generated from shared vectors and check them against the proved functions with `decide`:
+
+- `LibreTag/CmdOrderVectors.lean` from `docs/vectors/command-order-v1.json`: every section. The hash that
+  makes a fingerprint is not modelled, so of `fingerprints` only the split into the report's bytes 38, 44
+  and 45 is checked. The generator stops at a section it does not know.
+- `LibreTag/QuietMeshVectors.lean` from `docs/vectors/quiet-mesh-v1.json`: only `tag_schedule`,
+  `app_anchor` and `areas.ladder`. The schedule model has no absolute time, so the times of the grids are
+  not checked.
+- `LibreTag/CmdRoundVectors.lean` from `host/tests/vectors/mailbox-v2.json`: only `cmd_round.steps` and the
+  wait times of `cmd_round`.
+
+`lake build` does not read the JSON files. After a change of the vectors:
 
 ```sh
-python3 formal/lean/tools/gen_cmd_order_vectors.py          # write the module again
-python3 formal/lean/tools/gen_cmd_order_vectors.py --check  # exit 1 when the module is out of date
+python3 formal/lean/tools/gen_cmd_order_vectors.py           # write the module again
+python3 formal/lean/tools/gen_quiet_mesh_vectors.py
+python3 formal/lean/tools/gen_cmd_round_vectors.py
+python3 formal/lean/tools/gen_cmd_order_vectors.py --check   # exit 1 when the module is out of date
+python3 formal/lean/tools/gen_quiet_mesh_vectors.py --check
+python3 formal/lean/tools/gen_cmd_round_vectors.py --check
 ```
 
 ### Budget (`Budget.lean`)
@@ -142,20 +158,33 @@ stays open for 3 more slots (PROTOCOL.md 2.6, review F14).
 - `move_idempotent`: a second ACK of the same report moves nothing.
 - `at_most_two_grids`, `second_move_drops_first_grid`: the tag keeps one previous grid. A second move
   inside the 3 slots drops the first grid at once. This is the limit of the rule.
+- A late report (from the offline queue of a node or a bridge, with only a range for its time) is the step
+  `late`: it is never a base for a grid and does not restart the claim's clock. The app keeps its state or
+  hides the schedule. `late_preserves`; `late_report_clock_counterexample` shows the wrong claim when the
+  clock does restart.
+- A report that confirms a command settles the grid the command was sent on, before the report's own rules
+  run (`onConfirmed`, `confirmStep`). `lt3_schedule_sound` covers that step for reports with an exact time.
+  `late_confirm_counterexample`: with a late report the step claims a grid the tag has left.
 - KEEP_ANCHOR is honoured only with a valid anchor, a matching grid and IDLE mode (`Tag.keeps`); the
   app asks for it only on an IDLE report (`Step.valid`).
 - Counterexamples: `apps_as_is_must_flood_counterexample` (without rule 1),
   `no_claim_expiry_counterexample` (without rule 2), `ack_0_11_drops_grid_at_once` (the 0.11.x tag,
-  which dropped the old grid on an ACK), `foreign_ack_without_own_ack_counterexample` (another
-  controller re-anchors on a report this app never saw and no note arrives: the app's grid is good for
-  the next two slots and dead after the third), `foreign_ack_ahead_note` (with the note, the app stops
-  claiming).
+  which dropped the old grid on an ACK), `foreign_ack_note_lost_counterexample` (another controller
+  re-anchors on a hello this app received, and the bridge's "ack sent" note is lost: the app's grid is good
+  for the next two slots and dead after the third; an own ACK with KEEP_ANCHOR does not help). The code
+  comments know this one as `foreign_ack_without_own_ack_counterexample`. With the note:
+  `foreign_ack_note_seen` and, for a report the app does not have, `foreign_ack_ahead_note`.
 
-Assumptions (`Step.valid`): report numbers grow; the app ACKs only reports it received; another
-controller's re-anchoring ACK of a report the app received is covered when the app ACKed it too; an
-anchor move the app did not see (a missed flood, or another controller's ACK of a report the app
-missed) either comes with the bridge's note or comes no earlier than the next report the app was told
-about, and such moves are at least one slot apart.
+Assumptions (`Step.valid`). The theorem holds only for traces that meet them, and the protocol does not
+ensure the last two:
+
+- report numbers grow, and the app ACKs only reports it received;
+- when another controller's ACK moves the anchor to a hello or routed copy this app received (without
+  MUST_FLOOD), the app either sent its own ACK without KEEP_ANCHOR or got the bridge's note. If the note is
+  lost, the app can claim a dead grid until the next report, as in the counterexample;
+- an anchor move the app has no copy of (a missed flood, or another controller's ACK of a report the app
+  missed) comes with the note, or no earlier than the next report the app was told about, and such moves
+  are at least one slot apart.
 
 ### Bridges (`Bridge.lean`, `Mailbox.lean`)
 
@@ -165,18 +194,61 @@ about, and such moves are at least one slot apart.
   `done_claim_anchor_via_rejected`, `done_claim_without_evidence_rejected`,
   `done_claim_foreign_report_rejected`, `done_claim_stale_rejected`, and
   `done_claim_needs_no_own_send`: a bridge that never sent the group closes it on a good claim and
-  drops its timed entries.
-- Claim round with takeover (namespace `Round`, mirror of `lt_bridge_cmd_round_step`):
-  `round_only_winner_sends`, `takeover_send_needs`, `takeover_never_sends_deleted_or_noted`,
-  `takeover_send_age` (a takeover sends at most 40 s after the report and never inside the winner's
-  answer wait plus 4 s), `takeover_after_winner` (the winner's note always has 4 s to arrive).
-- `wait_fits_window`: with the answer wait at most 8 s, every send the round can make reaches the tag
-  inside its 60 s listen window when the hearing delay and the air time together are at most 20 s. The
-  earlier theorem of this name only restated its hypothesis; this one is derived from the round
-  function.
-- Mailbox of the ZephCore node, for every capacity above zero (the builds use 32 and 24):
-  `heltecInsertV2_cap`, `heltecInsertV2_spam_never_evicts_owner`,
-  `heltecInsertV2_timed_never_evicts_untimed_owner`.
+  drops its timed entries. The model follows the Python and Android bridges, which take their own radio or
+  a report from a relay as evidence. The ZephCore node takes only its own radio. It closes fewer groups, and
+  the worst result is a timed send the tag no longer needs.
+- Claim round with takeover (namespace `Round`, mirror of `market.cmd_round_step` and
+  `lt_bridge_cmd_round_step`). A "command sent" note from a peer or a key named in `p` settles the entry. A
+  note from a key that is only announced is a hint: it delays the winner until 8 s after it and the runner-up
+  until 12 s after it.
+  - `round_only_winner_sends`, `takeover_send_needs`, `takeover_never_sends_deleted_or_noted`.
+  - `delayed_send_age`: a delayed send happens at most 40 s after the report, never inside the winner's answer
+    wait plus 4 s, and never within those 8 or 12 s of a hint.
+  - `hint_never_settles`, `hint_only_delays`: a hint alone never settles an entry. For an entry that came
+    before its report the winner and the runner-up still send, when the waits end within 40 s of the report.
+    For a late entry with a hint the winner sends at once and the runner-up does not send for that copy.
+  - `winner_send_by`, `takeover_after_winner`: a takeover comes at least 4 s after the winner's send, less the
+    time by which the hint reached the runner-up earlier than the winner. So the two do not send at the same
+    moment and the winner's note has time to arrive. Assumed: the winner's round ended at least 4 s before the
+    runner-up's first ask, both know the same answer wait, and both got the hint. If only the winner got it,
+    the runner-up sends first (`hint_examples`).
+  - Two bridges that know each other only by announcement take each other's notes as hints. When the tag's
+    answer is not heard both send, the second 12 s after the first one's note (`hint_examples`); the tag takes
+    the second copy as a repeat.
+  - Inputs of the model, not derived: whether a note is trusted, whether the bridge's own radio heard the
+    tag's answer (a report from a relay does not count), and the check for a newer entry just before the send.
+- `wait_fits_window`: the winner's send and a takeover reach the tag inside its 60 s listen window when the
+  hearing delay and the air time together are at most 15.5 s. It assumes an answer wait of at most 8 s and a
+  round that ends within 44.5 s of the report (accepted up to 40 s, 3 s for the deletion check, 1.5 s for
+  the claims). Not covered: the fallback flood 12 s after a send, a shorter `listen`, a tag that stops
+  listening early after an ACK without `MORE`, and a send that waits behind the bridge's own ACK.
+- Mailbox of the ZephCore node, for every number of slots (the builds use 32 and 24): `heltecInsertV2_cap`,
+  `heltecInsertV2_spam_never_evicts_owner`, `heltecInsertV2_timed_never_evicts_untimed_owner`,
+  `heltecInsertV2_never_evicts_inflight` (a slot in its claim round, answer wait or send is never
+  overwritten), `untimed_owner_dropped_only_all_inflight`. `slot0_default_evicts_inflight` shows why the
+  search for the oldest entry must not start from slot 0 unchecked. The model covers the choice of the slot
+  and the write. When a slot becomes free, expired or in flight, and the checks before an entry gets here
+  (signature, duplicates, deletions), are inputs.
+
+### Claim rank and ACK rank (`Claims.lean`)
+
+- `Claim.places_differ`, `Claim.one_winner`: bridges that hold the same claims, with different keys and
+  different scores, all agree on one winner and no two take the same place. A claim lost on a relay is
+  outside this: two bridges can then both send, and the tag takes the second copy as a repeat.
+- `AckRank.near_is_final`, `AckRank.near_wins`: when a near ACK is among the ACKs of a window, the link is
+  NEAR after it, in whatever order they came. `AckRank.evidence_keeps_link`: an ACK over more than 2
+  repeaters does not change the stored link.
+
+### Slot window and KEEP_ANCHOR (`Window.lean`)
+
+- `Window.send_in_window`, `Window.fallback_in_window`: a timed command sent at `t_k + 1 s`, and its fallback
+  flood 12 s later, arrive inside the slot's window when the sender's error is within the guard (2 s and
+  100 ppm of the time since the anchor) and the frame fits the rest of the window. That the error stays
+  within the guard is an assumption about clocks and receive times.
+- `Keep.app_keep_was_predicted`, `Keep.predicted_keep_is_kept`: the app's KEEP_ANCHOR decision and the
+  tag's prediction in `next_in` agree when the app's times are not below the tag's (first direction) and
+  when there is room for the delay and the rounding (second). `Keep.keep_edge_example`: near the 20 h limit
+  they can differ, which shifts one `next_in`.
 
 ### Command order (`CmdOrder.lean`, firmware 0.12.0, apps 0.18.0 / 0.7.0)
 
@@ -195,8 +267,8 @@ feeds a tag any list of command copies, in any order, with any repeats.
 - `next_valid`, `wrap_255_to_1`, `next_is_new`: the wrap from 255 to 1.
 - The limit: `stale_within_window` (an old command is stale while the tag is at most 127 steps past
   it), `old_looks_new_after_128` and `limit_trace` (after 128 or more newer commands an old entry that
-  still exists looks new and runs). Entries live 26 h, so this needs more than 127 commands to one tag
-  in 26 h.
+  still exists looks new and runs). Entries live 48 h, so this needs more than 127 commands to one tag
+  in 48 h.
 - `old_rule_runs_stale_command`, `old_rule_runs_replaced_command`: the 0.11.x rule (any other pair is
   new) ran a late copy of a replaced command.
 - `fpSame_not_transitive`: the fingerprint comparison of mixed 8-bit and 24-bit values is not
@@ -315,7 +387,8 @@ allowed, evidence, `important` and LOST freely at every flood. The functions fol
 
 - `copy0_never_unscoped`, `copy0_never_unscoped_run`, `copy0_never_unscoped_events`: copy 0 is never
   unscoped, from any state at all, over any sequence of floods and of the other events (delivered,
-  late evidence, routed ACK, near ACK or area reset, reboot). Unscoped is only ever a copy 10.
+  late evidence, an answer that closes the window before the copy 10 check, routed ACK, near ACK or area
+  reset, reboot). Unscoped is only ever a copy 10.
 - `levelNext_unproven_keeps`: an unproven climb at a scoped level keeps its level at any time.
 - `flood_noev`, `dist_decreases`, `ladder_reaches_every_level_any_cadence`: without evidence, copy 0
   visits every scoped level within `m` floods (the number of scoped levels), from any unproven state,
@@ -327,7 +400,8 @@ allowed, evidence, `important` and LOST freely at every flood. The functions fol
 - `probe_answered_adopts`, `evidence_same_level_keeps_clock`.
 - `step_ok`, `runEv_ok`: the invariant `Lad.Ok` (a probe runs only from a proven level, a proven level is
   not in a counted climb from level 0, the back-off is at most 3, `back` is 0 outside a probe) holds
-  after every event from the fresh and the booted state.
+  after every event of the model (`Ev`) from the fresh and the booted state. A probe can still be open after
+  `copy0Only`, a flood whose window an answer closed before the copy 10 check.
 - `afterFlood_c_eq_py`: the C core and the Python reference differ in the failed-probe branch (C keeps
   `from0` and `rounds`; Python clears them). On every state with `Lad.Ok` the two give the
   same result, so the difference cannot be reached. `afterFlood_c_ne_py_outside` shows a state outside

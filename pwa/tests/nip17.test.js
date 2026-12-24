@@ -102,7 +102,7 @@ describe('sending the welcome message', () => {
     app.meta.owner = owner;
     const sent = [];
     app.pool = { querySync: async () => lists, publish: (urls, ev) => urls.map((u) => { sent.push([u, ev.kind]); return Promise.resolve('ok'); }),
-      subscribeMany: () => ({ close() {} }), listConnectionStatus: () => new Map(), close() {} };
+      subscribeMap: () => ({ close() {} }), listConnectionStatus: () => new Map(), close() {} };
     const r = await app.sendWelcome({ k0: '11'.repeat(32), chain }, 'hi');
     return { r, sent };
   };

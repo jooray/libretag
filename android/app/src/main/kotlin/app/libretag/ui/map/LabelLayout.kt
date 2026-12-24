@@ -58,15 +58,23 @@ object LabelLayout {
 
     /**
      * Places tag labels. [obstacles]: things a label should keep off when it can (the tags' dots).
-     * Returns one box per request, in the same order.
+     * [controls]: the map's buttons; they are drawn over the labels, so a label under one is as bad as one under
+     * another label. [room]: the visible part of the map; the label of an anchor inside it is moved sideways to stay
+     * whole and takes a spot inside when there is one. Returns one box per request, in the same order.
      */
-    fun placeTags(reqs: List<TagLabelReq>, obstacles: List<Box>, u: Float): List<Box> {
+    fun placeTags(reqs: List<TagLabelReq>, obstacles: List<Box>, u: Float, room: Box? = null, controls: List<Box> = emptyList()): List<Box> {
         val placed = ArrayList<Box>(reqs.size)
         val gap = 2 * u
         for (q in reqs) {
-            val cands = candidates(q, u)
-            val free = cands.firstOrNull { c -> val g = c.grow(gap); placed.none { it.intersects(g) } && obstacles.none { it.intersects(c) } }
-            placed += free ?: cands.minByOrNull { c -> placed.sumOf { it.overlap(c).toDouble() } + 0.25 * obstacles.sumOf { it.overlap(c).toDouble() } }!!
+            val cands = candidates(q, u).let { all ->
+                if (room == null || q.x < room.l || q.x > room.r || q.y < room.t || q.y > room.b) return@let all
+                val m = 4 * u
+                val dx = max(room.l + m - (q.x - q.w / 2), min(0f, room.r - m - (q.x + q.w / 2)))
+                val moved = if (dx == 0f) all else all.map { Box(it.l + dx, it.t, it.r + dx, it.b) }
+                moved.filter { it.t >= room.t && it.b <= room.b }.ifEmpty { moved }
+            }
+            val free = cands.firstOrNull { c -> val g = c.grow(gap); placed.none { it.intersects(g) } && (obstacles + controls).none { it.intersects(c) } }
+            placed += free ?: cands.minByOrNull { c -> (placed + controls).sumOf { it.overlap(c).toDouble() } + 0.25 * obstacles.sumOf { it.overlap(c).toDouble() } }!!
         }
         return placed
     }

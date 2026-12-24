@@ -66,4 +66,14 @@ class TrackerStatusTest {
         assertEquals("none", TrackerStatus.parseQuiet(listOf("QUIET none, next report in 1800")))
         assertNull(TrackerStatus.parseQuiet(listOf("ERR unknown command")))
     }
+
+    @Test
+    fun unpairedOnlyWithAnotherKey() {
+        val old = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+        assertEquals(true, TrackerStatus.unpaired(listOf("LIBRETAG KEY " + "ab".repeat(32), "n=0 mode=0"), old))
+        assertEquals(false, TrackerStatus.unpaired(listOf("LIBRETAG KEY $old"), old))
+        // locked, or no answer at all
+        assertEquals(false, TrackerStatus.unpaired(listOf("ERR locked"), old))
+        assertEquals(false, TrackerStatus.unpaired(emptyList(), old))
+    }
 }

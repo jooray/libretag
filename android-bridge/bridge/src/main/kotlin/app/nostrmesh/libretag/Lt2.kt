@@ -337,9 +337,12 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
 
     private val byId = LinkedHashMap<String, Command>()
     private val byY = HashMap<String, MutableList<Command>>()
-    /** y -> when it was handled (sent, lost an election or heard on air): never twice. */
+    /** y -> when it was handled (sent, given up, sent by another bridge or heard on air): never twice. */
     private val done = LinkedHashMap<String, Long>()
-    /** Taken for delivery (claim or `at` pending), not transmitted yet: a deletion still stops it. */
+    /**
+     * Taken for delivery (claim or `at` pending), not transmitted yet: a deletion still stops it. Its tags are not in
+     * [done] yet: the command that replaces it in that time is for the same report and must still go out.
+     */
     private val inFlight = LinkedHashMap<String, Command>()
     private val sent = LinkedHashMap<String, StoredSent>()
     private val cancelled = LinkedHashMap<String, Long>()
@@ -463,6 +466,10 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     @Synchronized
     fun groupEntryOf(g: String, y: String): String? = groupYs[g]?.get(y)?.first
 
+    /** The report tags the untimed entries of group [g] named -> the entry. */
+    @Synchronized
+    fun groupYsOf(g: String): Map<String, String> = groupYs[g]?.mapValues { it.value.first }.orEmpty()
+
     /** Groups one of whose untimed entries named report tag [y] (sent or still waiting). */
     @Synchronized
     fun groupsNaming(y: String): List<String> = groupYs.filter { y in it.value }.keys.toList()
@@ -548,7 +555,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         y: String, heardAtMs: Long, now: Long, keys: Set<String>, ack: Boolean = false, allowed: (Command) -> Boolean = { true },
     ): List<Command> {
         val live = byY[y].orEmpty().filter {
-            !it.timed && it.ack == ack && it.pubkey in keys && it.doneKey(y) !in done &&
+            !it.timed && it.ack == ack && it.pubkey in keys && it.doneKey(y) !in done && !underWay(it, y) &&
                 (ack || it.knownAtMs < heardAtMs) && it.expiresAtMs > now
         }
         // per key only its newest entries (highest created_at; PROTOCOL.md 4.2, F6): an older command left next to
@@ -558,6 +565,10 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
             .sortedWith(compareBy<Command>({ it.knownAtMs }, { it.id }))
             .distinctBy { it.pubkey }
     }
+
+    /** An entry of the same key for tag [y] is being delivered, and [c] does not replace it (an ACK never does). */
+    private fun underWay(c: Command, y: String) =
+        inFlight.values.any { it.doneKey(y) == c.doneKey(y) && y in it.ys && (c.ack || it.createdAt >= c.createdAt) }
 
     /** An untimed entry waits under tag [y]. */
     @Synchronized
@@ -586,18 +597,16 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     @Synchronized
     fun dueTimed(untilMs: Long, now: Long): List<Command> =
         byId.values.filter { c ->
-            c.at != null && c.at * 1000 <= untilMs && c.expiresAtMs > now && c.ys.none { c.doneKey(it) in done }
+            c.at != null && c.at * 1000 <= untilMs && c.expiresAtMs > now && c.ys.none { c.doneKey(it) in done || underWay(c, it) }
         }.sortedWith(compareBy<Command>({ it.at }, { -it.createdAt }, { it.id }))
 
     /**
-     * Takes [c] out (it goes out at most once) and closes its tags (an untimed entry for its key only); it
-     * stays in flight until [markSent] or [release].
+     * Takes [c] out for delivery, with the older entries of its key for the same tags. It stays in flight until
+     * [markSent], [release] or [reopen].
      */
     @Synchronized
-    fun take(c: Command, now: Long) {
-        c.ys.forEach { done[c.doneKey(it)] = now }
-        // other commands under the same tags from the same key are for the same report: one downlink per x and key
-        c.ys.flatMap { byY[it].orEmpty() }.distinct().filter { it.ack == c.ack && it.pubkey == c.pubkey }.forEach { remove(it) }
+    fun take(c: Command) {
+        dropSiblings(c)
         remove(c)
         inFlight[c.id] = c
         while (inFlight.size > 1024) inFlight.remove(inFlight.keys.first())
@@ -617,15 +626,58 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     @Synchronized
     fun markSent(c: Command, now: Long) {
         inFlight.remove(c.id)
+        close(c, now)
         remove(c)
         sent[c.id] = StoredSent(c.pubkey, now)
         while (sent.size > cap) sent.remove(sent.keys.first())
     }
 
-    /** Delivery given up (lost the election, missed `at`, radio refused): the tags stay closed. */
+    /** Closes the tags of [c]: one downlink per x and key, so nothing else of the key goes out for them. */
+    private fun close(c: Command, now: Long) {
+        c.ys.forEach { done[c.doneKey(it)] = now }
+        dropSiblings(c)
+    }
+
+    /** Other commands under the same tags from the same key are for the same report. */
+    private fun dropSiblings(c: Command) =
+        c.ys.flatMap { byY[it].orEmpty() }.distinct().filter { it.ack == c.ack && it.pubkey == c.pubkey }.forEach { remove(it) }
+
+    /**
+     * Delivery given up (lost the election, missed `at`) or settled by another bridge's send: closes the tags. Nothing
+     * for an entry that was cancelled meanwhile: the one that replaced it still goes out.
+     */
     @Synchronized
-    fun release(c: Command) {
-        inFlight.remove(c.id)
+    fun release(c: Command, now: Long) {
+        if (inFlight.remove(c.id) == null && !byId.containsKey(c.id)) return
+        close(c, now)
+    }
+
+    /**
+     * An untimed command that did not go out (radio refused, deletions unchecked, round lost without a note) waits for
+     * the next copy of its report again (PROTOCOL.md 4.1), unless it was cancelled, sent or expired meanwhile.
+     */
+    @Synchronized
+    fun reopen(c: Command, now: Long) {
+        if (inFlight.remove(c.id) == null || c.expiresAtMs <= now || c.ys.all { c.doneKey(it) in done }) return
+        byId[c.id] = c
+        c.ys.forEach { byY.getOrPut(it) { mutableListOf() }.add(c) }
+        tags += c.ys.size
+    }
+
+    /**
+     * True when a newer untimed command of the same key for one of [c]'s tags came while [c] was under way, or its
+     * tags were closed meanwhile (the newer one went out first): the owner replaced it, and only its deletion is
+     * missing (PROTOCOL.md 4). [c] is dropped and its tags stay as they are for the newer one, which has its own
+     * delivery. The own send of [c] closes the tags only afterwards ([markSent]).
+     */
+    @Synchronized
+    fun dropReplaced(c: Command): Boolean {
+        if (c.timed || c.ack) return false
+        val replaced = c.ys.any { c.doneKey(it) in done } || (c.ys.flatMap { byY[it].orEmpty() } + inFlight.values).any { o ->
+            !o.timed && !o.ack && o.pubkey == c.pubkey && o.createdAt > c.createdAt && o.ys.any { it in c.ys }
+        }
+        if (replaced) inFlight.remove(c.id)
+        return replaced
     }
 
     /** Someone else's radio sent this command payload: drop it here. */
@@ -633,7 +685,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
     fun heardOnAir(payload: ByteArray, now: Long): Command? {
         markPayloadSent(payload, now)
         val c = (byId.values + inFlight.values).firstOrNull { it.payload.contentEquals(payload) } ?: return null
-        take(c, now)
+        take(c)
         markSent(c, now)
         return c
     }
@@ -725,7 +777,7 @@ class Mailbox(private val cap: Int = DEFAULT_CAP) {
         s.done.filter { now - it.value <= Lt2.COMMAND_MAX_TTL_MS }.forEach { (y, t) -> done[y] = t }
         for (c in s.commands) {
             val p = runCatching { Base64.getDecoder().decode(c.payload) }.getOrNull() ?: continue
-            // an entry in flight when the bridge stopped has its tags closed: add() drops it (as the Python ledger does)
+            // an entry in flight when the bridge stopped was not sent: it waits again
             add(Command(c.id, c.ys, c.flood, p, c.knownAtMs, c.expiresAtMs, c.createdAt, c.at, c.via, c.pubkey, c.relay, c.group,
                 c.route, c.p, c.r, c.vias.ifEmpty { listOfNotNull(c.via) }, c.ack, c.fb, c.blind), now)
         }

@@ -6,7 +6,7 @@ import * as L from '../src/lib/lt2.js';
 import { App } from '../src/lib/app.js';
 import { makeTag } from '../src/lib/keys.js';
 import { setLang } from '../src/lib/i18n.js';
-import { mergeReport, reportTimeMs, upgrades } from '../src/lib/reports.js';
+import { mergeReport, notBeforeFix, reportTimeMs, upgrades } from '../src/lib/reports.js';
 import { checkPlan, effectText, nextAt, statusOf, statusSub, statusText } from '../src/lib/status.js';
 
 setLang('en');
@@ -119,5 +119,49 @@ describe('the app with relay events', () => {
     expect(await app._onEvent(rec, await ev(10, 4000, [['approx', '1000']]), true)).toBe(false);
     expect(rec.positions[0].receivedAt).toBe(3_000_000);
     expect(rec.positions[0].approxUntil).toBeUndefined();
+  });
+
+  const rep = (o) => ({ hasFix: true, lat: 48.7, lon: 21.25, fixTime: 0, haccM: 8, battery: 70, mode: 'IDLE', cmdAck: false, cmdSeq: 0, cmdFp: 0,
+    lowBatt: false, nbTotal: 0, neighbours: [], quiet: false, quietReason: null, checks: false, nextInS: 3600, ...o });
+  const S = 1000;
+
+  it('cannot have been heard before the GPS fix it carries', async () => {
+    const { app, rec } = setup();
+    await app._addReport(rec, 10, rep({ fixTime: NOW / S - 90 }), NOW - HOUR, NOW - 60 * S);
+    expect(rec.positions[0]).toMatchObject({ receivedAt: NOW - 90 * S, approxUntil: NOW - 60 * S });
+    const s = statusOf(rec, NOW);
+    expect(statusText(rec, s, NOW, true)).toBe('Heard 1 min ago');
+    // a fix outside the range (an old one repeated, a wrong clock) says nothing
+    for (const fixTime of [NOW / S - 7200, NOW / S + 600]) expect(notBeforeFix({ fixTime }, NOW - HOUR, NOW)).toBe(NOW - HOUR);
+  });
+  it('the list marks the time as approximate', () => {
+    const t = tag([pos({ quiet: false, checks: false, nextInS: 8 * 3600, approxUntil: NOW - 4 * HOUR })]);
+    expect(statusText(t, statusOf(t, NOW), NOW, true)).toContain('~');
+  });
+  it('the guard: no alarm from the approximate copy, one from the exact copy of the same report', async () => {
+    const { app, rec } = setup();
+    rec.extra = { guard: { lat: 48.7, lon: 21.25, r_m: 50 } };
+    const away = rep({ lat: 48.71 });
+    await app._addReport(rec, 10, away, NOW - HOUR, NOW);
+    expect(rec.alarm ?? null).toBeNull();
+    await app._addReport(rec, 10, away, NOW - HOUR / 2);
+    expect(rec.alarm).toMatchObject({ guard: true });
+    // and once only, also for the next report
+    rec.alarm = null;
+    await app._addReport(rec, 11, away, NOW);
+    expect(rec.alarm).toBeNull();
+  });
+  it('a command confirmed by an approximate report sets no exact schedule', async () => {
+    const { app, rec } = setup();
+    app.publish = async () => 1;
+    const body = '01030100' + '00'.repeat(13);
+    const fp = L.commandFp24(hexToBytes(body));
+    rec.anchor = { a: { n: 9, t0: NOW - 3 * HOUR }, cands: [{ n: 7, t0: NOW - 5 * HOUR }], lastN: 9, seen: {}, known: true };
+    rec.pending = { seq: 3, kind: 'BEEP', body, queuedAtN: 9, queuedAt: NOW - 2 * HOUR, sentForGrid: 7, sent: [], ys: [] };
+    const before = structuredClone(rec.anchor);
+    await app._addReport(rec, 10, rep({ cmdSeq: 3, cmdFp: fp, cmdAck: true }), NOW - HOUR, NOW);
+    expect(rec.pending).toBeNull();
+    expect(rec.lastCommand).toMatchObject({ kind: 'BEEP' });
+    expect(rec.anchor).toEqual(before);
   });
 });

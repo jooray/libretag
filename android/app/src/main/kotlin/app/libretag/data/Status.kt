@@ -132,8 +132,10 @@ object Status {
     }
 
     /** When the next report is expected (ms): next_in when the report carried it, else the interval. */
-    fun nextAt(t: Tracker, now: Long): Long? {
-        val p = t.last ?: return null
+    fun nextAt(t: Tracker, now: Long): Long? = t.last?.let { nextAfter(t, it, now) }
+
+    /** When the report after [p] is expected (ms). */
+    private fun nextAfter(t: Tracker, p: Position, now: Long): Long {
         // an approximate report was heard at the latest when the bridge drained it
         val at = p.approxUntil ?: p.receivedAt
         val next = p.nextInS?.let { at + it * 1000 } ?: if (p.quiet) at + HEARTBEAT_MS else at + intervalS(t, p, now) * 1000L
@@ -145,13 +147,17 @@ object Status {
         return next
     }
 
-    /** The first expected report time not in the past: [at] moved on by whole report periods (0.17.5). */
-    fun nextChance(t: Tracker, at: Long, now: Long): Long {
+    /**
+     * The first expected report time not in the past: [at] moved on by whole report periods (0.17.5), or by as many
+     * of them at once as make at least [minStepMs].
+     */
+    fun nextChance(t: Tracker, at: Long, now: Long, minStepMs: Long = 0): Long {
         if (at > now) return at
         val p = t.last ?: return at
         val per = if (p.quiet) HEARTBEAT_MS else intervalS(t, p, now) * 1000L
         if (per <= 0) return at
-        return at + ((now - at) / per + 1) * per
+        val step = if (per >= minStepMs) per else ((minStepMs + per - 1) / per) * per
+        return at + ((now - at) / step + 1) * step
     }
 
     /**
@@ -298,12 +304,13 @@ object Status {
     /**
      * May the UI show the anchor as the tag's exact schedule ([QuietPlan.claimsSchedule])? Until the report
      * the newest one announced is overdue by more than half an interval: a flood the app missed entirely
-     * may have moved the anchor.
+     * may have moved the anchor. The time counts from the report the anchor was last settled on: a later
+     * report with only an approximate time did not touch the anchor, so it does not renew the claim either.
      */
     fun claimsSchedule(t: Tracker, now: Long = System.currentTimeMillis()): Boolean {
-        val p = t.last ?: return false
+        val p = t.positions.lastOrNull { it.n >= maxOf(0L, t.anchor.lastN) && !it.approx && it.via != "usb-quiet" } ?: t.last ?: return false
         val at = p.approxUntil ?: p.receivedAt
-        val next = nextAt(t, now) ?: return false
+        val next = nextAfter(t, p, now)
         return QuietPlan.claimsSchedule(t.anchor, at, (next - at) / 1000, t.intervalMin * 60L, now)
     }
 

@@ -79,7 +79,9 @@ def test_vectors_cmd_round():
     for c in v["steps"]:
         assert market.cmd_round_step(c["stage"], c["place"], c["noted"], c["pending"], c["age_ms"] / 1000,
                                      v["late_max_ms"] / 1000, c["answer_wait_ms"] / 1000,
-                                     v["takeover_ms"] / 1000) == c["step"], c
+                                     v["takeover_ms"] / 1000,
+                                     None if c["hint_age_ms"] is None else c["hint_age_ms"] / 1000,
+                                     c["late_entry"], v["hint_wait_ms"] / 1000) == c["step"], c
     assert {c["step"] for c in v["steps"]} == {"send", "takeover", "lost", "noted", "gone", "late", "wait"}
     assert sorted(c["counts"] for c in v["counts"]).count(True) >= 3
 

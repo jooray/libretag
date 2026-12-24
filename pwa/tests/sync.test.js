@@ -74,7 +74,7 @@ function fakePool(byRelay, { dead = [] } = {}) {
         return { close() {} };
       },
     }),
-    subscribeMany: (_r, f) => { filters.push(f); return { close() {} }; },
+    subscribeMap: (reqs) => { filters.push(...reqs.map((x) => x.filter)); return { close() {} }; },
     publish: () => [Promise.resolve('ok')],
     listConnectionStatus: () => new Map(),
     close(urls) { closed.push(...urls); },

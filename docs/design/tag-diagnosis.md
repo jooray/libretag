@@ -222,9 +222,11 @@ windows came back (`backfillAt`). `blind = pathUpSince == null`. `wasBlind(since
 
 ### 4.6 Phone clock
 
-On every report with `HAS_FIX` received live (mesh or a relay event that is not `approx`):
-`skew = receivedAt − fixTime·1000 − 5 s`. A fix time in the phone's future by more than 2 min, or a
-relay event `created_at` more than 2 min ahead of the phone, sets `clockSkewMs`. A wrong phone clock
+Only a live, verified report of an own tag is a sample: over the mesh with `HAS_FIX`,
+`skew = receivedAt − fixTime·1000 − 5 s`; from a relay, `skew = now − created_at` of an event whose
+signature holds and whose payload opened with a tag's key (anyone can publish an event with any
+`created_at`). A trusted time in the phone's future by more than 2 min sets `clockSkewMs`, a sample
+within 2 min clears it, and an older one says nothing (`Diagnosis.clockSample`). A wrong phone clock
 shifts every expected time and makes timed mailbox entries miss the check windows. The tag has no
 wall clock; its crystal drift (100 ppm guard, PROTOCOL 2.1) is covered by the check window and is
 not diagnosed.
@@ -260,12 +262,12 @@ CRIT.
 | 14 | `UPDATE_UNFINISHED` | `dfuStartedAt` after the last report and no cable now | medium | WARN |
 | 15 | `BATTERY_EMPTY` | last battery ≤ 5 %, or `critBattNotified`, or `LOW_BATT` and `BatteryModel` projects empty before now | high / medium | WARN |
 | 16 | `SCHEDULE_PENDING` | a pending or just confirmed `SET_IDLE` whose new period is longer than the old one, and now is inside the new period + margin | medium | NOTE |
-| 17 | `SCHEDULE_MISMATCH` | fresh `health.intervalMin × reportEvery ≠ t.reportPeriodMin`; or the last IDLE non-quiet report's `next_in` differs from `reportPeriodMin` by more than 15 %; or `cableDirty` | high / medium | NOTE |
+| 17 | `SCHEDULE_MISMATCH` | fresh `health.intervalMin × reportEvery ≠ t.reportPeriodMin`; or the last IDLE non-quiet report's `next_in` differs from `reportPeriodMin` by more than 15 %. Settings changed in the app that still wait for the cable (`cableDirty`) are not a cause: the tag goes on with the ones it has. The checklist says they are not sent | high / medium | NOTE |
 | 18 | `OUT_OF_RANGE` | the last two reports heard no repeater (`nbTotal == 0`) or the best SNR was below −10 dB, and arrived by Nostr over 4+ hops or not at all by mesh | low | WARN |
 | 19 | `MAYBE_WITH_YOU` | the tag has known devices on it (`knownOnTag`), use is "things", last fix not in a zone | low | WARN |
 | 20 | `MAYBE_QUIET_PLACE` | the last fix lies inside a zone (or within 50 m of its edge) and the report was not `QUIET` | low | WARN |
 | 21 | `AFTER_CABLE` | `lastUsbAt` after the last report, no report since | low | WARN |
-| 22 | `PHONE_CLOCK` | `abs(clockSkewMs) > 2 min` | medium | NOTE |
+| 22 | `PHONE_CLOCK` | `abs(clockSkewMs) > 2 min` | medium | WARN: a hint, it never holds back or takes back the silent notification |
 | 23 | `UNKNOWN` | nothing above | none | WARN |
 
 Findings that never explain a silence but are listed in the checklist and may show a hint while the

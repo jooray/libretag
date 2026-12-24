@@ -92,6 +92,10 @@ fun Context.iconButton(@DrawableRes id: Int, desc: String, @ColorRes tint: Int =
 
 enum class Btn { FILLED, OUTLINED, TEXT, TONAL, CRIT, CRIT_OUTLINED, ON_MAP }
 
+/** [id], and for a disabled button the ink at [off] opacity (Material's 0.12 for a ground, 0.38 for text). */
+private fun Context.orOff(@ColorRes id: Int, off: Float) = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+    intArrayOf(androidx.core.graphics.ColorUtils.setAlphaComponent(col(R.color.ink), (off * 255).toInt()), col(id)))
+
 fun Context.button(label: CharSequence, kind: Btn = Btn.FILLED, @DrawableRes iconRes: Int? = null, onClick: (View) -> Unit = {}): MaterialButton {
     val attr = when (kind) {
         Btn.OUTLINED, Btn.CRIT_OUTLINED -> com.google.android.material.R.attr.materialButtonOutlinedStyle
@@ -101,21 +105,23 @@ fun Context.button(label: CharSequence, kind: Btn = Btn.FILLED, @DrawableRes ico
     val b = MaterialButton(this, null, attr)
     when (kind) {
         Btn.TONAL -> {
-            b.backgroundTintList = ColorStateList.valueOf(col(R.color.tonal))
-            b.setTextColor(col(R.color.on_tonal)); b.iconTint = ColorStateList.valueOf(col(R.color.on_tonal))
+            b.backgroundTintList = orOff(R.color.tonal, 0.12f)
+            b.setTextColor(orOff(R.color.on_tonal, 0.38f)); b.iconTint = orOff(R.color.on_tonal, 0.38f)
         }
         Btn.CRIT -> {
-            b.backgroundTintList = ColorStateList.valueOf(col(R.color.crit))
-            b.setTextColor(col(R.color.on_crit)); b.iconTint = ColorStateList.valueOf(col(R.color.on_crit))
+            b.backgroundTintList = orOff(R.color.crit, 0.12f)
+            b.setTextColor(orOff(R.color.on_crit, 0.38f)); b.iconTint = orOff(R.color.on_crit, 0.38f)
         }
         Btn.CRIT_OUTLINED -> {
-            b.strokeColor = ColorStateList.valueOf(col(R.color.crit))
-            b.setTextColor(col(R.color.crit)); b.iconTint = ColorStateList.valueOf(col(R.color.crit))
+            b.strokeColor = orOff(R.color.crit, 0.12f)
+            b.setTextColor(orOff(R.color.crit, 0.38f)); b.iconTint = orOff(R.color.crit, 0.38f)
         }
         Btn.ON_MAP -> {
             b.backgroundTintList = ColorStateList.valueOf(col(R.color.chip))
             b.setTextColor(col(R.color.ink)); b.iconTint = ColorStateList.valueOf(col(R.color.ink))
             b.elevation = dpf(2f)
+            // a shadow doesn't show on the dark map
+            if (isDark()) { b.strokeWidth = dp(1); b.strokeColor = ColorStateList.valueOf(col(R.color.outline)) }
             b.setPadding(dp(16), 0, dp(16), 0)
         }
         else -> {}
@@ -123,6 +129,9 @@ fun Context.button(label: CharSequence, kind: Btn = Btn.FILLED, @DrawableRes ico
     b.text = label
     b.isAllCaps = false
     iconRes?.let { b.setIconResource(it); b.iconSize = dp(18); b.iconPadding = dp(8) }
+    // the icon stays beside its label: in a wide button next to the centred text, on a text button with two lines at the start
+    if (kind == Btn.TEXT) { if (iconRes != null) b.gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+    else b.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
     b.setOnClickListener(onClick)
     return b
 }
@@ -205,7 +214,21 @@ class OutlinedField(ctx: Context) : com.google.android.material.textfield.TextIn
         hintTextColor = android.content.res.ColorStateList.valueOf(ctx.col(R.color.focus))
     }
     override fun addView(child: View, index: Int, params: ViewGroup.LayoutParams) {
-        if (child is android.widget.EditText) child.background = null
+        if (child is android.widget.EditText) {
+            child.background = null
+            // the padding went with the background: without it the text touches the box
+            child.setPaddingRelative(dp(16), dp(16), dp(16), dp(16))
+        }
         super.addView(child, index, params)
     }
+}
+
+/** The product name of a board the firmware reports ("wio_tracker_l1"); an unknown one as it is. */
+fun Context.boardName(b: String): String = when (b) {
+    "wio_tracker_l1" -> getString(R.string.board_wio)
+    "meshtracker_x1" -> getString(R.string.board_x1)
+    "thinknode_m3" -> getString(R.string.board_m3)
+    "heltec_wifi_lora32_v3" -> getString(R.string.board_heltec_v3)
+    "heltec_wifi_lora32_v43" -> "Heltec WiFi LoRa 32 V4.3"
+    else -> b
 }

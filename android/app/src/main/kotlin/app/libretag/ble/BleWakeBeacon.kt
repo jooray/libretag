@@ -84,6 +84,8 @@ class BleWakeBeacon(private val app: LibreTagApp) {
         poke.trySend(Unit)
     }
 
+    fun poke() { poke.trySend(Unit) }
+
     suspend fun run() {
         app.scope.launch { app.ble.seen.collect { poke.trySend(Unit) } }
         while (true) {

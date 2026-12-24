@@ -59,21 +59,37 @@ object Market {
     fun claimProof(p: ByteArray, pubkeyHex: String): String = sha256(p + (pubkeyHex.unhex() ?: ByteArray(0))).hex()
 
     /**
+     * A "command sent" note of a key that is only announced: how long the tag's answer or the owner's deletion may
+     * take (the answer leaves the tag within 2 s, PROTOCOL.md 3.5; the same time as the answer wait of 4.3).
+     */
+    const val HINT_WAIT_MS = 8_000L
+
+    /**
      * The command claim round (PROTOCOL.md 4.1), one decision per stage; market.cmd_round_step in Python and
      * lt_bridge_cmd_round_step in C, vectors mailbox-v2.json "cmd_round". Stage "round" (after the claim wait):
-     * send (won), takeover (the runner-up waits) or lost. Stage "takeover": noted (a counting "command sent" note
-     * names the entry, whenever it came), gone (deleted), wait, late or send. [ageMs] counts from the hearing.
+     * noted, send (won), wait (won, but a hint came), takeover (the runner-up waits) or lost. Stage "takeover": noted
+     * (a "command sent" note of a trusted key, a peer or a key in the entry's p, names the entry, whenever it came),
+     * gone (deleted, or the tag answered), wait, lost, late or send. [ageMs] counts from the hearing.
      * [answerWaitMs] > 0: a send of the entry's group for another report is known, so the winner may be in its
      * answer wait (4.3): "wait" until the report is [answerWaitMs] + [takeoverMs] old, then ask again with 0.
+     * [hintAgeMs]: the age of the first note of a key that is only announced, since the report was heard (null: none).
+     * It proves nothing, so it delays the send by [hintWaitMs] and does not end it. The runner-up waits
+     * [takeoverMs] longer: after one note both wait, and it must see the winner's send. [lateEntry]: the entry came after
+     * its report. The tag may then have an ACK without MORE and stop listening before that delay is over, so the
+     * winner sends at once and the runner-up not at all.
      */
     fun cmdRoundStep(
         stage: String, place: Int, noted: Boolean, pending: Boolean, ageMs: Long,
         lateMaxMs: Long = 40_000, answerWaitMs: Long = 0, takeoverMs: Long = 4_000,
+        hintAgeMs: Long? = null, lateEntry: Boolean = false, hintWaitMs: Long = HINT_WAIT_MS,
     ): String = when {
-        stage == "round" -> if (place == 0) "send" else if (place == 1) "takeover" else "lost"
         noted -> "noted"
+        stage == "round" && place == 0 -> if (hintAgeMs != null && !lateEntry) "wait" else "send"
+        stage == "round" -> if (place == 1) "takeover" else "lost"
         !pending -> "gone"
+        hintAgeMs != null && lateEntry -> "lost"
         answerWaitMs > 0 && ageMs < answerWaitMs + takeoverMs -> "wait"
+        hintAgeMs != null && hintAgeMs < hintWaitMs + (if (place == 0) 0 else takeoverMs) -> "wait"
         ageMs <= lateMaxMs -> "send"
         else -> "late"
     }

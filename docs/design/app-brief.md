@@ -111,8 +111,9 @@ No bottom navigation bar: the app has one main goal (tags). Settings are in the 
   - on the right the age ("12 min") and battery (icon and %);
   - a ticket for a waiting command.
 - **Order:** alarms on top, then by age.
-- **Empty state:** "Plug a tag into this phone with a USB-C cable to pair it." and an illustration of a cable.
-- **FAB:** "+ Add tag".
+- **Banners** (offline, repeater map) are the first items of the list and scroll away with it.
+- **Empty state:** "Plug a tag into this phone with a USB-C cable to pair it." and an illustration of a cable. It takes the whole height (no map without tags) and scrolls on a short window or with a large font.
+- **FAB:** "+ Add tag"; only the icon while the list is scrolled down.
 
 ### 5.2 Tag detail
 

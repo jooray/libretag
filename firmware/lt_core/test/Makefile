@@ -7,7 +7,7 @@ SECP_DEFS = -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_S
             -DECMULT_WINDOW_SIZE=8 -DCOMB_BLOCKS=11 -DCOMB_TEETH=6
 SECP_SRC = $(SECP)/src/secp256k1.c $(SECP)/src/precomputed_ecmult.c $(SECP)/src/precomputed_ecmult_gen.c
 
-all: host_test nostr_test region_test qm_test link_test bridge_test
+all: host_test nostr_test region_test qm_test link_test bridge_test tag_test
 
 cmd_order_vectors.h: gen_cmd_order.py ../../../docs/vectors/command-order-v1.json
 	python3 gen_cmd_order.py
@@ -37,6 +37,13 @@ qm_test: qm_test.c openssl_hooks.c ../lt_core.c ../lt_core.h ../lt_region.c ../l
 link_test: link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c ../lt_core.h
 	$(CC) $(CFLAGS) -o $@ link_test.c openssl_hooks.c ../lt_core.c ../lt_link.c $(LDFLAGS) -lm
 
+tag_test: tag_test.c ../lt_tag_rules.h
+	$(CC) $(CFLAGS) -o $@ tag_test.c
+
+# functions cut out of ZephCore's main_tracker.cpp; skipped without the ZephCore checkout
+tracker_sim:
+	OPENSSL=$(OPENSSL) python3 tracker_sim.py
+
 bridge_test: bridge_test.c lt2_vectors.h lock_vectors.h cmd_round_vectors.h openssl_hooks.c ../lt_bridge_core.c ../lt_bridge_core.h ../lt_road.c ../lt_road.h ../lt_nostr.c ../lt_core.c ../lt_region.c ../lt_country_grid.c ../lt_subregion_grid.c ../lt_secp_libsecp256k1.c secp256k1.o
 	$(CC) $(CFLAGS) -I$(SECP)/include -o $@ bridge_test.c openssl_hooks.c ../lt_bridge_core.c ../lt_road.c ../lt_nostr.c ../lt_core.c \
 	    ../lt_region.c ../lt_country_grid.c ../lt_subregion_grid.c ../lt_secp_libsecp256k1.c secp256k1.o $(LDFLAGS) -lm
@@ -48,8 +55,10 @@ test: all
 	./nostr_test
 	./region_test
 	./bridge_test
+	./tag_test
+	$(MAKE) tracker_sim
 
 clean:
-	rm -f host_test nostr_test region_test qm_test link_test bridge_test *.o
+	rm -f host_test nostr_test region_test qm_test link_test bridge_test tag_test *.o
 
-.PHONY: all test clean
+.PHONY: all test clean tracker_sim

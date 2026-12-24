@@ -748,11 +748,12 @@
     ]
   },
   "cmd_round": {
-    "note": "PROTOCOL.md 4.1 command claim round: claim_wait 1.5 s, cmd_takeover 4 s, late_max 40 s. counts: whether a rival command claim counts (p null: this bridge has no P for y). steps: the decision after the round (place among the counted claims) and after the runner-up's takeover wait. noted: a counting \"command sent\" note names the entry, whenever it came (also before the round, or before the entry reached this bridge). answer_wait_ms: 8000 when this bridge knows a send of the entry's group for another report, so the winner may be in its answer wait (PROTOCOL.md 4.3); the runner-up then waits until the report is answer_wait_ms + takeover_ms old and asks again with answer_wait_ms 0. age_ms counts from the hearing of the report.",
+    "note": "PROTOCOL.md 4.1 command claim round: claim_wait 1.5 s, cmd_takeover 4 s, late_max 40 s. counts: whether a rival command claim counts (p null: this bridge has no P for y). steps: the decision after the round (place among the counted claims) and after the runner-up's takeover wait. noted: a \"command sent\" note of a trusted key (a peer, or a key the entry names in p) names the entry, whenever it came (also before the round, or before the entry reached this bridge). hint_age_ms: the age of the first such note of a key that is only announced, since this bridge heard the report (null: none); it delays the winner's send by hint_wait_ms, the runner-up's by takeover_ms more. late_entry: the entry came after its report. pending: not deleted, and no answer of the tag seen. answer_wait_ms: 8000 when this bridge knows a send of the entry's group for another report, so the winner may be in its answer wait (PROTOCOL.md 4.3); the runner-up then waits until the report is answer_wait_ms + takeover_ms old and asks again with answer_wait_ms 0. age_ms counts from the hearing of the report.",
     "claim_wait_ms": 1500,
     "takeover_ms": 4000,
     "late_max_ms": 40000,
     "answer_wait_ms": 8000,
+    "hint_wait_ms": 8000,
     "counts": [
       {
         "note": "announced, proof of the heard P",
@@ -862,6 +863,8 @@
         "pending": true,
         "age_ms": 2000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "send"
       },
       {
@@ -871,7 +874,9 @@
         "pending": true,
         "age_ms": 2000,
         "answer_wait_ms": 0,
-        "step": "send"
+        "hint_age_ms": null,
+        "late_entry": false,
+        "step": "noted"
       },
       {
         "stage": "round",
@@ -880,6 +885,8 @@
         "pending": true,
         "age_ms": 2000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "takeover"
       },
       {
@@ -889,6 +896,8 @@
         "pending": true,
         "age_ms": 2000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "lost"
       },
       {
@@ -898,6 +907,8 @@
         "pending": true,
         "age_ms": 2000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "lost"
       },
       {
@@ -907,6 +918,8 @@
         "pending": true,
         "age_ms": 6000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "send"
       },
       {
@@ -916,6 +929,8 @@
         "pending": true,
         "age_ms": 6000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "noted"
       },
       {
@@ -925,6 +940,8 @@
         "pending": false,
         "age_ms": 6000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "gone"
       },
       {
@@ -934,6 +951,8 @@
         "pending": true,
         "age_ms": 40000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "send"
       },
       {
@@ -943,6 +962,8 @@
         "pending": true,
         "age_ms": 40500,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "late"
       },
       {
@@ -952,6 +973,8 @@
         "pending": false,
         "age_ms": 50000,
         "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "noted"
       },
       {
@@ -962,6 +985,8 @@
         "pending": true,
         "age_ms": 5500,
         "answer_wait_ms": 8000,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "wait"
       },
       {
@@ -972,6 +997,8 @@
         "pending": true,
         "age_ms": 11999,
         "answer_wait_ms": 8000,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "wait"
       },
       {
@@ -982,6 +1009,8 @@
         "pending": true,
         "age_ms": 12000,
         "answer_wait_ms": 8000,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "send"
       },
       {
@@ -992,6 +1021,8 @@
         "pending": true,
         "age_ms": 9000,
         "answer_wait_ms": 8000,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "noted"
       },
       {
@@ -1002,7 +1033,201 @@
         "pending": false,
         "age_ms": 6000,
         "answer_wait_ms": 8000,
+        "hint_age_ms": null,
+        "late_entry": false,
         "step": "gone"
+      },
+      {
+        "note": "a trusted note during the own round, runner-up",
+        "stage": "round",
+        "place": 1,
+        "noted": true,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": null,
+        "late_entry": false,
+        "step": "noted"
+      },
+      {
+        "note": "won, but an announced key says it sent: wait for the answer",
+        "stage": "round",
+        "place": 0,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 1000,
+        "late_entry": false,
+        "step": "wait"
+      },
+      {
+        "note": "the runner-up looks at the hint after its takeover wait",
+        "stage": "round",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 1000,
+        "late_entry": false,
+        "step": "takeover"
+      },
+      {
+        "note": "third place never sends",
+        "stage": "round",
+        "place": 2,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 1000,
+        "late_entry": false,
+        "step": "lost"
+      },
+      {
+        "note": "a late entry: the winner sends at once",
+        "stage": "round",
+        "place": 0,
+        "noted": false,
+        "pending": true,
+        "age_ms": 2000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 1000,
+        "late_entry": true,
+        "step": "send"
+      },
+      {
+        "note": "the winner, 7.999 s after the hint",
+        "stage": "takeover",
+        "place": 0,
+        "noted": false,
+        "pending": true,
+        "age_ms": 9500,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 7999,
+        "late_entry": false,
+        "step": "wait"
+      },
+      {
+        "note": "the winner, 8 s after the hint, no answer",
+        "stage": "takeover",
+        "place": 0,
+        "noted": false,
+        "pending": true,
+        "age_ms": 9500,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 8000,
+        "late_entry": false,
+        "step": "send"
+      },
+      {
+        "note": "the runner-up, 4 s after the hint",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 6000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 4000,
+        "late_entry": false,
+        "step": "wait"
+      },
+      {
+        "note": "the runner-up, 11.999 s after the hint",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 13500,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 11999,
+        "late_entry": false,
+        "step": "wait"
+      },
+      {
+        "note": "the runner-up, 12 s after the hint, no answer",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 13500,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 12000,
+        "late_entry": false,
+        "step": "send"
+      },
+      {
+        "note": "answered or deleted after the hint",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": false,
+        "age_ms": 10000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 8000,
+        "late_entry": false,
+        "step": "gone"
+      },
+      {
+        "note": "a trusted note after the hint",
+        "stage": "takeover",
+        "place": 1,
+        "noted": true,
+        "pending": true,
+        "age_ms": 10000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 8000,
+        "late_entry": false,
+        "step": "noted"
+      },
+      {
+        "note": "a late entry: no delayed send",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 6000,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 4000,
+        "late_entry": true,
+        "step": "lost"
+      },
+      {
+        "note": "the hint came too late in the window",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 40500,
+        "answer_wait_ms": 0,
+        "hint_age_ms": 12000,
+        "late_entry": false,
+        "step": "late"
+      },
+      {
+        "note": "hint nearly over, still inside answer wait + takeover",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 11900,
+        "answer_wait_ms": 8000,
+        "hint_age_ms": 11500,
+        "late_entry": false,
+        "step": "wait"
+      },
+      {
+        "note": "answer wait over, the hint is newer",
+        "stage": "takeover",
+        "place": 1,
+        "noted": false,
+        "pending": true,
+        "age_ms": 12000,
+        "answer_wait_ms": 8000,
+        "hint_age_ms": 4000,
+        "late_entry": false,
+        "step": "wait"
       }
     ]
   }

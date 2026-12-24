@@ -37,6 +37,10 @@ import kotlinx.coroutines.launch
 class ZoneEditor(ctx: Context, private val center: Pair<Double, Double>?, mark: Pair<String, String>, tagName: String) : LinearLayout(ctx) {
     val map = TagMap(ctx)
     val panel: LinearLayout = ctx.vbox { setPadding(dp(20), dp(12), dp(20), dp(12)) }
+    /** under the panel and never scrolled away: the hint, the result line and the draft's buttons; empty (and gone) without a draft */
+    val footer: LinearLayout = ctx.vbox { setPadding(dp(20), dp(4), dp(20), dp(12)); visibility = GONE }
+    /** a phone on its side: the panel beside the map, both would be slits one above the other */
+    private val beside = resources.configuration.let { it.screenHeightDp < 480 && it.screenWidthDp > it.screenHeightDp }
     var others: List<Zone> = emptyList()
         set(v) { field = v; redraw() }
     var draft: Zone? = null
@@ -51,27 +55,37 @@ class ZoneEditor(ctx: Context, private val center: Pair<Double, Double>?, mark: 
     private val overlay = ZoneEditOverlay(ctx, { gp -> tap(gp.latitude, gp.longitude) }) { r -> resize(r.toInt()) }
 
     init {
-        orientation = VERTICAL
+        orientation = if (beside) HORIZONTAL else VERTICAL
         map.setOverlays(overlay)
         overlay.tagName = tagName
         overlay.tag = center?.let { Triple(it.first, it.second, mark) }
-        overlay.labelFor = { z -> z.name + " · " + Format.distance(context, z.radiusM) }
-        addView(map, LayoutParams(MATCH, 0, 1f))
+        overlay.labelFor = { z -> listOf(z.name.trim(), Format.distance(context, z.radiusM)).filter { it.isNotEmpty() }.joinToString(" · ") }
         val scroll = NestedScrollView(ctx).apply { addView(panel) }
-        addView(ctx.divider())
-        addView(scroll, LayoutParams(MATCH, WRAP))
-        // the panel takes at most 45 % under the map
-        viewTreeObserver.addOnGlobalLayoutListener {
-            val max = (height * 0.45f).toInt()
+        if (beside) {
+            addView(map, LayoutParams(0, MATCH, 1f))
+            addView(ctx.vbox { addView(scroll, LayoutParams(MATCH, 0, 1f)); addView(footer, lp()) }, LayoutParams(0, MATCH, 1f))
+        } else {
+            addView(map, LayoutParams(MATCH, 0, 1f))
+            addView(ctx.divider())
+            addView(scroll, LayoutParams(MATCH, WRAP))
+            addView(footer, lp())
+        }
+        // the panel takes at most 40 % under the map
+        if (!beside) viewTreeObserver.addOnGlobalLayoutListener {
+            val max = (height * 0.4f).toInt()
             val want = if (panel.height > max) max else WRAP
             if (scroll.layoutParams.height != want) { scroll.layoutParams = (scroll.layoutParams as LayoutParams).apply { height = want }; scroll.requestLayout() }
         }
         map.post { fit() }
     }
 
+    /** the draft as it was before the window changed (rotation, fold) */
+    fun restore(z: Zone?, wasMoved: Boolean) { moved = wasMoved; draft = z }
+
+    /** The draft fills the map, or its handle covers it; without one, all places and the tag. */
     fun fit() {
-        val pts = (others + listOfNotNull(draft)).map { Triple(it.lat, it.lon, it.radiusM * 1.5) } +
-            listOfNotNull(center?.let { Triple(it.first, it.second, 300.0) })
+        val pts = draft?.let { listOf(Triple(it.lat, it.lon, it.radiusM * 2.0)) }
+            ?: (others.map { Triple(it.lat, it.lon, it.radiusM * 1.5) } + listOfNotNull(center?.let { Triple(it.first, it.second, 300.0) }))
         if (pts.isNotEmpty()) map.fit(pts, 17.0) else map.map.controller.setZoom(7.0)
     }
 
@@ -135,9 +149,11 @@ class DraftPanel(
         ed.panel.addView(sizeLabel, lp().margins(t = a.dp(12)))
         ed.panel.addView(slider, lp())
         notify?.let { ed.panel.addView(it.view(a, withYouNote)) }
-        ed.panel.addView(hint, lp().margins(t = a.dp(4)))
-        ed.panel.addView(status, lp().margins(t = a.dp(8)))
-        ed.panel.addView(actions, lp().margins(t = a.dp(12)))
+        ed.footer.removeAllViews()
+        ed.footer.addView(hint, lp().margins(t = a.dp(4)))
+        ed.footer.addView(status, lp().margins(t = a.dp(4)))
+        ed.footer.addView(actions, lp().margins(t = a.dp(4)))
+        ed.footer.visibility = View.VISIBLE
         ed.onDraft = { sync() }
         // the circle's label on the map follows the name
         nameEdit.addTextChangedListener(object : android.text.TextWatcher {
@@ -223,7 +239,8 @@ class ZonesActivity : AppCompatActivity() {
         val editing = t.zones.firstOrNull { it.name == place }
         editor.others = t.zones.filter { it.name != place }
         val adding = editing == null
-        val notify = if (adding) PlaceLogic.effective(null, t.type).let { NotifyChoice(it, it) } else null
+        val was = savedInstanceState?.getBundle(KEY_DRAFT)
+        val notify = if (adding) PlaceLogic.effective(null, t.type).let { NotifyChoice(was?.getBoolean("leave") ?: it, was?.getBoolean("arrive") ?: it) } else null
         panel = DraftPanel(this, editor, t.name, notify, t.knownDevices.isNotEmpty() && !t.people)
         val home = getString(R.string.zone_home)
         if (adding) {
@@ -234,6 +251,13 @@ class ZonesActivity : AppCompatActivity() {
         } else {
             panel.nameEdit.setText(editing!!.name)
             editor.draft = editing
+        }
+        if (was != null) {
+            stored = was.getBoolean("stored")
+            val name = was.getString("name").orEmpty()
+            editor.restore(if (was.containsKey("lat")) Zone(name.ifBlank { " " }, was.getDouble("lat"), was.getDouble("lon"), was.getInt("radius")) else null,
+                 was.getBoolean("moved"))
+            panel.nameEdit.setText(name)
         }
         panel.sync()
         go = button(getString(if (adding) R.string.place_add_btn else R.string.save)) { save() }
@@ -255,6 +279,19 @@ class ZonesActivity : AppCompatActivity() {
         }
         setContentView(col)
         col.insetPadding(top = true, bottom = true)
+    }
+
+    /** The place being drawn survives a rotation or a fold. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!::panel.isInitialized) return
+        outState.putBundle(KEY_DRAFT, Bundle().apply {
+            putString("name", panel.nameEdit.text?.toString().orEmpty())
+            putBoolean("moved", editor.moved)
+            putBoolean("stored", stored)
+            panel.choice?.let { putBoolean("leave", it.leave); putBoolean("arrive", it.arrive) }
+            editor.draft?.let { putDouble("lat", it.lat); putDouble("lon", it.lon); putInt("radius", it.radiusM) }
+        })
     }
 
     override fun onResume() { super.onResume(); if (::editor.isInitialized) editor.map.onResume() }
@@ -316,6 +353,7 @@ class ZonesActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_ADD = "add_place"
         const val EXTRA_PLACE = "place"
+        private const val KEY_DRAFT = "draft"
 
         /** where the tag was last: its newest fix, else a usable estimate */
         fun fixOf(t: Tracker): Pair<Double, Double>? = t.lastFix?.let { it.lat to it.lon }

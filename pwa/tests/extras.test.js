@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { answering } from './helpers.js';
 import { App } from '../src/lib/app.js';
 import { derive, restore } from '../src/lib/backup.js';
 import { distanceM, zoneStep } from '../src/lib/geo.js';
@@ -122,7 +123,7 @@ describe('making a backup from the web', () => {
   it('generates a valid 12-word phrase and writes copy A that restores', async () => {
     const app = new App();
     const published = [];
-    app.pool = { querySync: async () => [], publish: (_r, ev) => { published.push(ev); return [Promise.resolve('ok')]; }, listConnectionStatus: () => new Map(), close() {}, subscribeMany: () => ({ close() {} }) };
+    app.pool = { ensureRelay: answering(), publish: (_r, ev) => { published.push(ev); return [Promise.resolve('ok')]; }, listConnectionStatus: () => new Map(), close() {}, subscribeMap: () => ({ close() {} }) };
     const { chain, tag } = makeTag({ ...parseKeyInput(K0('0a')), name: 'Car', type: 'vehicle' }, []);
     app.tags.push({ ...tag, chain, positions: [], lastN: -1, extra: { zones: [], future_field: 7 }, intervalMin: 120 });
     const phrase = app.newPhrase();

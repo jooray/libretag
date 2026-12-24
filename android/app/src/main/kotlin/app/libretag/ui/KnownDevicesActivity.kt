@@ -14,6 +14,7 @@ import app.libretag.CommandKind
 import app.libretag.R
 import app.libretag.data.BleSeenRec
 import app.libretag.data.KnownDevice
+import app.libretag.data.KnownList
 import app.libretag.data.Tracker
 import app.libretag.usb.BleAddressKind
 import app.libretag.usb.BleDevice
@@ -116,12 +117,22 @@ class KnownDevicesActivity : ScreenActivity() {
         picked = t.knownDevices.map { it.address }.toMutableSet()
         setTitles(getString(R.string.menu_known), t.name)
         usbh = UsbHelper(this) { render() }
-        usbh.start()
         // 0.8.0: or over Bluetooth after a restart of the tag
         bleh = BleConsoleHelper(this, { tagId }) { render() }
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { app.usb.state.collect { render() } } }
+        // last: with nothing on the cable start() renders at once, and the page needs both helpers
+        usbh.start()
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { app.usb.state.collect { render(); onConnected() } } }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { app.store.trackers.collect { render() } } }
     }
+
+    /** The tag came on the cable or Bluetooth: a list changed without it is written, and phones only the tag knows are shown. */
+    private fun onConnected() {
+        val t = app.store.get(tagId) ?: return
+        val on = app.usb.tagFor(t)
+        if (on && !wasOn) { if (KnownList.waits(t)) changed() else lifecycleScope.launch { TagOps.adoptPhones(t) } }
+        wasOn = on
+    }
+    private var wasOn = false
 
     /** The list's state on the tag, one vocabulary with places: on the tag, writing, waits for the cable. */
     private fun savedChip(t: Tracker, onCable: Boolean): View = placeChip(when {
@@ -156,12 +167,12 @@ class KnownDevicesActivity : ScreenActivity() {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 addView(savedChip(t, onCable))
                 addView(iconButton(R.drawable.ic_trash, getString(R.string.a11y_delete_device, d.name.ifBlank { d.address }), R.color.ink2) {
-                    app.store.updateTracker(t.id) { it.copy(knownDevices = it.knownDevices - d, knownOnTag = false) }
+                    app.store.updateTracker(t.id) { KnownList.remove(it, d.address) }
                     picked.remove(d.address)
                     changed()
                 })
             }, onClick = if (d.kind == "name") null else ({ rename(t, d) })))
-        if (t.knownDevices.isNotEmpty() && !t.knownOnTag && !onCable) para(getString(R.string.kd_waits_cable_sub, t.name))
+        if (KnownList.waits(t) && !onCable) para(getString(R.string.kd_waits_cable_sub, t.name))
         hr()
         // scan over the cable
         h3(getString(R.string.kd_seen_now))
@@ -175,10 +186,7 @@ class KnownDevicesActivity : ScreenActivity() {
             for (d in ConsoleParsers.forPicking(list)) {
                 pad(deviceRow(d, d.address in picked) { on ->
                     if (on) picked += d.address else picked -= d.address
-                    app.store.updateTracker(t.id) { cur ->
-                        val keep = cur.knownDevices.filter { it.address != d.address }
-                        cur.copy(knownDevices = if (on) keep + TagOps.knownFrom(d) else keep, knownOnTag = false)
-                    }
+                    app.store.updateTracker(t.id) { if (on) KnownList.add(it, TagOps.knownFrom(d)) else KnownList.remove(it, d.address) }
                     changed()
                 })
             }
@@ -200,10 +208,7 @@ class KnownDevicesActivity : ScreenActivity() {
                     d.rssi, 1, d.company, d.name)
                 pad(deviceRow(dev, d.address in picked) { on ->
                     if (on) picked += d.address else picked -= d.address
-                    app.store.updateTracker(t.id) { cur ->
-                        val keep = cur.knownDevices.filter { it.address != d.address }
-                        cur.copy(knownDevices = if (on) keep + TagOps.knownFrom(dev) else keep, knownOnTag = false)
-                    }
+                    app.store.updateTracker(t.id) { if (on) KnownList.add(it, TagOps.knownFrom(dev)) else KnownList.remove(it, d.address) }
                     changed()
                 })
             }
@@ -300,8 +305,8 @@ class KnownDevicesActivity : ScreenActivity() {
                     val addr = irk.address ?: "phone"
                     val same = it.knownDevices.firstOrNull { d -> d.kind == "irk" && d.address == addr }
                     it.copy(knownDevices = it.knownDevices.filter { d -> d !== same } +
-                        KnownDevice(addr, same?.name?.takeIf { n -> n.isNotBlank() } ?: phoneName(it.knownDevices), "irk", null, System.currentTimeMillis()),
-                        knownOnTag = it.knownOnTag)
+                        KnownDevice(addr, same?.name?.takeIf { n -> n.isNotBlank() } ?: TagOps.phoneName(it.knownDevices), "irk", null, System.currentTimeMillis()),
+                        knownRemoved = it.knownRemoved.filterNot { r -> r.equals(addr, ignoreCase = true) }, knownOnTag = it.knownOnTag)
                 }
                 MaterialAlertDialogBuilder(this@KnownDevicesActivity).setTitle(R.string.kd_pair_title).setMessage(R.string.kd_pair_ok)
                     .setPositiveButton(R.string.ok, null).show()
@@ -310,18 +315,6 @@ class KnownDevicesActivity : ScreenActivity() {
             }
             render()
         }
-    }
-
-    /**
-     * A name for a newly paired phone. The tracker reports only the phone's identity address
-     * (`PAIR bonded with <addr> (public)`), and Android does not tell an app its own Bluetooth
-     * address, so the app cannot say whether it was this phone: "Phone", then "Phone 2", "Phone 3".
-     */
-    private fun phoneName(known: List<KnownDevice>): String {
-        val taken = known.map { it.name }.toSet()
-        val first = getString(R.string.kd_phone)
-        if (first !in taken) return first
-        return (2..99).map { getString(R.string.kd_phone_n, it) }.firstOrNull { it !in taken } ?: first
     }
 
     /** The name is only a label in the app (the tag matches by address or key), so any entry but a name anchor can be renamed. */

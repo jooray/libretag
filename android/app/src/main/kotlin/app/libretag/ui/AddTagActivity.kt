@@ -20,6 +20,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.libretag.LibreTagApp
@@ -45,6 +47,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -55,22 +58,39 @@ import kotlinx.coroutines.launch
  * page is never rebuilt (or scrolled to the top) while the tag works.
  */
 class AddTagActivity : AppCompatActivity() {
+    /** What the wizard knows, kept over a rotation: the pairing writes its result here, whichever screen shows it. */
+    class Model : ViewModel() {
+        var step = WizardSteps.PLUG
+        var name = ""
+        var type = "thing"
+        var mark: Pair<String, String> = Marks.free(LibreTagApp.instance.store.trackers.value.map { it.markColor to it.markSymbol })
+        var markOpen = false
+        /** GPS places added here, written at pairing */
+        val zones = mutableListOf<Zone>()
+        /** notify choices for Wi-Fi places snapped here (the tag has the places already), applied once paired */
+        val wifiNotify = mutableListOf<Triple<String, Boolean, Boolean>>()
+        @Volatile var pairing = false
+        /** goes up when a pairing ends: the screen shows the result */
+        val pairingsDone = MutableStateFlow(0)
+        var pairedId: String? = null
+        var partial = false
+    }
+
     private val app get() = LibreTagApp.instance
+    private val m by lazy { ViewModelProvider(this)[Model::class.java] }
     private lateinit var usbh: UsbHelper
-    private var step = WizardSteps.PLUG
-    private var name = ""
-    private var type = "thing"
-    private var mark: Pair<String, String> = Marks.free(app.store.trackers.value.map { it.markColor to it.markSymbol })
-    private var markOpen = false
-    /** GPS places added here, written at pairing */
-    private var zones = mutableListOf<Zone>()
-    /** notify choices for Wi-Fi places snapped here (the tag has the places already), applied once paired */
-    private val wifiNotify = mutableListOf<Triple<String, Boolean, Boolean>>()
+    private var step: Int get() = m.step; set(v) { m.step = v }
+    private var name: String get() = m.name; set(v) { m.name = v }
+    private var type: String get() = m.type; set(v) { m.type = v }
+    private var mark: Pair<String, String> get() = m.mark; set(v) { m.mark = v }
+    private var markOpen: Boolean get() = m.markOpen; set(v) { m.markOpen = v }
+    private val zones get() = m.zones
+    private val wifiNotify get() = m.wifiNotify
     private var zoneEditor: ZoneEditor? = null
     private var restList: LinearLayout? = null
-    private var pairing = false
-    private var pairedId: String? = null
-    private var partial = false
+    private val pairing: Boolean get() = m.pairing
+    private var pairedId: String? get() = m.pairedId; set(v) { m.pairedId = v }
+    private var partial: Boolean get() = m.partial; set(v) { m.partial = v }
     private var resetting = false
     private var supportShown = false
 
@@ -118,6 +138,7 @@ class AddTagActivity : AppCompatActivity() {
             override fun handleOnBackPressed() { if (WizardSteps.inFlow(step)) go(step - 1) else close() }
         })
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { app.usb.state.collect { if (step == WizardSteps.PLUG) render() } } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { m.pairingsDone.collect { if (step == WizardSteps.DONE) render() } } }
         usbh.start()
         render()
     }
@@ -217,7 +238,7 @@ class AddTagActivity : AppCompatActivity() {
                     if (st is UsbState.Failed || st is UsbState.NeedPermission) addView(button(getString(R.string.try_again), Btn.OUTLINED) { usbh.reconnect() }, lp(WRAP, WRAP).margins(t = dp(12)))
                 })
                 tag.find == UsbFind.NEW -> addView(card(getString(R.string.wz_new_found), R.drawable.ic_check) {
-                    cardText(listOfNotNull(tag.board ?: tag.productName, tag.version?.let { getString(R.string.wz_fw, it) },
+                    cardText(listOfNotNull(tag.board?.let { boardName(it) } ?: tag.productName, tag.version?.let { getString(R.string.wz_fw, it) },
                         tag.status.battery?.let { getString(R.string.svc_battery, it) }).joinToString(" · ") + ". " + getString(R.string.wz_new_text))
                     tag.version?.let { v -> if (ConsoleParsers.isOlder(v, BuildConfig.FIRMWARE_LATEST))
                         cardText(getString(R.string.wz_fw_old, BuildConfig.FIRMWARE_LATEST)) }
@@ -301,14 +322,7 @@ class AddTagActivity : AppCompatActivity() {
         val boards = (if (heltecOnCable()) listOf("heltec_wifi_lora32_v3") else listOf(DfuDevices.BOARD_WIO, DfuDevices.BOARD_X1, DfuDevices.BOARD_M3))
             .filter { BundledFirmware.availableFor(it) }
         if (boards.isEmpty()) return
-        val names = boards.map {
-            when (it) {
-                DfuDevices.BOARD_X1 -> getString(R.string.board_x1)
-                DfuDevices.BOARD_M3 -> getString(R.string.board_m3)
-                "heltec_wifi_lora32_v3" -> getString(R.string.board_heltec_v3)
-                else -> getString(R.string.board_wio)
-            }
-        }.toTypedArray()
+        val names = boards.map { boardName(it) }.toTypedArray()
         val product = (app.usb.state.value as? UsbState.Connected)?.tag?.productName ?: ""
         var pick = boards.indexOfFirst {
             when (it) {
@@ -371,7 +385,7 @@ class AddTagActivity : AppCompatActivity() {
             fun markRow() {
                 markBox.removeAllViews()
                 val (c, s) = mark
-                val markName = BlazeColors.markName(this@AddTagActivity, c, s).lowercase()
+                val markName = BlazeColors.markInline(this@AddTagActivity, c, s)
                 markBox.addView(hbox {
                     gravity = Gravity.CENTER_VERTICAL
                     minimumHeight = dp(56)
@@ -446,12 +460,7 @@ class AddTagActivity : AppCompatActivity() {
         val n = PlaceLogic.suggestName(getString(R.string.zone_home), taken)
         panel.nameEdit.setText(n)
         ed.draft = at?.let { Zone(n.ifBlank { " " }, it.first, it.second, DraftPanel.DEFAULT_R) }
-        ed.placeOnTap = { lat, lon -> Zone(panel.nameEdit.text?.toString().orEmpty().ifBlank { " " }, lat, lon, DraftPanel.DEFAULT_R) }
-        panel.sync()
-        if (zones.isNotEmpty()) panel.actions.addView(button(getString(R.string.cancel), Btn.TEXT) {
-            ed.placeOnTap = null; ed.draft = null; fillRest()
-        })
-        panel.actions.addView(button(getString(R.string.place_add_btn), Btn.FILLED, R.drawable.ic_plus) {
+        val add = button(getString(R.string.place_add_btn), Btn.FILLED, R.drawable.ic_plus) {
             val d = ed.draft ?: return@button
             val name = panel.name(taken) ?: return@button
             val c = panel.choice
@@ -462,7 +471,15 @@ class AddTagActivity : AppCompatActivity() {
             footer()
             fillRest()
             ed.announceForAccessibility(name)
-        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+        // nothing to add until the map was tapped
+        add.isEnabled = at != null
+        ed.placeOnTap = { lat, lon -> add.isEnabled = true; Zone(panel.nameEdit.text?.toString().orEmpty().ifBlank { " " }, lat, lon, DraftPanel.DEFAULT_R) }
+        panel.sync()
+        if (zones.isNotEmpty()) panel.actions.addView(button(getString(R.string.cancel), Btn.TEXT) {
+            ed.placeOnTap = null; ed.draft = null; fillRest()
+        })
+        panel.actions.addView(add, LinearLayout.LayoutParams(0, WRAP, 1f))
     }
 
     /** The places added so far, with Add a place (and the Wi-Fi snap for a tag that scans Wi-Fi). Refreshed in place. */
@@ -470,6 +487,7 @@ class AddTagActivity : AppCompatActivity() {
         val ed = zoneEditor
         val box = restList ?: ed?.panel ?: return
         box.removeAllViews()
+        ed?.footer?.let { it.removeAllViews(); it.visibility = View.GONE }
         val tag = app.usb.connected
         for (z in zones.toList()) box.addView(listItem(R.drawable.ic_zone, z.name, Format.distance(this, z.radiusM.toDouble()),
             iconButton(R.drawable.ic_trash, getString(R.string.a11y_delete_zone, z.name), R.color.ink2) {
@@ -503,15 +521,24 @@ class AddTagActivity : AppCompatActivity() {
         }.apply { onClosed = { if (step == WizardSteps.REST) { fillRest(); footer() } } }.show()
     }
 
-    /** Write everything to the tag, lock it, and add it to the app. The step names go to the log, not the screen. */
+    /**
+     * Write everything to the tag, lock it, and add it to the app. The step names go to the log, not the screen. It runs
+     * in the app's scope: a tag must not stay half paired, or unlocked, because the screen went away.
+     */
     private fun pair() {
         val tag = app.usb.connected ?: run { DiagLog.w(TAG, "pair: the tag isn't on the cable"); pairedId = null; render(); return }
         val key = tag.k0Hex ?: run { DiagLog.w(TAG, "pair: the tag gave no key"); pairedId = null; render(); return }
-        pairing = true; partial = false; render()
+        if (pairing) return
+        // what this run writes and where its result goes: the screen may be gone by then
+        val m = m
+        val type = type; val mark = mark; val zones = zones.toList(); val wifiNotify = wifiNotify.toList()
+        val screen = applicationContext
+        m.partial = false; m.pairing = true; render()
         val npub = app.store.ownerNpub
         val label = tagLabel()
         val people = Tracker.defaultUse(type) == Tracker.USE_PEOPLE
-        lifecycleScope.launch {
+        app.scope.launch {
+          try {
             val failed = mutableListOf<String>()
             val stillAfter = if (people) 0 else Tracker.DEFAULT_STILL_AFTER
             app.usb.session { c ->
@@ -526,8 +553,8 @@ class AddTagActivity : AppCompatActivity() {
             }
             val id = app.store.addOrUpdate(key, {
                 Tracker(name = label, keyHex = key.lowercase(), intervalMin = INTERVAL_MIN, reportEvery = REPORT_EVERY, type = type, markColor = mark.first, markSymbol = mark.second,
-                    zones = zones.toList(), createdAt = System.currentTimeMillis(), firmware = tag.version)
-            }) { it.copy(name = label, intervalMin = INTERVAL_MIN, reportEvery = REPORT_EVERY, type = type, markColor = mark.first, markSymbol = mark.second, zones = zones.toList(),
+                    zones = zones, createdAt = System.currentTimeMillis(), firmware = tag.version)
+            }) { it.copy(name = label, intervalMin = INTERVAL_MIN, reportEvery = REPORT_EVERY, type = type, markColor = mark.first, markSymbol = mark.second, zones = zones,
                 stillAfter = null, firmware = tag.version ?: it.firmware) }
             app.usb.update { it.copy(tagId = id, find = UsbFind.MINE) }
             // a Wi-Fi tag: the places snapped here are on it already; their switches are the app's
@@ -541,15 +568,18 @@ class AddTagActivity : AppCompatActivity() {
             if (zones.isNotEmpty() && app.usb.supports("zone") && TagOps.writeZones(t) != WriteResult.OK) failed += "zones"
             if (people && app.usb.supports("anchor")) TagOps.writeKnown(app.store.get(id)!!)
             // K0 is in the app now: lock the console (K0 leaves the tag, PROTOCOL.md 6)
-            val locked = app.usb.session { c -> c.command("lock").any { it.startsWith("OK locked") } } ?: false
-            if (!locked) failed += "lock"
+            if (!TagOps.lock()) failed += "lock"
             if (failed.isNotEmpty()) DiagLog.w(TAG, "pair ${t.name}: not taken: ${failed.joinToString(", ")}")
             if (npub != null) app.scope.launch { app.sendWelcome(app.store.get(id) ?: t) }
-            pairedId = id
-            pairing = false
-            partial = failed.isNotEmpty()
-            SupportAsk.onAction(this@AddTagActivity)
-            render()
+            m.pairedId = id
+            m.partial = failed.isNotEmpty()
+            SupportAsk.onAction(screen)
+          } catch (e: Exception) {
+            DiagLog.w(TAG, "pair: ${e.javaClass.simpleName}: ${e.message}")
+          } finally {
+            m.pairing = false
+            m.pairingsDone.value++
+          }
         }
     }
 

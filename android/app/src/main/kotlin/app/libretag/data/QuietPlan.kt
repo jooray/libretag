@@ -72,7 +72,13 @@ object QuietPlan {
     fun claimsSchedule(s: AnchorState, lastT: Long, nextInS: Long, intervalS: Long, now: Long): Boolean =
         toApp(s).claimsSchedule(lastT, nextInS, intervalS, now)
 
-    fun confirmed(s: AnchorState, nGrid: Long): AnchorState {
+    /**
+     * The command went out on grid [nGrid] and the report that confirms it came in: that grid is the tag's. Not from a
+     * report with only an approximate time ([approx]): the confirming report moves the tag's anchor on, and its own
+     * grid can't be built without an exact time, so nothing is known about the schedule after it.
+     */
+    fun confirmed(s: AnchorState, nGrid: Long, approx: Boolean = false): AnchorState {
+        if (approx) return s
         val gridN = s.grids.firstOrNull { it.n == nGrid || it.signingN == nGrid }?.n ?: nGrid
         return fromApp(toApp(s).onCommandConfirmed(gridN), s) { _, _ -> null }
     }

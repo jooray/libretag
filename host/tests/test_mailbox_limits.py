@@ -866,7 +866,7 @@ def test_nip42_auth_then_publish():
             await pool.stop()
             return res, url
 
-    res, url = run(go())
+    res, url = asyncio.run(go())  # a real socket: real time
     assert list(res.values()) == [(True, "")]
     assert ["relay", url] in seen["auth"].tags and seen["auth"].pubkey == secp.pubkey(sk).hex()
 

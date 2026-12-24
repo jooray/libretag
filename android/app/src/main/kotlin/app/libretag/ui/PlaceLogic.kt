@@ -65,11 +65,12 @@ object PlaceLogic {
 
     /**
      * Renames a GPS place. Only the app knows the name (the tag keeps centre and radius), so the
-     * tag's copy stays valid; a recent departure from it keeps pointing at the place.
+     * tag's copy stays valid; a recent departure from it, and a tag that is there now, keep pointing at the place.
      */
     fun rename(t: Tracker, old: String, new: String): Tracker = t.copy(
         zones = t.zones.map { if (it.name == old) it.copy(name = new) else it },
         leftPlace = if (t.leftPlace == old) new else t.leftPlace,
+        inZone = if (t.inZone == old && !t.inZoneWifi) new else t.inZone,
     )
 
     /** New size or position of a GPS place: the tag's copy is stale until written. */
@@ -80,7 +81,9 @@ object PlaceLogic {
 
     fun add(t: Tracker, z: Zone): Tracker = t.copy(zones = t.zones + z, zonesOnTag = false)
 
-    fun delete(t: Tracker, name: String): Tracker = t.copy(zones = t.zones.filter { it.name != name }, zonesOnTag = false)
+    /** Deletes a GPS place. A tag that is there now is at no place any more: leaving it later is no departure. */
+    fun delete(t: Tracker, name: String): Tracker = t.copy(zones = t.zones.filter { it.name != name }, zonesOnTag = false,
+        inZone = t.inZone?.takeIf { it != name || t.inZoneWifi })
 
     /** The leave or arrive choice of a place (GPS or Wi-Fi), stored explicitly from now on. */
     fun setNotify(t: Tracker, name: String, leave: Boolean, on: Boolean): Tracker = t.copy(

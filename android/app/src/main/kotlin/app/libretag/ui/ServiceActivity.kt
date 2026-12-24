@@ -93,7 +93,7 @@ class ServiceActivity : ScreenActivity() {
                 }, lp(WRAP, WRAP).margins(t = dp(12)))
             })
             // a tag in its bootloader (an update that stopped, or a double press of reset)
-            if (FirmwareUpdate.active || FirmwareUpdate.bootloaderOnCable(this) != null) content.addView(card(getString(R.string.fw_boot_found), R.drawable.ic_chip) {
+            if (FirmwareUpdate.active || FirmwareUpdate.bootloaderOnCable(this) != null || FirmwareUpdate.espStopped(this) != null) content.addView(card(getString(R.string.fw_boot_found), R.drawable.ic_chip) {
                 addView(button(getString(R.string.fw_continue)) { openUpdate() }, lp(WRAP, WRAP).margins(t = dp(12)))
             })
             return
@@ -124,7 +124,7 @@ class ServiceActivity : ScreenActivity() {
             ble && older -> getString(R.string.blecon_fw_cable)
             BundledFirmware.availableFor(conn.board) && older -> getString(R.string.fw_service_sub, BundledFirmware.version)
             older -> getString(R.string.svc_fw_later)
-            else -> conn.board ?: conn.productName
+            else -> conn.board?.let { boardName(it) } ?: conn.productName
         }).apply { setOnLongClickListener { consoleDialog(); true } })
         if (ble) { /* firmware updates need the cable */ }
         else if (BundledFirmware.availableFor(conn.board)) pad(hbox {
@@ -200,27 +200,36 @@ class ServiceActivity : ScreenActivity() {
         }
     }
 
+    /**
+     * A step that must not stop halfway: it runs in the app's scope, whatever happens to this screen. [work] returns what
+     * the screen does afterwards; without the screen the session is dropped, since the tag now asks for another key.
+     */
+    private fun danger(work: suspend () -> (() -> Unit)) {
+        if (busyText != null) return
+        busyText = getString(R.string.working); render()
+        app.scope.launch {
+            val then = work()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                busyText = null
+                if (isDestroyed) app.usb.disconnected() else { render(); then() }
+            }
+        }
+    }
+
     /** New K0 on the tag: everyone it was shared with is cut off from now on. */
     private fun rekeyDialog(t: Tracker) {
         MaterialAlertDialogBuilder(this).setTitle(R.string.svc_rekey).setMessage(R.string.svc_rekey_text)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.svc_rekey_ok) { _, _ ->
-                lifecycleScope.launch {
-                    val key = app.usb.session { c ->
-                        c.command("newkey")
-                        val s = c.status()
-                        val k = s.keyHex
-                        if (k != null) c.command("lock")
-                        k
-                    }
-                    if (key == null) { content.snack(getString(R.string.svc_write_failed)); return@launch }
-                    // on a full-access share this phone becomes the owner: the new K0 replaces the shared keys
-                    app.store.updateTracker(t.id) { it.copy(keyHex = key, lastN = -1, shares = emptyList(), pending = null,
-                        sharedBy = null, sharedControl = false, sharedEpoch = 0, sharedViewHex = "", sharedCmdHex = "",
-                        sharedUsbHex = "", sharedIdHex = "") }
-                    app.forgetWindow(t.id)
-                    usbh.reconnect()
-                    content.snack(getString(R.string.svc_rekey_done))
+                danger {
+                    val key = TagOps.newKey(t.keyHex)
+                    // the app has the key before it leaves the tag with `lock`: from then on this is the only copy
+                    if (key != null) app.rekeyed(t.id, key)
+                    val locked = key != null && TagOps.lock()
+                    ({
+                        if (key != null) usbh.reconnect()
+                        content.snack(getString(if (locked) R.string.svc_rekey_done else R.string.svc_write_failed))
+                    })
                 }
             }.show().getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(col(R.color.crit))
     }
@@ -229,11 +238,13 @@ class ServiceActivity : ScreenActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.wz_reset_title).setMessage(R.string.svc_reset_text)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.wz_reset) { _, _ ->
-                lifecycleScope.launch {
-                    app.usb.command("unpair")
-                    app.removeTag(t.id)
-                    usbh.reconnect()
-                    finish()
+                danger {
+                    // the tag stays in the app, and so does its key, unless the tag really let go of it
+                    val gone = TagOps.unpair(t.keyHex)
+                    if (gone) app.removeTag(t.id)
+                    ({
+                        if (gone) { usbh.reconnect(); finish() } else content.snack(getString(R.string.svc_write_failed))
+                    })
                 }
             }.show().getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(col(R.color.crit))
     }

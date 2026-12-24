@@ -109,6 +109,18 @@ class DiagnosisTest {
         assertEquals(Cause.UNKNOWN, cause(unaskedHere))
     }
 
+    /** 5: a lost tag that is late still says it is lost; the cause is on the Why card. */
+    @Test fun lostAndAlarmKeepTheirPlate() {
+        val offline = ok.copy(online = false, relaysUp = 0, linkUp = false, pathUpSince = null)
+        val late = silent()
+        val d = diag(late, offline)!!
+        fun st(k: StatusKind) = Status.of(late, now).copy(kind = k)
+        assertTrue(Diagnosis.shown(d, st(StatusKind.LOST)))
+        assertEquals(false, Diagnosis.onPlate(d, st(StatusKind.LOST)))
+        assertEquals(false, Diagnosis.onPlate(d, st(StatusKind.ALARM)))
+        assertTrue(Diagnosis.onPlate(d, st(StatusKind.SILENT)))
+    }
+
     @Test fun restarts() {
         assertEquals(Cause.RESTARTED_HERE, cause(silent().copy(bleBoots = listOf(now - 5 * min))))
         val t = silent().copy(bleBoots = listOf(now - 50 * min, now - 40 * min, now - 5 * min))
@@ -145,7 +157,10 @@ class DiagnosisTest {
         // the tag says it reports every 2 h while the app has 1 h
         val h2 = TagHealth(at = now - 5 * min, intervalMin = 60, reportEvery = 2)
         assertEquals(Cause.SCHEDULE_MISMATCH, cause(silent().copy(health = h2)))
-        assertEquals(Cause.SCHEDULE_MISMATCH, cause(silent().copy(cableDirty = true)))
+        // settings that still wait for the cable are no reason: the tag goes on with the ones it has
+        val unsent = silent().copy(cableDirty = true)
+        assertEquals(Cause.UNKNOWN, cause(unsent))
+        assertEquals(Level.WARN, diag(unsent)!!.level)
         // a SET_IDLE to 2 h on its way
         val cmd = app.libretag.proto.Command.setIdle(5, 120)
         val p = PendingCommand(5, "", app.libretag.proto.LibreTag.bytesToHex(cmd.encode()), kind = "INTERVAL")
@@ -182,6 +197,18 @@ class DiagnosisTest {
     @Test fun phoneClock() {
         assertEquals(Cause.PHONE_CLOCK, cause(silent(), ok.copy(clockSkewMs = -7 * min)))
         assertEquals(Cause.UNKNOWN, cause(silent(), ok.copy(clockSkewMs = -30_000)))
+        // a hint, not an explanation: the tag is silent all the same
+        assertEquals(Level.WARN, diag(silent(), ok.copy(clockSkewMs = -7 * min))!!.level)
+    }
+
+    @Test fun clockSamples() {
+        assertEquals(-7 * min, Diagnosis.clockSample(-7 * min))
+        // a sane sample clears an earlier one
+        assertEquals(0L, Diagnosis.clockSample(0))
+        assertEquals(0L, Diagnosis.clockSample(-2 * min))
+        assertEquals(0L, Diagnosis.clockSample(2 * min))
+        // an old report says nothing
+        assertNull(Diagnosis.clockSample(3 * h))
     }
 
     @Test fun order() {

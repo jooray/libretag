@@ -19,6 +19,9 @@ log = logging.getLogger("nostrmesh.relays")
 FINAL_REJECT = ("invalid:", "pow:", "blocked:", "restricted:", "auth-required:")
 OnEvent = Callable[[dict, str], Awaitable[None] | None]
 AUTH_KIND = 22242
+NO_EOSE_MAX = 3          # queries in a row without EOSE: the relay counts as one that refuses queries
+REFUSES_WAIT_S = 1.0     # such a relay is waited for only this long
+RESUB_S, RESUB_MAX_S = 30.0, 900.0  # a standing subscription the relay closed: asked again after this long
 
 
 def auth_event_signer(seckey: bytes, clock=None):
@@ -49,13 +52,22 @@ class Relay:
         self._connect = connect
         self._task: asyncio.Task | None = None
         self._queries: dict[str, tuple[list, asyncio.Future]] = {}
+        self._no_eose = 0  # query_eose() calls in a row without EOSE (CLOSED counts as NO_EOSE_MAX)
+        self._resub: dict[str, asyncio.Task] = {}
+        self._resub_s: dict[str, float] = {}
+
+    @property
+    def refuses(self) -> bool:
+        """The relay answered a query with CLOSED, or did not answer several in a row. One EOSE clears it."""
+        return self._no_eose >= NO_EOSE_MAX
 
     def start(self):
         self._task = asyncio.create_task(self._run())
 
     async def stop(self):
-        if self._task:
-            self._task.cancel()
+        for t in (self._task, *self._resub.values()):
+            if t:
+                t.cancel()
         if self._ws:
             await self._ws.close()
 
@@ -73,6 +85,7 @@ class Relay:
                     backoff = 2
                     log.info("connected %s", self.url)
                     fieldlog.ev("relay_up", url=self.url)
+                    self._resub_s.clear()
                     for sid, filters in self.subs.items():
                         await ws.send(json.dumps(["REQ", sid, *filters]))
                     async for raw in ws:
@@ -117,8 +130,27 @@ class Relay:
                     await r
             except Exception:
                 log.exception("%s: event handler error (ignored to keep relay session alive)", self.url)
+        elif msg[0] == "EOSE" and len(msg) >= 2:
+            self._resub_s.pop(msg[1], None)
         elif msg[0] in ("NOTICE", "CLOSED"):
             log.info("%s %s", self.url, msg)
+            if msg[0] == "CLOSED" and len(msg) >= 2 and msg[1] in self.subs and msg[1] not in self._resub:
+                self._resub[msg[1]] = asyncio.create_task(self._resubscribe(msg[1], self._ws))
+
+    async def _resubscribe(self, sid: str, ws) -> None:
+        """A relay ended a standing subscription (restart, limit): ask again on the same connection, each time later
+        until it answers with EOSE. A new connection asks for all of them anyway."""
+        delay = self._resub_s.get(sid, RESUB_S)
+        self._resub_s[sid] = min(delay * 2, RESUB_MAX_S)
+        try:
+            await asyncio.sleep(delay)
+        finally:
+            self._resub.pop(sid, None)
+        if ws is not None and self._ws is ws and sid in self.subs:
+            try:
+                await ws.send(json.dumps(["REQ", sid, *self.subs[sid]]))
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s REQ failed: %s", self.url, e)
 
     async def _auth(self, challenge: str):
         if self.auth_signer is None or self._ws is None or len(challenge) > 256:
@@ -199,7 +231,9 @@ class Relay:
 
     async def query_eose(self, filters: list[dict], timeout: float = 6.0) -> tuple[list[dict], bool]:
         """As query(), and whether the relay answered with EOSE in time (False: not connected, timeout,
-        CLOSED)."""
+        CLOSED). A relay that refuses queries (`refuses`) is still asked, but waited for only shortly."""
+        if self.refuses:
+            timeout = min(timeout, REFUSES_WAIT_S)
         try:
             await asyncio.wait_for(self._connected.wait(), timeout)
         except asyncio.TimeoutError:
@@ -212,6 +246,9 @@ class Relay:
         try:
             await self._ws.send(json.dumps(["REQ", sid, *filters]))
             ok = await asyncio.wait_for(fut, timeout) != "CLOSED"
+            self._no_eose = 0 if ok else NO_EOSE_MAX
+        except asyncio.TimeoutError:
+            self._no_eose += 1
         except Exception:  # noqa: BLE001
             ok = False
         finally:
@@ -293,8 +330,8 @@ class RelayPool:
         return out
 
     async def query_eose(self, filters: list[dict], timeout: float = 6.0) -> tuple[list[dict], bool]:
-        """Events from the connected subscribe relays, and True only when every one of them answered with EOSE (and
-        at least one is connected)."""
+        """Events from the connected subscribe relays, and True only when at least one of them answered with EOSE
+        and every other one refuses queries (Relay.refuses): one such relay must not block the callers for good."""
         live = [u for u in self.subscribe_urls if self.relays[u]._connected.is_set()]
         res = await asyncio.gather(*(self.relays[u].query_eose(filters, timeout) for u in live))
         seen, out = set(), []
@@ -303,7 +340,19 @@ class RelayPool:
                 if isinstance(e, dict) and e.get("id") not in seen:
                     seen.add(e.get("id"))
                     out.append(e)
-        return out, bool(res) and all(ok for _, ok in res)
+        return out, any(ok for _, ok in res) and all(ok or self.relays[u].refuses for u, (_, ok) in zip(live, res))
+
+    async def wait_connected(self, timeout: float) -> bool:
+        """True once a subscribe relay is connected (False: none within `timeout`)."""
+        waits = [asyncio.ensure_future(self.relays[u]._connected.wait()) for u in self.subscribe_urls]
+        if not waits:
+            return False
+        try:
+            done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waits:
+                w.cancel()
+        return bool(done)
 
     async def publish_once(self, event: dict, urls: list[str], timeout: float = 15.0) -> dict[str, tuple[bool, str]]:
         """Publish to relays outside the pool over a short-lived connection each, no retry."""

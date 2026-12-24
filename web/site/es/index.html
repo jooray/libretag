@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LibreTag: un localizador GPS abierto en la malla MeshCore</title>
-<meta name="description" content="Un localizador GPS abierto sobre una infraestructura que cualquiera puede operar: puentes Nostr y ningún servidor de empresa en medio. Sin tarjeta SIM, sin nube, sin cuenta. Solo tus claves pueden leer las posiciones.">
+<meta name="description" content="Un localizador GPS abierto que informa a través de puentes Nostr que cualquiera puede operar. No necesita tarjeta SIM ni cuenta, y no hay ningún servidor de empresa en medio. Solo tus claves pueden leer las posiciones.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1C1E" media="(prefers-color-scheme: dark)">
@@ -22,7 +22,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LibreTag">
 <meta property="og:title" content="LibreTag: un localizador GPS abierto en la malla MeshCore">
-<meta property="og:description" content="Un localizador GPS abierto sobre una infraestructura que cualquiera puede operar: puentes Nostr y ningún servidor de empresa en medio. Sin tarjeta SIM, sin nube, sin cuenta. Solo tus claves pueden leer las posiciones.">
+<meta property="og:description" content="Un localizador GPS abierto que informa a través de puentes Nostr que cualquiera puede operar. No necesita tarjeta SIM ni cuenta, y no hay ningún servidor de empresa en medio. Solo tus claves pueden leer las posiciones.">
 <meta property="og:url" content="https://cypherpunk.today/libretag/es/">
 <meta property="og:locale" content="es_ES">
 <meta property="og:image" content="https://cypherpunk.today/libretag/img/og-es.png">
@@ -31,11 +31,11 @@
 <meta property="og:image:alt" content="LibreTag: un localizador GPS sobre una infraestructura que cualquiera puede operar. Solo tú puedes leer dónde está.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="LibreTag: un localizador GPS abierto en la malla MeshCore">
-<meta name="twitter:description" content="Un localizador GPS abierto sobre una infraestructura que cualquiera puede operar: puentes Nostr y ningún servidor de empresa en medio. Sin tarjeta SIM, sin nube, sin cuenta. Solo tus claves pueden leer las posiciones.">
+<meta name="twitter:description" content="Un localizador GPS abierto que informa a través de puentes Nostr que cualquiera puede operar. No necesita tarjeta SIM ni cuenta, y no hay ningún servidor de empresa en medio. Solo tus claves pueden leer las posiciones.">
 <meta name="twitter:image" content="https://cypherpunk.today/libretag/img/og-es.png">
 <link rel="preload" href="../fonts/archivo_extrabold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../fonts/archivo_regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../style.css?v=3">
+<link rel="stylesheet" href="../style.css?v=4">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -48,12 +48,12 @@
       <a href="#privacy">Privacidad</a>
       <a href="#features">Funciones</a>
       <a href="#hardware">Hardware</a>
-      <a href="#news">Novedades</a>
       <a href="#get">Consíguelo</a>
+      <a href="#news">Novedades</a>
       <a href="bridge/">Opera un puente</a>
     </nav>
     <div class="top-r">
-      <details class="langs"><summary aria-label="Language: Español">ES</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es" aria-current="true"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
+      <details class="langs"><summary aria-label="ES Español">ES</summary><ul><li><a href="../" hreflang="en" lang="en"><b>EN</b> English</a></li><li><a href="../sk/" hreflang="sk" lang="sk"><b>SK</b> Slovenčina</a></li><li><a href="../cs/" hreflang="cs" lang="cs"><b>CS</b> Čeština</a></li><li><a href="../de/" hreflang="de" lang="de"><b>DE</b> Deutsch</a></li><li><a href="../es/" hreflang="es" lang="es" aria-current="true"><b>ES</b> Español</a></li><li><a href="../nl/" hreflang="nl" lang="nl"><b>NL</b> Nederlands</a></li></ul></details>
     </div>
   </div>
 </header>
@@ -63,11 +63,11 @@
   <div class="wrap">
     <div>
       <h1>Un localizador GPS sobre una infraestructura que cualquiera puede operar. Solo tú puedes leer dónde está.</h1>
-      <p class="lede">LibreTag habla sobre todo con el puente Nostr más cercano: un pequeño nodo de radio con un programa que cualquiera puede operar, en cualquier lugar. Funciona sin tarjeta SIM, sin nube y sin cuenta, y no hay ningún servidor de empresa en medio.</p>
-      <p class="lede2">Solo las claves del propietario pueden leer las posiciones. El enlace de radio es MeshCore LoRa, y el localizador recurre a la malla más amplia solo cuando nada cercano responde. Cuando no tiene señal GPS, la app muestra una zona, no un punto inventado.</p>
+      <p class="lede">LibreTag habla sobre todo con el puente Nostr más cercano: un pequeño nodo de radio con un programa que cualquiera puede operar, en cualquier lugar. No necesita tarjeta SIM ni cuenta, y no hay ningún servidor de empresa en medio.</p>
+      <p class="lede2">Solo las claves del propietario pueden leer las posiciones. El enlace de radio es MeshCore LoRa, y el localizador recurre a la malla más amplia solo cuando nada cercano responde. Cuando no tiene señal GPS, la app muestra la zona en la que probablemente está.</p>
       <div class="cta">
         <a class="btn" href="#get">Consigue la app</a>
-        <a class="btn ghost" href="#video">Ver el video (8 min, en inglés)</a>
+        <a class="btn ghost" href="#video">Ver el video (9 min, en inglés)</a>
       </div>
       <p class="status">Estado: un prototipo que funciona. El localizador corre en hardware real. La app y los puentes aún están en una fase temprana.</p>
     </div>
@@ -82,14 +82,25 @@
   </div>
 </section>
 
+<section id="start" class="tint">
+  <div class="wrap">
+    <h2>Empieza aquí</h2>
+    <ol class="post" role="list">
+      <li><div class="arm"><b class="n" aria-hidden="true">1</b><div><h3>Consigue una placa</h3><p>LibreTag funciona en placas LoRa pequeñas con GPS. El Wio Tracker L1 Pro es el que usamos para probar; el MeshTracker X1 tiene el tamaño de una tarjeta.</p></div><a href="#hardware">Ver las placas</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">2</b><div><h3>Conéctala al teléfono</h3><p>Instala la app para Android y conecta la placa con un cable USB-C. La app le instala el firmware a la placa y la empareja con tu teléfono.</p></div><a href="#get">Consigue la app</a></div></li>
+      <li><div class="arm"><b class="n" aria-hidden="true">3</b><div><h3>Ten un puente cerca</h3><p>Un puente al alcance de radio del localizador pasa sus informes a tu app por internet. Si nadie opera uno allí, sirve un teléfono Android o un ordenador pequeño con un nodo MeshCore.</p></div><a href="bridge/">Opera un puente</a></div></li>
+    </ol>
+  </div>
+</section>
+
 <!--VIDEO-->
 <section id="video">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Mira la explicación (8 minutos, en inglés)</h2></div>
-    <p class="sec-intro">Una explicación breve de la idea y de cómo un informe llega hasta tu teléfono. El video está en inglés.</p>
+    <h2>Mira la explicación (9 minutos, en inglés)</h2>
+    <p class="sec-intro">La idea detrás de LibreTag y cómo un informe llega hasta tu teléfono. El video está en inglés.</p>
     <div class="video" id="videobox">
-      <video controls preload="none" playsinline poster="../media/libretag-explainer-en.jpg" aria-label="Video explicativo de LibreTag, en inglés">
-        <source src="../media/libretag-explainer-en.mp4" type="video/mp4">
+      <video controls preload="none" playsinline poster="../media/libretag-explainer-en.jpg?v=6" aria-label="Video explicativo de LibreTag, en inglés">
+        <source src="../media/libretag-explainer-en.mp4?v=6" type="video/mp4">
         Tu navegador no puede reproducir este video.
       </video>
     </div>
@@ -99,31 +110,33 @@
 
 <section id="what" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Qué es</h2></div>
+    <h2>Qué es</h2>
     <p class="sec-intro">LibreTag es un localizador pequeño para un coche, una bolsa o la mochila de un niño. Duerme casi todo el tiempo, despierta para informar de dónde está y escucha tus comandos antes de volver a dormir.</p>
     <div class="cols three pillars">
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Radio, no red móvil</h3><p>El localizador habla por LoRa con el protocolo MeshCore. No hay tarjeta SIM que comprar ni plan de datos que pagar. Casi siempre le basta un puente o tu propio nodo a su alcance.</p></div>
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Nadie en medio</h3><p>Entre el localizador y tu teléfono hay puentes y relays de Nostr, y cualquiera puede operar cualquiera de ellos, en cualquier lugar. Ningún servidor de empresa guarda tus posiciones. No creas ninguna cuenta. Los informes van cifrados, así que solo las claves del propietario pueden leerlos.</p></div>
-      <div><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Emparejamiento por cable</h3><p>Emparejas el localizador con un cable USB-C. Esa es toda la configuración, y nunca creas una cuenta. Los cambios posteriores se hacen por cable o por Bluetooth.</p></div>
+      <div><h3>Radio, no red móvil</h3><p>El localizador habla por LoRa con el protocolo MeshCore. No compras una tarjeta SIM ni pagas un plan de datos. Casi siempre le basta un puente o tu propio nodo a su alcance.</p></div>
+      <div><h3>Ninguna empresa en medio</h3><p>Entre el localizador y tu teléfono hay puentes y relays de Nostr, y cualquiera puede operarlos, en cualquier lugar. Ningún servidor de empresa guarda tus posiciones y no creas ninguna cuenta. Los informes van cifrados, así que solo las claves del propietario pueden leerlos.</p></div>
+      <div><h3>Emparejamiento por cable</h3><p>Emparejas el localizador con un cable USB-C. Los cambios posteriores se hacen por cable o por Bluetooth.</p></div>
     </div>
   </div>
 </section>
 
 <section id="how">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Cómo funciona</h2></div>
+    <h2>Cómo funciona</h2>
     <p class="sec-intro">El localizador duerme casi todo el tiempo para ahorrar batería. Un despertar con informe sigue este ciclo.</p>
     <ol class="cycle">
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Dormir</b><span>Casi todo el tiempo. La hora del despertar varía un poco, así que nadie puede deducir un patrón a partir de ella.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><b>Buscar GPS</b><span>Espera un momento una posición y anota los repetidores que oye.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><b>Informar</b><span>Sale un paquete sellado, primero como un saludo discreto que solo oyen las radios al alcance. No se transmite nada más.</span></li>
       <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><b>Escuchar</b><span>Una ventana corta. Aquí llegan la confirmación de tu app y también un comando tuyo, por la malla o, cuando tu teléfono está cerca, por Bluetooth.</span></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Dormir otra vez</b><span>Si llegó un comando, se ejecuta ahora. Si nadie confirmó el saludo y algo importa, el informe sale primero más lejos.</span></li>
+      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><b>Dormir otra vez</b><span>Si llegó un comando, se ejecuta ahora. Si nadie confirmó el saludo y el localizador se ha movido o lleva mucho tiempo sin confirmación, el informe sale antes a una zona más amplia.</span></li>
     </ol>
-    <div class="cols three" style="margin-top:40px">
-      <div><h3>Por la malla</h3><p>El primer paquete es un saludo de cero saltos: los repetidores no lo reenvían, así que casi no gasta tiempo de aire compartido. Tu propio nodo MeshCore o un puente al alcance lo oye, y tu app responde con una confirmación corta que solo pueden generar las claves del propietario. Solo cuando nadie lo confirma o pasa algo importante, el localizador manda el informe más lejos por los repetidores, empezando por la región más estrecha en la que escucha un puente. Ese camino más amplio es un recurso de reserva: un localizador que se queda cerca de un puente o de tu nodo normalmente no lo necesita nunca. Un teléfono conectado a tu propio nodo oye el saludo directamente, y el nodo puede mandar un comando directo a un localizador a su alcance. Por ahora esto requiere nuestro MeshCore Open modificado, mira <a href="#own-node">Tu propio nodo</a>.</p></div>
-      <div><h3>A través de puentes Nostr</h3><p>Un puente es un nodo MeshCore más un programa pequeño que publica lo que oye en relays de Nostr. No descifra nada y firma cada informe con una clave aleatoria. Cualquiera puede operar uno, en cualquier lugar, y cuantos más puentes haya, más sólida es la red y más tranquila la malla. Gracias a los puentes la app encuentra el localizador en otra ciudad u otro país. Las confirmaciones y los comandos viajan por el mismo camino: la app deja un comando en un buzón de Nostr, y un puente que oyó al localizador lo envía cuando este escucha. Los puentes se anuncian en Nostr, así que la app puede dirigir un comando a los que oyeron tu localizador. <a href="bridge/">Opera tu propio puente</a>.</p></div>
-      <div><h3>Comandos</h3><p>Modo Perdido (el localizador informa más a menudo durante un tiempo limitado), Seguimiento durante un tiempo limitado con el intervalo que elijas, Pitar, un escaneo Bluetooth y Abrir Bluetooth a distancia. El modo Perdido y el Seguimiento se pueden detener antes. El localizador duerme, así que un comando sale cuando vuelve a escuchar, y la app te dice cuándo y por qué vía: «Pitar · sale ~14:31» y, cuando el localizador responde, «confirmado». Con tu teléfono junto al localizador, el comando va por Bluetooth; si no, sale de tu propio nodo cuando el localizador está a su alcance, y por los puentes si no llega por ninguna de las dos.</p></div>
+    <div class="paths with-shots">
+      <div class="cols three">
+        <div><h3>Por la malla</h3><p>El primer paquete es un saludo de cero saltos: las radios al alcance lo oyen y los repetidores no lo reenvían. Tu app responde a través de tu propio nodo o de un puente con una confirmación corta que solo pueden generar las claves del propietario.</p><details class="more"><summary aria-label="Más: Por la malla">Más</summary><p>Cuando nadie confirma el saludo, o pasa algo importante, el localizador manda el informe más lejos por los repetidores, empezando por la región más estrecha en la que escucha un puente. Es un recurso de reserva: un localizador que se queda cerca de un puente o de tu nodo normalmente no lo necesita. Un teléfono conectado a tu propio nodo oye el saludo directamente, y el nodo puede mandar un comando directo a un localizador a su alcance. Por ahora esto requiere MeshCore Hub, mira <a href="#own-node">Tu propio nodo</a>.</p></details></div>
+        <div><h3>A través de puentes Nostr</h3><p>Un puente es un nodo MeshCore más un programa pequeño que publica lo que oye en relays de Nostr, así que la app encuentra el localizador en otra ciudad u otro país. No descifra nada y cualquiera puede operar uno. <a href="bridge/">Opera tu propio puente</a>.</p><details class="more"><summary aria-label="Más: A través de puentes Nostr">Más</summary><p>Un puente firma cada informe con una clave aleatoria. Las confirmaciones y los comandos viajan por el mismo camino: la app deja un comando en un buzón de Nostr, y un puente que oyó al localizador lo envía cuando este escucha. Los puentes se anuncian en Nostr, así que la app puede dirigir un comando a los que oyeron tu localizador. Cuantos más puentes haya, más sólida es la red y más tranquila la malla.</p></details></div>
+        <div><h3>Comandos</h3><p>Puedes activar el modo Perdido, hacer un Seguimiento del localizador durante un rato, hacerlo Pitar o escanear los dispositivos Bluetooth a su alrededor. El localizador duerme, así que un comando sale cuando vuelve a escuchar, y la app te dice cuándo.</p><details class="more"><summary aria-label="Más: Comandos">Más</summary><p>El modo Perdido hace que el localizador informe más a menudo durante un tiempo limitado. El Seguimiento hace lo mismo con el intervalo que elijas. Puedes detener ambos antes. Abrir Bluetooth a distancia le pide al localizador que escuche por Bluetooth. La app también muestra hasta dónde ha llegado un comando: «Pitar · sale ~14:31» y luego «confirmado» cuando el localizador responde. Con tu teléfono junto al localizador, el comando va por Bluetooth; si no, sale de tu propio nodo cuando el localizador está a su alcance, y por los puentes si ninguno de los dos llega.</p></details></div>
+      </div><div class="shots"><figure><img src="../img/app-tag-es.webp" width="540" height="1200" loading="lazy" decoding="async" alt="La app LibreTag con un localizador abierto: su última posición en el mapa y un comando que espera el próximo despertar del localizador."><figcaption>Un comando espera hasta que el localizador despierta.</figcaption></figure><figure><img src="../img/app-map-es.webp" width="540" height="1200" loading="lazy" decoding="async" alt="La app LibreTag muestra un localizador sin GPS como dos círculos en el mapa, para el 68 y el 95 por ciento."><figcaption>Sin GPS, la app dibuja un área.</figcaption></figure></div>
     </div>
     <p class="note">Sin un nodo propio, la app funciona por el cable USB o Bluetooth (emparejamiento y ajustes) y por Nostr. Entonces los informes y los comandos pasan por puentes entre MeshCore y Nostr, así que tiene que haber un puente al alcance del localizador, en su país o su zona. Sin ningún puente cerca, no llega ningún informe por Nostr.</p>
   </div>
@@ -132,9 +145,9 @@
 <section id="nogps" class="tint">
   <div class="wrap cols split">
     <div>
-      <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>¿Sin GPS? Recibes una zona y cuánta certeza hay</h2></div>
+      <h2>Sin GPS recibes una zona y cuánta certeza hay</h2>
       <p>En un garaje o bajo una cubierta espesa, el localizador puede no tener posición. Cada informe lleva además hasta cinco repetidores MeshCore que el localizador oyó, y su última posición GPS con la hora.</p>
-      <p>La app compara esos repetidores con un mapa público de repetidores (unos 55&nbsp;000 repetidores, que se descarga una vez y se actualiza a los 30&nbsp;días) y dibuja dos zonas, una al 68&nbsp;% y otra al 95&nbsp;%. Es una zona, no un punto. Cuando varios repetidores comparten un mismo código, la app dice que no puede saberlo en lugar de adivinar.</p>
+      <p>La app compara esos repetidores con un mapa público de repetidores (unos 55&nbsp;000 repetidores, que se descarga una vez y se actualiza a los 30&nbsp;días) y dibuja dos zonas, una al 68&nbsp;% y otra al 95&nbsp;%. Cuando varios repetidores comparten un mismo código, la app dice que no puede saberlo en lugar de adivinar.</p>
       <p>Con datos reales, la estimación se desvió entre 1 y 1,4&nbsp;km. Tómala como el lugar por donde empezar a buscar. Tus posiciones nunca se envían a un geocodificador.</p>
     </div>
     <figure class="mapbox" style="margin:0">
@@ -155,7 +168,7 @@
 <rect x="113" y="103" width="14" height="14"/><rect x="383" y="88" width="14" height="14"/><rect x="143" y="283" width="14" height="14"/><rect x="413" y="263" width="14" height="14"/></g>
 <g transform="translate(268 190)"><circle r="15" fill="#fff" stroke="#1E1E1E" stroke-width="2.5"/><rect x="-9" y="-3" width="18" height="6" fill="#D7262E"/></g>
 <g class="m-lab" font-family="Archivo Narrow,Arial Narrow,sans-serif" font-weight="700" font-size="14" fill="#1E1E1E">
-<text x="276" y="106">68 %</text><text x="348" y="140" transform="rotate(0)">95 %</text></g>
+<text x="276" y="118">68 %</text><text x="276" y="60">95 %</text></g>
 </svg>
       <figcaption>Ilustración con datos sintéticos. Los cuadrados son repetidores que el localizador oyó.</figcaption>
     </figure>
@@ -164,14 +177,14 @@
 
 <section id="privacy" class="night">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Solo el propietario puede leerlo</h2></div>
+    <h2>Solo el propietario puede leerlo</h2>
     <p class="sec-intro">Cada función se juzga por lo que puede averiguar con ella un ladrón con el dispositivo, un operador de relay o alguien con una radio. Los detalles técnicos están en <a href="https://github.com/jooray/libretag/blob/main/PROTOCOL.md" rel="noopener" target="_blank">PROTOCOL.md</a>.</p>
     <ul class="rows">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>Informes sellados</h3><p>Los informes van cifrados de modo que no se vea ningún patrón de uno a otro.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Una etiqueta nueva cada vez</h3><p>Cada informe lleva una etiqueta rotativa en lugar de una identidad permanente. Solo tú puedes saber a qué localizador pertenece un paquete.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Un trinquete</h3><p>Las claves avanzan a medida que el localizador informa, y las antiguas se sobrescriben en el localizador. Quien lo robe y lo lea no puede leer los informes anteriores.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h3>Un puerto USB bloqueado</h3><p>Tras el emparejamiento, la clave sale del localizador y su consola USB se bloquea. Solo tu app puede desbloquearla.</p></li>
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h3>Comandos firmados</h3><p>Cada informe apunta a una clave con la que solo pueden firmar tú y las personas a las que diste el control del localizador. Los puentes envían solo comandos firmados con ella, así que un desconocido no puede lograr que un puente envíe nada a tu localizador.</p></li>
+      <li><h3>Informes sellados</h3><p>Los informes van cifrados de modo que no se vea ningún patrón de uno a otro.</p></li>
+      <li><h3>Una etiqueta nueva cada vez</h3><p>Cada informe lleva una etiqueta que cambia sin parar, en lugar de una identidad permanente. Solo tú puedes saber a qué localizador pertenece un paquete.</p></li>
+      <li><h3>Un trinquete</h3><p>Las claves avanzan a medida que el localizador informa, y las antiguas se sobrescriben en el localizador. Quien lo robe y lo lea no puede leer los informes anteriores.</p></li>
+      <li><h3>Un puerto USB bloqueado</h3><p>Tras el emparejamiento, la clave sale del localizador y su consola USB se bloquea. Solo tu app puede desbloquearla.</p></li>
+      <li><h3>Comandos firmados</h3><p>Cada informe apunta a una clave con la que solo pueden firmar tú y las personas a las que diste el control del localizador. Los puentes envían solo comandos firmados con ella, así que un desconocido no puede lograr que un puente envíe nada a tu localizador.</p></li>
     </ul>
     <div class="honest"><h3>Lo que un observador con radio aún puede ver</h3><p>Que se envió un informe de LibreTag y, más o menos, desde dónde, según el primer repetidor de su camino. No puede ver de qué localizador era ni qué dice el informe. El canal #libretag es público. Mientras el localizador escucha por Bluetooth, un teléfono cercano ve un dispositivo que se anuncia desde una dirección privada, pero no cuál es el localizador, y sin tu clave el localizador no responde a nada.</p></div>
   </div>
@@ -179,40 +192,38 @@
 
 <section id="features">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><h2>Lo que funciona hoy</h2></div>
-    <p class="sec-intro">Estas funciones existen en la app y el firmware actuales.</p>
+    <h2>Lo que funciona hoy</h2>
     <ul class="feat">
-      <li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Lugares y dispositivos en reposo</h3><p>Marca dónde suele estar el localizador, por ejemplo en casa o en el garaje, y allí se queda callado: las radios cercanas oyen un saludo corto y, en cuanto sale, informa. Tú eliges si la app te avisa cuando se va y cuando llega. Un coche aparcado se calla igual. El localizador también puede callar mientras haya cerca un dispositivo que llevas contigo y que mantiene una identidad Bluetooth estable, como un anillo, un reloj o un audífono. Por si ese dispositivo fuera robado junto con él, envía un latido poco frecuente. Un teléfono cambia su dirección Bluetooth, así que rara vez sirve para esto.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Modo Perdido y Seguimiento</h3><p>En el modo Perdido el localizador informa más a menudo durante un tiempo limitado, y sobrevive a un reinicio. El Seguimiento informa con el intervalo que elijas, también durante un tiempo limitado. Cerca de un puente o de tu propio nodo los informes se quedan locales; lejos de uno, pasan por los repetidores. El modo Perdido es el que más usa la malla, así que actívalo solo cuando lo necesites. En modo normal eliges con qué frecuencia informa, y puede despertar más a menudo de lo que informa, solo para escuchar comandos, lo que ahorra batería. Un escaneo Bluetooth por comando te dice qué dispositivos hay alrededor del localizador, y el modo Perdido lo añade por sí solo.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Respeto por la malla</h3><p>Casi todo el tiempo el localizador no envía nada que los repetidores transporten. Un informe es un saludo de cero saltos que ningún repetidor reenvía, así que un localizador cerca de un puente o de tu propio nodo no carga la red. Enviar más lejos es la excepción, y cuantos más puentes haya, más rara es. El localizador limita lo que transmite, también en Seguimiento y en modo Perdido, sigue respondiendo a tus comandos y calla cuando la batería está demasiado baja.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><div><h3>Historial y cronología</h3><p>Conecta el localizador por cable o por Bluetooth y la app copia el historial guardado en él, cifrado. Lo recorres por días con un deslizador sobre los informes, y el mapa y el estado siguen al deslizador.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M4 20 L20 4 L25 9 L9 25 Z" fill="#D7262E" transform="translate(-1 0)"/></svg><div><h3>Ajustes por Bluetooth</h3><p>Tras un reinicio el localizador escucha por Bluetooth durante unos minutos. La app se conecta sin cable y puede hacer todo lo que hace el cable, salvo actualizar el firmware, poner una clave nueva y restablecer el emparejamiento. También puedes saltarte el reinicio: Abrir Bluetooth a distancia le pide al localizador que escuche en su próxima comprobación, y la app muestra cuándo será. Requiere Android 12 o posterior.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Batería</h3><p>Cuando tiene datos suficientes, la app estima la autonomía que queda. Es una estimación y aún no la hemos medido en el banco. Con la batería baja, la app te manda un mensaje directo de Nostr desde la clave propia del localizador, y un localizador casi vacío lo envía él mismo por la malla, a través de cualquier puente.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Alertas</h3><p>Vigila un lugar y la app da la alarma si el localizador se mueve más de 300&nbsp;m. Es la única alarma. La app también te avisa cuando un localizador no responde cuando se esperaba y cuando su batería está baja, y ambas cosas las eliges para cada localizador.</p></div></li>
+      <li><h3>Lugares y dispositivos en reposo</h3><p>Marca dónde suele estar el localizador, por ejemplo en casa o en el garaje, y allí se queda callado: las radios cercanas oyen un saludo corto y, en cuanto sale, informa. Tú eliges si la app te avisa cuando se va y cuando llega. Un coche aparcado se calla igual. El localizador también puede callar mientras haya cerca un dispositivo que llevas contigo y que mantiene una identidad Bluetooth estable, como un anillo, un reloj o un audífono. Por si ese dispositivo fuera robado junto con él, envía un latido poco frecuente. Un teléfono cambia su dirección Bluetooth, así que rara vez sirve para esto.</p></li>
+<li><h3>Modo Perdido y Seguimiento</h3><p>En el modo Perdido el localizador informa más a menudo durante un tiempo limitado, y sobrevive a un reinicio. El Seguimiento informa con el intervalo que elijas, también durante un tiempo limitado. Cerca de un puente o de tu propio nodo los informes se quedan locales; lejos de uno, pasan por los repetidores. El modo Perdido es el que más usa la malla, así que actívalo solo cuando lo necesites. En modo normal eliges con qué frecuencia informa, y puede despertar más a menudo de lo que informa, solo para escuchar comandos, lo que ahorra batería. Un escaneo Bluetooth por comando te dice qué dispositivos hay alrededor del localizador, y el modo Perdido lo añade por sí solo.</p></li>
+<li><h3>Respeto por la malla</h3><p>Casi todo el tiempo el localizador no envía nada que los repetidores transporten. Un informe es un saludo de cero saltos que ningún repetidor reenvía, así que un localizador cerca de un puente o de tu propio nodo no carga la red. Por los repetidores solo envía en casos excepcionales, y cuantos más puentes haya, menos. El localizador limita lo que transmite, también en Seguimiento y en modo Perdido, sigue respondiendo a tus comandos y calla cuando la batería está demasiado baja.</p></li>
+<li><h3>Historial y cronología</h3><p>Conecta el localizador por cable o por Bluetooth y la app copia el historial guardado en él, cifrado. Lo recorres por días con un deslizador sobre los informes, y el mapa y el estado siguen al deslizador.</p></li>
+<li><h3>Ajustes por Bluetooth</h3><p>Tras un reinicio el localizador escucha por Bluetooth durante unos minutos. La app se conecta sin cable y puede hacer todo lo que hace el cable, salvo actualizar el firmware, poner una clave nueva y restablecer el emparejamiento. También puedes saltarte el reinicio: Abrir Bluetooth a distancia le pide al localizador que escuche en su próxima comprobación, y la app muestra cuándo será. Requiere Android 12 o posterior.</p></li>
+<li><h3>Batería</h3><p>Cuando tiene datos suficientes, la app estima la autonomía que queda. Todavía no hemos contrastado esa estimación con una medición en el banco. Con la batería baja, la app te manda un mensaje directo de Nostr desde la clave propia del localizador, y un localizador casi vacío lo envía él mismo por la malla, a través de cualquier puente.</p></li>
+<li><h3>Alertas</h3><p>Vigila un lugar y la app da la alarma si el localizador se mueve más de 300&nbsp;m. Es la única alarma. La app muestra de inmediato un localizador en silencio y te avisa pasado el tiempo que elijas para ese localizador. También te avisa cuando la batería está baja.</p></li>
     </ul>
     <div class="testing" id="next">
-      <div class="h2 sub"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h3>En pruebas</h3></div>
-      <span class="tag-state">Listo, en pruebas</span>
-      <p>Construido, a la espera de pruebas sobre el terreno.</p>
-      <ul class="stack"><li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><div><h3>Un localizador sin GPS que reconoce lugares por Wi-Fi</h3><p>Una pequeña placa ESP32-S3 (Heltec Wireless Stick Lite V3) ejecuta el firmware en el banco de pruebas. No tiene GPS. Capturas un lugar con el localizador en el cable y, desde entonces, lo reconoce por las redes Wi-Fi que oye y se mantiene callado allí. Eso funciona en el banco. La salida de un lugar solo se ha simulado, y nadie ha puesto aún la placa a funcionar con batería. El X1 y el Wio Tracker L1 Pro no tienen Wi-Fi.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><div><h3>Posición por Wi-Fi</h3><p>Un informe de esa placa lista las redes Wi-Fi que oyó. La app puede convertirlas en una posición mediante BeaconDB, un proxy de GrapheneOS o Apple: solo cuando tú tocas, en modo Perdido, o en cada informe sin GPS. Cada consulta le dice al servicio qué redes hay cerca del localizador, así que está desactivada hasta que elijas un servicio.</p></div></li>
-<li><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><div><h3>Comandos por Bluetooth</h3><p>Cuando tu teléfono está cerca del localizador, puede entregarle por Bluetooth un comando en espera, de modo que el comando llega en la siguiente comprobación sin cruzar la malla. La parte del localizador funciona en el banco. La entrega desde un teléfono real por el aire aún no se ha probado.</p></div></li></ul>
+      <h3 class="sub-h2">En pruebas</h3>
+      <span class="tag-state">Construido, a la espera de pruebas de campo</span>
+      <ul class="stack"><li><h3>Un localizador sin GPS que reconoce lugares por Wi-Fi</h3><p>Una pequeña placa ESP32-S3 (Heltec Wireless Stick Lite V3) ejecuta el firmware en el banco de pruebas. No tiene GPS. Capturas un lugar con el localizador en el cable y, desde entonces, lo reconoce por las redes Wi-Fi que oye y se mantiene callado allí. Eso funciona en el banco. La salida de un lugar solo se ha simulado, y nadie ha puesto aún la placa a funcionar con batería. El X1 y el Wio Tracker L1 Pro no tienen Wi-Fi.</p></li>
+<li><h3>Posición por Wi-Fi</h3><p>Un informe de esa placa lista las redes Wi-Fi que oyó. La app puede convertirlas en una posición mediante BeaconDB, un proxy de GrapheneOS o Apple: solo cuando tú tocas, en modo Perdido, o en cada informe sin GPS. Cada consulta le dice al servicio qué redes hay cerca del localizador, así que está desactivada hasta que elijas un servicio.</p></li>
+<li><h3>Comandos por Bluetooth</h3><p>Cuando tu teléfono está cerca del localizador, puede entregarle por Bluetooth un comando en espera, de modo que el comando llega en la siguiente comprobación sin cruzar la malla. La app ha entregado así un comando a un MeshTracker X1. Otros localizadores y teléfonos aún necesitan pruebas.</p></li></ul>
     </div>
   </div>
 </section>
 
 <section id="uses" class="tint">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h2>Cosas y personas</h2></div>
+    <h2>Cosas y personas</h2>
     <p class="sec-intro">El mismo localizador, configurado de otra manera en la app.</p>
     <div class="cols two">
       <div class="use">
-        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><path d="M14 5 L24 22 L4 22 Z" fill="#1F5FB4"/></svg><h3>Cosas: un coche, una bolsa, llaves</h3></div>
+        <h3>Cosas: un coche, una bolsa, llaves</h3>
         <ul><li>El localizador se mantiene callado mientras hay cerca un dispositivo que llevas contigo, porque estáis juntos. Un ladrón no lleva tu reloj.</li><li>Un latido poco frecuente cubre el caso de que ese dispositivo se haya robado junto con el coche.</li><li>El reposo al estacionar evita que un coche aparcado envíe «sigo aquí» por los repetidores. Los lugares lo mantienen callado en casa.</li></ul>
         <p class="limit">No evita un robo. Te dice dónde estaba la cosa en su último informe, y dónde está ahora si sigue informando. Un ladrón que encuentre el localizador y lo quite corta el rastro.</p>
       </div>
       <div class="use">
-        <div class="h3row"><svg class="blaze " viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h3>Personas: un niño, o tú</h3></div>
+        <h3>Personas: un niño, o tú</h3>
         <ul><li>Tu teléfono no silencia el localizador, porque alguien podría llevarse el teléfono. Solo está callado en sus lugares.</li><li>El reposo al estacionar está desactivado.</li><li>En modo normal informa con el intervalo que fijes. Cuando alguien se retrasa o se pierde en el monte, cambia a Seguimiento con un intervalo corto.</li></ul>
         <p class="limit">LibreTag no es un dispositivo de seguridad certificado, y no prometemos que proteja a nadie de ningún daño. Díselo a la persona que lo lleva. Un rastreador en un adulto necesita su acuerdo.</p>
       </div>
@@ -224,31 +235,51 @@
 
 <section id="hardware">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="7" y="7" width="14" height="14" fill="#F2C200"/></svg><h2>Hardware</h2></div>
-    <p class="sec-intro">El firmware de LibreTag es un conjunto de parches sobre ZephCore. Importan dos placas de Seeed.</p>
+    <h2>Hardware</h2>
+    <p class="sec-intro">El firmware de LibreTag es un conjunto de parches sobre ZephCore. No necesitas un ordenador para instalarlo: conecta la placa a un teléfono Android con un cable USB-C y la app LibreTag le instala el firmware.</p>
     <div class="hw">
       <article>
-        <span class="role">Funciona, faltan pruebas en ruta</span>
+        <span class="role">Funciona, aún en pruebas</span>
         <h3>Seeed SenseCAP MeshTracker X1</h3>
-        <p>Un rastreador del tamaño de una tarjeta, con GNSS de doble banda, USB-C y carcasa IP66. Es la placa en torno a la que se diseñó LibreTag. El firmware de LibreTag ya se ejecuta en ella: arranca y su radio LR2021 se comunica con repetidores MeshCore en ambos sentidos. Aún faltan las pruebas en ruta, con posición GPS y batería. El anuncio de Seeed menciona Meshtastic, porque es el firmware con el que se vende.</p>
+        <p>Un rastreador del tamaño de una tarjeta, con GNSS de doble banda, USB-C y carcasa IP66. Es la placa en torno a la que se diseñó LibreTag. El firmware de LibreTag funciona en ella: la app la ha emparejado, ha recibido sus informes y le ha enviado comandos. Cuánto dura con una carga y qué tal va su GPS en el campo aún requiere pruebas más largas. El anuncio de Seeed menciona Meshtastic, porque es el firmware con el que se vende.</p>
         <dl><dt>Chip</dt><dd>nRF52840 y una radio LR2021</dd><dt>Batería</dt><dd>1100&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>no tiene</dd></dl>
         <a class="btn" href="https://www.seeedstudio.com/sensecap-meshtracker-x1-meshtastic-gps-tracker-p-6935.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Verlo en Seeed</a>
       </article>
       <article>
         <span class="role ok">Probada</span>
         <h3>Seeed Wio Tracker L1 Pro</h3>
-        <p>La placa con la que se desarrolla y se prueba LibreTag. El firmware de LibreTag funciona hoy en ella. Es más grande que el X1 y tiene pantalla, así que va mejor en un coche o una bolsa que en un bolsillo. El firmware se instala copiando un archivo .uf2 a una unidad USB que aparece.</p>
+        <p>La placa con la que se desarrolla y se prueba LibreTag. Es más grande que el X1 y tiene pantalla, así que va mejor en un coche o una bolsa que en un bolsillo. Además de la app, puedes instalar el firmware desde un ordenador: pulsa reset dos veces y copia el archivo .uf2 a la unidad USB que aparece.</p>
         <dl><dt>Chip</dt><dd>nRF52840 y una radio SX1262, GPS L76K</dd><dt>Batería</dt><dd>2000&nbsp;mAh (Seeed)</dd><dt>Wi-Fi</dt><dd>no tiene</dd></dl>
         <a class="btn" href="https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html?sensecap_affiliate=sRobOdH&amp;referring_service=link" rel="sponsored noopener" target="_blank">Verlo en Seeed</a>
       </article>
     </div>
+    <p class="also">El <b>Elecrow ThinkNode M3</b> también ejecuta el firmware, como experimento. En nuestra mesa su radio era más débil que la del Wio, y aún no hemos medido su posición GPS, su consumo en reposo ni su alcance.</p>
     <p class="disclose">Los dos enlaces de Seeed son enlaces de afiliado. Si compras a través de ellos, el proyecto puede recibir una comisión sin coste adicional para ti. Código de cupón de Seeed: <span class="coupon">56BZ8WER</span> (comprueba al pagar qué cubre). El enlace del L1 Pro lleva a la versión MeshCore de la placa.</p>
+  </div>
+</section>
+
+<section id="get" class="tint">
+  <div class="wrap">
+    <h2>Consíguelo</h2>
+    <ul class="get">
+      <li><h3>App para Android</h3><p>En <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, que la mantiene actualizada, o como APK firmado. Funciona en teléfonos sin servicios de Google, como GrapheneOS. Para usar tu propio nodo MeshCore necesitas MeshCore Hub (<a href="#own-node">más abajo</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">Descargar APK</a></li>
+      <li><h3>App web</h3><p>Funciona en el navegador por Nostr, para cuando no tienes el teléfono a mano. Necesita un puente cerca del localizador.</p><a class="btn" href="../app/">Abrir la app web</a></li>
+      <li><h3>Código fuente</h3><p>Código abierto con licencia MIT: firmware, app, puentes y este sitio web.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Código</a></li>
+      <li><h3>Opera un puente</h3><p>Un puente puede ser un teléfono Android con la app LibreTag conectada a tu nodo MeshCore, un nodo en el puerto USB de un ordenador con un pequeño programa, o una placa Heltec independiente. Por Nostr, la app solo oye un localizador donde hay un puente a su alcance, así que más puentes significan más lugares donde se puede encontrar un localizador.</p><a class="btn ghost" href="bridge/">Guía del puente</a></li>
+      <li><h3>Apoya el proyecto</h3><p>LibreTag es gratuito. Si te resulta útil, puedes apoyar su desarrollo.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=es&amp;ref=web" rel="noopener" target="_blank">Apoyar LibreTag</a></li>
+    </ul>
+    <div class="own" id="own-node">
+      <h3>Tu propio nodo: MeshCore Hub</h3>
+      <p>LibreTag puede usar tu propia radio MeshCore companion. Entonces la app oye los informes del localizador directamente y envía los comandos desde tu nodo. Para eso necesita la <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a>, que permite que otras apps del teléfono compartan la radio. El MeshCore Open oficial aún no la tiene. MeshCore Hub es MeshCore Open con este único cambio pequeño: la misma app, compilada a partir de <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">un pull request a MeshCore Open</a>, con nombre e icono propios. Cuando el cambio se integre, la app oficial hará lo mismo.</p>
+      <ol><li>Instala MeshCore Hub desde <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, que lo mantiene actualizado, o como APK desde <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. El SHA-256 de su certificado de firma es <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Se instala junto al MeshCore Open oficial. Solo uno de los dos puede estar conectado a tu radio a la vez, así que desconecta el otro. Los canales y los contactos viven en el nodo y se quedan ahí.</li><li>En MeshCore Hub, conéctate a tu nodo companion y en Ajustes activa <i>Mantener la conexión en segundo plano</i>. La Local API está activada desde el principio.</li><li>Abre LibreTag y concede el permiso cuando MeshCore Hub lo pida.</li></ol>
+      <p class="note">Es opcional. Sin esto, los informes y los comandos pasan por puentes Nostr, y los ajustes por el cable o por Bluetooth.</p>
+    </div>
   </div>
 </section>
 
 <section id="news">
   <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#2F8F3A"/></svg><h2>Lo último del proyecto</h2></div>
+    <h2>Lo último del proyecto</h2>
     <p class="sec-intro">Versiones nuevas y notas de las pruebas, publicadas en la cuenta de Nostr del proyecto.</p>
     <div class="news" data-nostr-live data-nprofile="nprofile1qqs0whjcwgalsml54d239mtj4u0vcdundsxw8g7m94sc3360g6ftudspr3mhxue69uhkummnw3ezucmewp5x2unsw4hxktn5dajxz7gpzemhxue69uhhyetvv9ujuurjd9kkzmpwdejhgnmsxx4" data-relays="wss://nostr.cypherpunk.today,wss://relay.primal.net" data-layout="cards" data-limit="3" data-lang="es"></div>
     <div class="cols two nostrbox" id="nostr">
@@ -265,32 +296,13 @@
   </div>
 </section>
 
-<section id="get" class="tint">
-  <div class="wrap">
-    <div class="h2"><svg class="blaze lg" viewBox="0 0 28 28" aria-hidden="true"><rect class="edge" x="1" y="1" width="26" height="26" rx="4" fill="#fff" stroke="#1E1E1E" stroke-width="2"/><rect x="3" y="11" width="22" height="6" fill="#D7262E"/></svg><h2>Consíguelo</h2></div>
-    <ul class="get">
-      <li><h3>App para Android</h3><p>En <a href="https://zapstore.dev/apps/app.libretag" rel="noopener" target="_blank">Zapstore</a>, que la mantiene actualizada, o como APK firmado. Funciona en teléfonos sin servicios de Google, como GrapheneOS. Para usar tu propio nodo MeshCore necesitas MeshCore Hub (<a href="#own-node">más abajo</a>).</p><a class="btn" href="https://github.com/jooray/libretag/releases/latest" rel="noopener">Descargar APK</a></li>
-      <li><h3>App web</h3><p>Funciona en el navegador por Nostr, para cuando no tienes el teléfono a mano. Necesita un puente cerca del localizador.</p><a class="btn" href="../app/">Abrir la app web</a></li>
-      <li><h3>Código fuente</h3><p>Código abierto con licencia MIT: firmware, app, puentes y este sitio web.</p><a class="btn ghost" href="https://github.com/jooray/libretag" rel="noopener">Código</a></li>
-      <li><h3>Opera un puente</h3><p>Un puente es un nodo MeshCore en un cable USB y un pequeño programa, o la app Nostr bridge en un teléfono. Por Nostr, la app solo oye un localizador donde hay un puente a su alcance, así que más puentes significan más lugares donde se puede encontrar un localizador.</p><a class="btn ghost" href="bridge/">Guía del puente</a></li>
-      <li><h3>Apoya el proyecto</h3><p>LibreTag es gratuito. Si te resulta útil, puedes apoyar su desarrollo.</p><a class="btn" href="https://hackyourself.io/support/s/libre-tag?lang=es&amp;ref=web" rel="noopener" target="_blank">Apoyar LibreTag</a></li>
-    </ul>
-    <div class="own" id="own-node">
-      <h3>Tu propio nodo: MeshCore Hub</h3>
-      <p>LibreTag puede usar tu propia radio MeshCore companion. Entonces la app oye los informes del localizador directamente y envía los comandos desde tu nodo. Para eso necesita la <a href="https://github.com/jooray/meshcore-local-api" rel="noopener" target="_blank">Local API</a>, que permite que otras apps del teléfono compartan la radio. El MeshCore Open oficial aún no la tiene. MeshCore Hub es MeshCore Open con este único cambio pequeño: la misma app, compilada a partir de <a href="https://github.com/zjs81/meshcore-open/pull/628" rel="noopener" target="_blank">un pull request a MeshCore Open</a>, con nombre e icono propios. Cuando el cambio se integre, la app oficial hará lo mismo.</p>
-      <ol><li>Instala MeshCore Hub desde <a href="https://zapstore.dev/apps/today.cypherpunk.meshcorehub" rel="noopener" target="_blank">Zapstore</a>, que lo mantiene actualizado, o como APK desde <a href="https://github.com/jooray/meshcore-open/releases/latest" rel="noopener" target="_blank">GitHub</a>. El SHA-256 de su certificado de firma es <code class="fp">79750fb49349ec3729be5a3e825507a15e47c6d987e854ae91d5d50a20b3a24d</code></li><li>Se instala junto al MeshCore Open oficial. Solo uno de los dos puede estar conectado a tu radio a la vez, así que desconecta el otro. Los canales y los contactos viven en el nodo y se quedan ahí.</li><li>En MeshCore Hub, conéctate a tu nodo companion y en Ajustes activa <i>Keep connected in the background</i>. La Local API está activada desde el principio.</li><li>Abre LibreTag y concede el permiso cuando MeshCore Hub lo pida.</li></ol>
-      <p class="note">No tienes por qué hacerlo. Sin esto, LibreTag funciona igualmente: los informes y los comandos pasan por puentes Nostr, y los ajustes por el cable o por Bluetooth.</p>
-    </div>
-  </div>
-</section>
-
 </main>
 
 <footer>
   <div class="wrap">
     <p>LibreTag lo construye jooray. Licencia MIT.</p>
-    <p>Esta página no tiene rastreadores, cookies ni analítica. Las fuentes y las imágenes se alojan en este sitio.</p>
-    <div class="row"><span>Hardware abierto, firmware abierto, protocolo abierto.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=es&amp;ref=web" rel="noopener" target="_blank">Apoya el proyecto</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/" hreflang="cs" lang="cs">Čeština</a><a href="../de/" hreflang="de" lang="de">Deutsch</a><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></div>
+    <p>Esta página no te rastrea: no usa cookies ni analítica. Las fuentes y las imágenes se alojan en este sitio, salvo en el feed de noticias: al llegar a él, las publicaciones y sus imágenes se cargan desde relays de Nostr y servidores de imágenes.</p>
+    <div class="row"><span>El hardware, el firmware y el protocolo son abiertos.</span><a href="https://hackyourself.io/support/s/libre-tag?lang=es&amp;ref=web" rel="noopener" target="_blank">Apoya el proyecto</a><a href="../" hreflang="en" lang="en">English</a><a href="../sk/" hreflang="sk" lang="sk">Slovenčina</a><a href="../cs/" hreflang="cs" lang="cs">Čeština</a><a href="../de/" hreflang="de" lang="de">Deutsch</a><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></div>
   </div>
 </footer>
 <script src="../vendor/nostr-live.js?v=1.1.0" defer></script>

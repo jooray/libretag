@@ -31,7 +31,7 @@ class MapInk(val ctx: Context) {
     val d = ctx.resources.displayMetrics.density
     val narrowBold: Typeface = ResourcesCompat.getFont(ctx, R.font.archivo_narrow_bold) ?: Typeface.DEFAULT_BOLD
     val narrowSemi: Typeface = ResourcesCompat.getFont(ctx, R.font.archivo_narrow_semibold) ?: Typeface.DEFAULT
-    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = narrowBold; textSize = 14 * ctx.resources.displayMetrics.scaledDensity.coerceAtMost(d * 1.3f) }
+    val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = narrowBold; textSize = 14 * ctx.resources.displayMetrics.scaledDensity.coerceAtMost(d * 1.3f) }
     val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = narrowSemi; textSize = 12 * d }
     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -83,6 +83,9 @@ class MapInk(val ctx: Context) {
         return r
     }
 
+    /** A name short enough for a pill: a long one ends in an ellipsis, the time after it always stays. */
+    fun short(name: String): String = android.text.TextUtils.ellipsize(name, text, 150 * d, android.text.TextUtils.TruncateAt.END).toString()
+
     /** Height of a label pill. */
     val labelH get() = 24 * d
 
@@ -109,15 +112,18 @@ class MapInk(val ctx: Context) {
         else if (r.bottom <= y) c.drawLine(x, y - 6 * d, ex, r.bottom, stroke)
     }
 
-    /** The pill itself at [r]. */
+    /**
+     * The pill itself at [r]. An old position ([alpha] under 1) fades its mark and its name; the ground stays solid
+     * and the time full, or the map would show through the text.
+     */
     fun chip(c: Canvas, r: RectF, name: String, age: String?, blaze: BlazeDrawable?, alpha: Float = 1f, ring: Int? = null, grey: Boolean = false) {
         val padL = 4 * d
         val bw = if (blaze != null) 17 * d else 0f
         val nameW = text.measureText(name)
         val a = (alpha * 255).toInt()
-        shadow.alpha = (46 * alpha).toInt()
+        shadow.alpha = 46
         c.drawRoundRect(RectF(r.left, r.top + 1 * d, r.right, r.bottom + 2 * d), 4 * d, 4 * d, shadow)
-        fill.color = c(if (grey) R.color.surf3 else R.color.chip); fill.alpha = a
+        fill.color = c(if (grey) R.color.surf3 else R.color.chip); fill.alpha = 255
         c.drawRoundRect(r, 4 * d, 4 * d, fill)
         if (ring != null) {
             stroke.color = ring; stroke.alpha = a; stroke.strokeWidth = 2 * d
@@ -133,11 +139,11 @@ class MapInk(val ctx: Context) {
             blaze.draw(c)
             cx += bw + 6 * d
         } else cx += 4 * d
-        text.color = c(if (grey) R.color.ink2 else R.color.ink); text.alpha = a
+        text.color = c(if (grey) R.color.ink2 else R.color.ink); text.alpha = maxOf(a, 184)
         val base = r.centerY() - (text.descent() + text.ascent()) / 2
         c.drawText(name, cx, base, text)
         if (age != null) {
-            small.color = c(R.color.ink3); small.alpha = a
+            small.color = c(R.color.ink3); small.alpha = 255
             c.drawText(age, cx + nameW + 6 * d, base, small)
         }
     }
@@ -168,6 +174,8 @@ class AllTagsOverlay(ctx: Context, private val onTap: (String) -> Unit) : Overla
     private val ink = MapInk(ctx)
     var tags: List<MapTag> = emptyList()
     var zones: List<MapZone> = emptyList()
+    /** the visible part of the map and the controls on it ([TagMap.room]) */
+    var room: (() -> Pair<Box, List<Box>>)? = null
     private val hits = mutableListOf<Pair<RectF, String>>()
     private val blazes = HashMap<String, BlazeDrawable>()
 
@@ -195,19 +203,20 @@ class AllTagsOverlay(ctx: Context, private val onTap: (String) -> Unit) : Overla
         val placing = tags.sortedWith(compareBy<MapTag>({ -it.priority }, { if (it.areaM != null) 1 else 0 }))
         val reqs = placing.map { t ->
             val p = px.getValue(t.id)
-            TagLabelReq(p.x.toFloat(), p.y.toFloat(), ink.labelW(t.name, t.age, true), ink.labelH, t.areaM != null)
+            TagLabelReq(p.x.toFloat(), p.y.toFloat(), ink.labelW(ink.short(t.name), t.age, true), ink.labelH, t.areaM != null)
         }
         val dots = placing.filter { it.areaM == null }.map { t ->
             val p = px.getValue(t.id)
             Box(p.x - 7 * d, p.y - 7 * d, p.x + 7 * d, p.y + 7 * d)
         }
-        val boxes = LabelLayout.placeTags(reqs, dots, d)
+        val (visible, controls) = room?.invoke() ?: (null to emptyList())
+        val boxes = LabelLayout.placeTags(reqs, dots, d, visible, controls)
         // zone names only where they cover no tag label, no dot and no other zone name
         val zreq = zones.map { z ->
             val p = pj.toPixels(GeoPoint(z.lat, z.lon), null)
             ZoneLabelReq(p.x.toFloat(), p.y.toFloat(), ink.radiusPx(pj, z.lat, z.lon, z.radiusM), zoneLabelW(ink, z.name), 16 * d)
         }
-        LabelLayout.placeZones(zreq, boxes + dots, d).forEachIndexed { i, b -> if (b != null) drawZoneLabel(c, ink, zones[i].name, b) }
+        LabelLayout.placeZones(zreq, boxes + dots + controls, d).forEachIndexed { i, b -> if (b != null) drawZoneLabel(c, ink, zones[i].name, b) }
         // stems and leaders, then dots, then the pills (the first placed on top)
         placing.forEachIndexed { i, t ->
             val p = px.getValue(t.id); val r = boxes[i].rect()
@@ -227,7 +236,7 @@ class AllTagsOverlay(ctx: Context, private val onTap: (String) -> Unit) : Overla
         for (i in placing.indices.reversed()) {
             val t = placing[i]; val r = boxes[i].rect()
             val blaze = blazes.getOrPut(t.id) { BlazeDrawable(ink.ctx, t.color, t.symbol) }.also { it.color = t.color; it.symbol = t.symbol }
-            ink.chip(c, r, t.name, t.age, blaze, t.alpha, t.ring)
+            ink.chip(c, r, ink.short(t.name), t.age, blaze, t.alpha, t.ring)
             hits += r to t.id
         }
     }
@@ -255,7 +264,8 @@ fun drawZone(c: Canvas, map: MapView, ink: MapInk, z: MapZone, edit: Boolean, la
     ink.stroke.pathEffect = null
     if (label != null) {
         val w = zoneLabelW(ink, label)
-        val y = if (edit) p.y.toFloat() else p.y + r + 14 * d
+        // inside a circle being edited, below the tag's own dot; under a small one
+        val y = if (edit && r > 60 * d) p.y + r / 2 else p.y + r + 14 * d
         drawZoneLabel(c, ink, label, Box(p.x - w / 2, y - 9 * d, p.x + w / 2, y + 7 * d))
     }
 }
@@ -353,7 +363,7 @@ class TrailOverlay(ctx: Context) : Overlay() {
         val placed = mutableListOf<RectF>()
         if (selPx != null) {
             // keep clear of the tag's own label (name + time above the point, or centred on an area)
-            val w = ink.text.measureText(selectedLabel) + (selectedAge?.let { ink.small.measureText(it) } ?: 0f) + 48 * d
+            val w = ink.text.measureText(ink.short(selectedLabel)) + (selectedAge?.let { ink.small.measureText(it) } ?: 0f) + 48 * d
             placed += if (sel.areaM68 != null) RectF(selPx.x - w / 2, selPx.y - 16 * d, selPx.x + w / 2, selPx.y + 16 * d)
                 else RectF(selPx.x - w / 2, selPx.y - 44 * d, selPx.x + w / 2, selPx.y + 10 * d)
         }
@@ -403,7 +413,7 @@ class TrailOverlay(ctx: Context) : Overlay() {
         }
         if (sel != null) {
             val p = pj.toPixels(GeoPoint(sel.lat, sel.lon), null)
-            ink.label(c, p.x.toFloat(), p.y.toFloat(), selectedLabel, selectedAge, blaze, selectedAlpha,
+            ink.label(c, p.x.toFloat(), p.y.toFloat(), ink.short(selectedLabel), selectedAge, blaze, selectedAlpha,
                 area = sel.areaM68 != null, ring = selectedRing)
         }
         repHits.clear()
@@ -455,7 +465,7 @@ class TrailOverlay(ctx: Context) : Overlay() {
         ink.text.color = ink.c(R.color.on_inverse); ink.text.alpha = 255
         ink.small.color = ink.c(R.color.on_inverse); ink.small.alpha = 255
         val main = at
-        val second = "$ago · $num"
+        val second = if (num.isEmpty()) ago else "$ago · $num"
         val w = maxOf(ink.text.measureText(main), ink.small.measureText(second)) + 20 * d
         val b = RectF(p.x - w / 2, p.y - 14 * d - 44 * d, p.x + w / 2, p.y - 14 * d)
         ink.fill.color = ink.c(R.color.inverse); ink.fill.alpha = 255

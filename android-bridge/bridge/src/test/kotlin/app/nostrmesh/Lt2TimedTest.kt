@@ -369,7 +369,7 @@ class Lt2TimedTest {
         assertTrue("another key's event with that id is not blocked", mb.add(cmd("2", "cc"), 2))
         val c3 = cmd("3", "aa")
         assertTrue(mb.add(c3, 3))
-        mb.take(c3, 3)
+        mb.take(c3)
         mb.markSent(c3, 4)
         assertEquals(Mailbox.Cancel.SENT, mb.cancel("3", "aa", 5))
         assertNotNull(mb.export().sent["3"])

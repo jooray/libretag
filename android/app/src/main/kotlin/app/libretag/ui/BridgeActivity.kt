@@ -126,12 +126,6 @@ class BridgeActivity : ScreenActivity() {
     private fun countryName(code: String) =
         java.util.Locale("", code.uppercase()).getDisplayCountry(resources.configuration.locales[0]).ifEmpty { code.uppercase() }
 
-    private fun boardName(b: String) = when (b) {
-        "heltec_wifi_lora32_v3" -> getString(R.string.board_heltec_v3)
-        "heltec_wifi_lora32_v43" -> "Heltec WiFi LoRa 32 V4.3"
-        else -> b
-    }
-
     private fun uptime(s: Long): String = when {
         s >= 86400 -> getString(R.string.br_days, s / 86400)
         s >= 3600 -> getString(R.string.br_hours, s / 3600)

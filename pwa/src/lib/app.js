@@ -5,23 +5,25 @@ import { normalizeURL } from 'nostr-tools/utils';
 import { b64decode, bytesToHex, hexToBytes } from './bytes.js';
 import { backupFilter, buildBackupEvent, derive, deriveFromS, restore } from './backup.js';
 import { buildBackupBEvent, buildDeletionB, findBackupB, ownerRelays, randomLocator } from './backupB.js';
-import { makeTag, tagsFromBackup } from './keys.js';
+import { makeTag, mergeShare, ownsShare, sameShare, tagsFromBackup } from './keys.js';
+import { LiveSub } from './live.js';
 import { FIRST_SYNC, J_ON_AIR, NOSTR_REPORT_KIND, ReportWindow, WINDOW_AHEAD, commandFp24, epoch, isReportLen, reportTag } from './lt2.js';
 import { addSeen, decide, mayRunOlder, supersededAction } from './cmdorder.js';
-import { fetchAllReports, findBeyondWindow } from './sync.js';
+import { fetchAllReports, findBeyondWindow, queryAll } from './sync.js';
 import { CHECK_S_DEFAULT } from './status.js';
 import { ackEntries, ackIds, ackNoteSettles, ackPlan, cmdNoteEntry, foreignAckNote, isAckClaim, moreRepublish, recordAck, refreshAnchorVias, siblingAckPlan } from './acks.js';
 import { SEEN_KEEP, anchorOnConfirmed, anchorOnForeignAck, anchorOnForeignAckAhead, anchorOnReport, emptyAnchor } from './quietmesh.js';
-import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut,
+import { LOST_MIN, QUEUE_KINDS, TRACK_MIN, splitForPeriod, anchorEntries, buildCommand, cancelEvents, mailboxEntries, newGroup, nextSeq, notYetOut, SENT_MAX,
   pruneAnchors, sentOf, signEntry } from './mailbox.js';
 import { endCommand, gridNsOf, obsoleteSent, pendingExpired, ranAfterEnd } from './ended.js';
 import { mergePayloads, plaintextOf } from './merge.js';
 import { checkMnemonic, normalizeMnemonic } from './mnemonic.js';
 import { lazySigner, restoreSession } from './signer.js';
 import { cacheKey, clearCache, openCache, readCacheBlob, saveHandoff, serializeTag, takeHandoff } from './vault.js';
-import { clearSession, loadSession, saveSession } from './session.js';
+import { clearSession, readSession, sessionChannel, storedStamp, writeSession } from './session.js';
+import { mergeTag } from './sessionmerge.js';
 import { GUARD_M, guardOf, intervalMinOf, lastPos, mapTarget, reportEveryOf, statusOf, sortTags } from './status.js';
-import { exactNs, mergeReport, reportTimeMs, upgrades } from './reports.js';
+import { exactNs, guardFires, mergeReport, notBeforeFix, reportTimeMs, upgrades } from './reports.js';
 import { distanceM, zoneStep } from './geo.js';
 import { counterBack } from './gaps.js';
 import { INBOX_INDEXERS, KIND_DM_RELAYS, MAX_EXTRA, KIND_RELAY_LIST, dmTargets, inboxLists, ownerHex, profileEvent, publishEach, welcomeEvent, welcomeWrap } from './welcome.js';
@@ -32,12 +34,19 @@ export const DEFAULT_RELAYS = ['wss://nostr.cypherpunk.today', 'wss://relay.prim
 const MAX_POSITIONS = 1000;
 const CHUNK_N = 125; // counters per query in 'y' mode: 250 tags, like the Android app's filters
 export const SYNC_BACK_S = 8 * 86400;  // reports expire after 14 days; a week back is what the timeline shows
-const SYNC_OVERLAP_S = 600;            // relays may get an event late (bridge queue, other relays)
+export const SYNC_OVERLAP_S = 3600;    // relays may get an event late (bridge queue, other relays); as on Android
+/** A relay that answers but refuses a deletion is asked this many times. */
+const DEL_TRIES = 30;
+const DELS_MAX = 500;
+/** The first sync after opening looks back this far: a bridge that had no internet publishes with the hearing time. */
+export const SYNC_OPEN_S = 24 * 3600;
 export const FETCH_PAGE = 500;
 export const FETCH_ALL_MAX = 20_000;   // per relay and sync; above it, back to #y queries (see syncTag)
 export const RESYNC_BLOCK = 2048;
 export const RESYNC_CAP = 65_536;      // how far past the newest counter the resync looks
 const nowS = () => Math.floor(Date.now() / 1000);
+/** The `updated` stamp of a change: always later than the last one, so of two changes in one second the second wins. */
+const stampAfter = (t) => Math.max(nowS(), (t.updated ?? 0) + 1);
 
 /** The tag's anchor state with `seen` filled in from the exact reports kept in positions (the last SEEN_KEEP
  *  before n), so an anchor_delta that reaches past the anchor's own memory still finds its t0. */
@@ -65,7 +74,7 @@ const markString = (m) => `${m.color}-${m.symbol}`;
 
 export class App {
   constructor() {
-    this.pool = new SimplePool({ enablePing: true, enableReconnect: true });
+    this.pool = new SimplePool({ enablePing: true, enableReconnect: true, onRelayConnectionSuccess: () => { this.emit(); setTimeout(() => this.retryDeletions(), 0); } });
     this.relays = loadRelays();
     this.tags = [];
     this.listeners = new Set();
@@ -84,6 +93,13 @@ export class App {
     this.queryWaitMs = 8000; // how long a relay has for its EOSE in a catch-up
     this.queryMode = 'all';      // 'all': fetch every kind 4243 and match here; 'y': per-tag #y windows (fallback)
     this._saveTimer = null;
+    this._saveP = Promise.resolve();
+    this._stamp = null;           // the stored session revision this tab last read or wrote (session.js)
+    this._baseIds = new Set();    // tags the stored session held at that revision
+    this._goneIds = new Set();    // tags removed here since
+    this._channel = null;
+    this.onSignedOut = null;      // called when another tab signed out of the session this one shares
+    this._unanswered = false;     // no relay answered the last sync
     this._claimSub = null;
     this._bridgeSub = null;
     this._knownBridges = new Set();
@@ -92,6 +108,8 @@ export class App {
     this._ownAckIds = new Set();  // ids of this app's ACK entries, known before they are published
     this._earlyAckNotes = new Map(); // `${id}:${n}` -> ms: a foreign ACK note that came before report n itself
     this._queues = new Map();
+    this._dels = new Map();       // id of a mailbox entry to delete -> { ev, exp, left }, until every relay took it (_publishDeletions)
+    this._delBusy = new Map();    // `${entry id} ${url}` -> the send under way
     this._anchoring = new Set();
   }
 
@@ -108,11 +126,15 @@ export class App {
     this.relays = list;
     try { localStorage.setItem('lt.relays', JSON.stringify(list)); } catch { /* ignore */ }
     this.pool.close(old.filter((u) => !list.includes(u)));
-    this._globalSub?.close(); this._globalSub = null;
-    this._bridgeSub?.close(); this._bridgeSub = null;
+    this._closeLive();
     // a new relay may hold older reports: read the whole span again
     for (const t of this.tags) { this._closeSub(t); t.syncedTo = null; this.syncTag(t); }
     this.emit();
+  }
+
+  _closeLive() {
+    for (const k of ['_globalSub', '_bridgeSub', '_claimSub']) { this[k]?.close(); this[k] = null; }
+    this._claimKey = '';
   }
 
   relayStatus() {
@@ -120,10 +142,11 @@ export class App {
     return this.relays.map((u) => ({ url: u, ok: st.get(u) === true || st.get(normalizeURL(u)) === true }));
   }
 
-  async publish(events, relays = this.relays) {
+  /** Returns how many times a relay took one of the events. `onAnswer(ev, url, error)`: each answer, error null when taken. */
+  async publish(events, relays = this.relays, onAnswer = null) {
     let ok = 0;
     await Promise.all(events.flatMap((ev) => this.pool.publish(relays, ev, { maxWait: 6000 })
-      .map((p) => p.then(() => { ok++; }, () => {}))));
+      .map((p, i) => p.then(() => { ok++; onAnswer?.(ev, relays[i], null); }, (e) => { onAnswer?.(ev, relays[i], String(e?.message ?? e ?? 'error')); }))));
     return ok;
   }
 
@@ -181,18 +204,19 @@ export class App {
     cb('deriving');
     const d = await derive(normalizeMnemonic(phrase));
     cb('searching');
-    const events = await this.pool.querySync(this.relays, backupFilter(d), { maxWait: 8000 });
-    const r = await restore(d, events);
+    const q = await queryAll(this.pool, this.relays, backupFilter(d), 8000);
+    if (!q.answered && !q.events.length) return { state: 'offline' };
+    const r = await restore(d, q.events);
     if (r.state === 'found') { this.aDerived = d; this.backupInfo.a = r.event.created_at; }
     return { ...r, derived: d };
   }
 
   /** Copy B: after a signer is connected, find and decrypt the owner's backup. */
   async restoreFromSigner(signer, cb = () => {}) {
-    this.signer = signer;
     cb('searching');
     const relays = await ownerRelays(this.pool, this.relays, signer.pubkey);
-    const found = await findBackupB(this.pool, relays, signer);
+    const found = await findBackupB(this.pool, relays, signer); // throws when it can't tell whether there is one
+    this.signer = signer;
     if (found) { this.backupInfo.b = found.event.created_at; this.backupInfo.bId = found.event.id; }
     this.emit();
     return found ? { state: 'found', payload: found.payload, d: found.d } : { state: 'none' };
@@ -206,11 +230,25 @@ export class App {
     return this.addTags(tagsFromBackup(payload));
   }
 
+  /**
+   * A tag of the backup that this browser holds already. One that was added by its key alone (`imported`) belongs to the
+   * backup from now on, or the next save would write the backup without it.
+   */
+  _adoptBackup(t, tag) {
+    if (!t.imported || !t.k0 || tag.updated == null) return false;
+    t.imported = false;
+    for (const k of ['name', 'type', 'mark', 'updated', 'extra', 'zones', 'intervalMin']) t[k] = tag[k];
+    return true;
+  }
+
   /** Add tags (already built by keys.js). Existing ids are kept. Returns the added ones. */
   addTags(built) {
     const added = [];
     for (const { chain, tag } of built) {
-      if (this.tag(tag.id)) continue;
+      const have = this.tag(tag.id);
+      if (have) { this._adoptBackup(have, tag); continue; }
+      // removed or known before in this session or not: from now on it is one this tab added
+      this._goneIds.delete(tag.id); this._baseIds.delete(tag.id);
       const rec = { ...tag, chain, positions: [], lastN: -1, cmdSeq: null, pending: null, lastCommand: null,
         modeUntil: null, modeIntervalS: null, intervalMin: tag.intervalMin ?? null, zones: tag.zones ?? [], extra: tag.extra ?? {}, alarm: null, inZone: null };
       this.tags.push(rec);
@@ -230,18 +268,23 @@ export class App {
     return this.addTags([b]);
   }
 
+  /** The tag this browser holds already for a parsed key or link, or null. */
+  holds(parsed) {
+    if (parsed.k0) return this.tags.find((x) => x.k0 === parsed.k0) ?? null;
+    return this.tags.find((x) => ownsShare(x.chain, parsed.shared) || sameShare(x.share, parsed.shared)) ?? null;
+  }
+
   /**
-   * A share arrives. A tag whose own keys already open it (same id) is left alone, as in the Android
-   * app. The same tag shared again, say with full access now, replaces the level of the old record.
-   * Returns the tags added or changed.
+   * A share arrives. A tag whose own keys already open it is left alone, as in the Android app. The same tag shared
+   * again, maybe from a later epoch, adds to the old record what it lacks (say full access) and never takes a right
+   * away. Returns the tags added or changed.
    */
   _addShared(parsed) {
-    const sh = parsed.shared;
-    if (sh.id && this.tags.some((x) => (x.chain?.k0 ? x.chain.idHex : x.share?.id) === sh.id)) return [];
+    const old = this.holds(parsed);
+    if (old && !old.share) return [];
     const b = makeTag(parsed, this.tags.map((x) => x.mark), parsed.name || 'Tag');
-    const old = this.tag(b.tag.id);
-    if (old?.share) {
-      old.share = b.tag.share; old.chain = b.chain; old._win = null;
+    if (old) {
+      if (!this._takeShare(old, parsed.shared)) return [];
       if (parsed.sharedBy) old.sharedBy = parsed.sharedBy;
       this.persist(); this.emit();
       this.syncTag(old);
@@ -249,6 +292,17 @@ export class App {
     }
     b.tag.imported = true;
     return this.addTags([b]);
+  }
+
+  /** What share `sh` adds to the shared tag `t`. false when nothing. */
+  _takeShare(t, sh) {
+    const next = mergeShare(t.share, sh);
+    if (next === t.share) return false;
+    if (next.epoch < t.share.epoch) t.syncedTo = null; // reports from before the old link open now
+    t.share = next;
+    t.chain = makeTag({ shared: next }).chain;
+    t._win = null; t._grids = undefined;
+    return true;
   }
 
   /** Remember to whom a link went (a local list, like the Android app's "Shared with"). Nothing is sent. */
@@ -269,12 +323,12 @@ export class App {
 
   setSigner(signer) { this.signer = signer; this.persist(); this.emit(); }
 
-  /** The stored signer does not answer (or a change is waiting for it): the UI shows a small note. */
-  get signerOffline() { return !!this.signer && (this.signer.online === false || this.backupPending); }
+  /** Text key of the small note about a backup change that is not saved yet, or null. */
+  get backupNote() { return this.signer?.online === false ? 'signer.offline' : this.backupPending ? 'bk.waiting' : null; }
 
-  /** Try again to write a change that waited for the signer. Cheap when nothing is pending. */
+  /** Try again to write a change that waited for the signer or a relay. Cheap when nothing is pending. */
   async retryPending() {
-    if (!this.backupPending || !this.signer || this._retrying) return null;
+    if (!this.backupPending || !this.canSaveBackup || this._retrying) return null;
     this._retrying = true;
     try { return await this.saveBackup(); } finally { this._retrying = false; this.emit(); }
   }
@@ -306,56 +360,66 @@ export class App {
     t.name = name || t.name;
     if (type) t.type = type;
     if (mark?.color && mark?.symbol) t.mark = { color: mark.color, symbol: mark.symbol };
-    t.updated = nowS();
+    t.updated = stampAfter(t);
     this.persist(); this.emit();
     return t.imported ? null : this.saveBackup();
+  }
+
+  _forgetTag(t) {
+    this._closeSub(t);
+    this._stopQueue(t.id);
+    this.tags = this.tags.filter((x) => x !== t);
+    this._baseIds.delete(t.id); this._goneIds.add(t.id);
   }
 
   /** Remove a tag; a tombstone keeps the removal from coming back from the other copy. */
   async removeTag(id) {
     const t = this.tag(id);
     if (!t) return null;
-    this._closeSub(t);
-    this.tags = this.tags.filter((x) => x.id !== id);
-    if (t.k0 && !t.imported) this.meta.tombstones = [...this.meta.tombstones.filter((x) => x.k0 !== t.k0), { k0: t.k0, removed: nowS() }];
+    // nobody would see the result of a command still on its way, and a bridge would go on sending it (as on Android)
+    const dels = this._endPending(t, 'cancelled');
+    if (dels.length) this._publishDeletions(t, dels);
+    this._forgetTag(t);
+    if (t.k0 && !t.imported) this.meta.tombstones = [...this.meta.tombstones.filter((x) => x.k0 !== t.k0), { k0: t.k0, removed: stampAfter(t) }];
     this.persist(); this.emit();
     return t.k0 && !t.imported ? this.saveBackup() : null;
   }
 
   /**
-   * Save to every copy we can reach: read the current A and B, merge per tag (newest `updated`
-   * wins, removals are tombstones), apply what others changed, write the result to both.
-   * Returns { a: relays that took A | null, b: relays that took B | null }.
-   */
-  /**
    * Read the current copies A and B, merge them with what we hold (per tag, SPEC 12.2) and apply what
-   * other devices changed. Writes nothing. Returns { merged, bRelays, changes, bOk } and records the
-   * created_at of the copies used in `backupInfo`.
+   * other devices changed. Writes nothing. Returns { merged, bRelays, changes, aOk, bOk, why } and records the
+   * created_at of the copies used in `backupInfo`. aOk / bOk false: that copy could not be read (no relay answered, or
+   * the signer did not decrypt it), so it may hold changes that `merged` lacks and must not be written over.
    */
   async _pull(now, { skipSame = false } = {}) {
-    const parts = [this._localPayload()];
+    const parts = [];
+    let aOk = true;
+    let why = null; // what did not answer
     if (this.aDerived) {
-      try {
-        const evs = await this.pool.querySync(this.relays, backupFilter(this.aDerived), { maxWait: 6000 });
-        const r = await restore(this.aDerived, evs);
-        if (r.state === 'found') { parts.push(r.payload); this.backupInfo.a = r.event.created_at; }
-      } catch { /* write anyway */ }
+      const q = await queryAll(this.pool, this.relays, backupFilter(this.aDerived), 6000);
+      aOk = q.answered || q.events.length > 0;
+      if (!aOk) why = 'relays';
+      const r = await restore(this.aDerived, q.events);
+      if (r.state === 'found') { parts.push(r.payload); this.backupInfo.a = r.event.created_at; }
     }
     let bRelays = this.relays;
     let bOk = true;
     if (this.signer) {
       try {
         bRelays = await ownerRelays(this.pool, this.relays, this.signer.pubkey);
-        const f = await findBackupB(this.pool, bRelays, this.signer, 10, skipSame ? this.backupInfo.bId : null);
+        const f = await findBackupB(this.pool, bRelays, this.signer, 10, skipSame ? this.backupInfo.bId : null, this.meta.d);
         if (f && !f.unchanged) { parts.push(f.payload); this.meta.d ||= f.d; this.backupInfo.b = f.event.created_at; this.backupInfo.bId = f.event.id; }
-      } catch { bOk = false; }
+      } catch (e) { bOk = false; why = e?.message === 'no relay' ? 'relays' : 'signer'; }
     }
-    const merged = mergePayloads(parts, now);
+    // what this browser holds is read last: it may have changed while the relays answered
+    const merged = mergePayloads([this._localPayload(), ...parts], now);
     let changes = 0;
     for (const e of merged.tags) {
-      const t = this.tags.find((x) => x.k0 === e.k0 && !x.imported);
-      if (e.removed != null) { if (t) { this._closeSub(t); this.tags = this.tags.filter((x) => x !== t); changes++; } continue; }
-      if (t) {
+      const t = this.tags.find((x) => x.k0 === e.k0);
+      if (e.removed != null) { if (t && !t.imported) { this._forgetTag(t); changes++; } continue; }
+      if (t?.imported) {
+        if (this._adoptBackup(t, tagsFromBackup({ tags: [e] })[0].tag)) changes++;
+      } else if (t) {
         if ((e.updated ?? 0) > (t.updated ?? 0)) {
           changes++;
           t.name = e.name; t.type = e.type; t.updated = e.updated;
@@ -372,10 +436,10 @@ export class App {
       }
     }
     this.meta.tombstones = merged.tags.filter((e) => e.removed != null).map((e) => ({ k0: e.k0, removed: e.removed }));
-    return { merged, bRelays, changes, bOk };
+    return { merged, bRelays, changes, aOk, bOk, why };
   }
 
-  /** "Check for a newer backup": read, merge, apply, do not write. { changes, offline } or null when nothing can be read. */
+  /** "Check for a newer backup": read, merge, apply, do not write. { changes, offline } (offline: a copy could not be read; why: 'relays' or 'signer') or null. */
   async checkBackup({ auto = false } = {}) {
     if (!this.canSaveBackup || this._checking) return null;
     this._checking = true;
@@ -383,7 +447,7 @@ export class App {
     try {
       const r = await this._pull(nowS(), { skipSame: auto });
       this.persist(); this.emit();
-      return { changes: r.changes, offline: !r.bOk };
+      return { changes: r.changes, offline: !r.aOk || !r.bOk, why: r.why };
     } finally { this._checking = false; }
   }
 
@@ -396,24 +460,32 @@ export class App {
   /**
    * Save to every copy we can reach: read the current A and B, merge per tag (newest `updated`
    * wins, removals are tombstones), apply what others changed, write the result to both.
+   * A copy that could not be read is not written, and one no relay took is not saved: the change then stays
+   * pending and is tried again (retryPending).
    * Returns { a: relays that took A | null, b: relays that took B | null }.
    */
   async saveBackup() {
     if (!this.canSaveBackup) return { a: null, b: null, skipped: true };
     const now = nowS();
-    const { merged, bRelays } = await this._pull(now);
+    const { merged, bRelays, aOk, bOk } = await this._pull(now);
     if (this.signer && !this.meta.d) this.meta.d = randomLocator();
-    const text = plaintextOf({ created: now, owner: this.meta.owner, d: this.meta.d, tags: this._backupTags().map((t) => ({ ...t, extra: this._extraOf(t) })), tombstones: this.meta.tombstones });
-    const out = { a: null, b: null };
-    if (this.aDerived) { out.a = await this.publish([await buildBackupEvent(this.aDerived, text, now)]); if (out.a) this.backupInfo.a = now; }
+    // the merged list, not this browser's own: a tag it holds another way (or not at all) stays in the backup
+    const text = plaintextOf({ created: now, owner: this.meta.owner, d: this.meta.d, tags: merged.tags.filter((e) => e.removed == null), tombstones: this.meta.tombstones });
     this.backupPending = false;
+    const out = { a: null, b: null };
+    if (this.aDerived) {
+      out.a = aOk ? await this.publish([await buildBackupEvent(this.aDerived, text, now)]) : 0;
+      if (out.a) this.backupInfo.a = now;
+    }
     if (this.signer && this.meta.d) {
       try {
+        if (!bOk) throw new Error('copy B not read');
         const ev = await buildBackupBEvent(this.signer, this.meta.d, text, now);
         out.b = await this.publish([ev], bRelays);
         if (out.b) { this.backupInfo.b = now; this.backupInfo.bId = ev.id; }
-      } catch { this.backupPending = true; out.deferred = true; } // the signer did not answer: retried later
+      } catch { out.deferred = true; } // the signer did not answer: retried later
     }
+    if ((this.aDerived && !out.a) || (this.signer && !out.b)) this.backupPending = true;
     this.persist(); this.emit();
     return out;
   }
@@ -439,7 +511,8 @@ export class App {
       t.intervalMin = wake;
       if (every !== reportEveryOf(t)) t.extra = { ...(t.extra ?? {}), report_every: every };
     }
-    if (!t.imported && t.k0) { t.updated = nowS(); if (this.canSaveBackup) this.saveBackup().catch(() => {}); }
+    t.updated = stampAfter(t);
+    if (!t.imported && t.k0 && this.canSaveBackup) this.saveBackup().catch(() => {});
     this.persist(); this.emit();
   }
 
@@ -467,7 +540,7 @@ export class App {
   }
 
   async _settingChanged(t) {
-    t.updated = nowS();
+    t.updated = stampAfter(t);
     this.persist(); this.emit();
     return t.imported || !t.k0 ? null : this.saveBackup();
   }
@@ -484,21 +557,22 @@ export class App {
   diagContext(t) {
     const rs = this.relayStatus();
     return { online: typeof navigator === 'undefined' || navigator.onLine !== false, relaysUp: rs.filter((r) => r.ok).length,
-      relaysAll: rs.length, syncing: this.syncing.has(t.id) };
+      relaysAll: rs.length, unanswered: this._unanswered, syncing: this.syncing.has(t.id) };
   }
 
   /** The tag took a new report interval: remember it (and tell the backup, so the Android app and the next sign-in know). */
   _intervalTaken(t, pend) {
     t.intervalMin = pend.wakeMin;
     t.extra = { ...(t.extra ?? {}), report_every: pend.every, check_s: pend.checkS > 0 ? pend.checkS : 0 };
-    if (!t.imported && t.k0) { t.updated = nowS(); if (this.canSaveBackup) this.saveBackup().catch(() => {}); }
+    t.updated = stampAfter(t);
+    if (!t.imported && t.k0 && this.canSaveBackup) this.saveBackup().catch(() => {});
   }
 
   /** Put a single-tag import into the backup. Returns false when there is no backup to save to yet. */
   async addToBackup(id) {
     const t = this.tag(id);
     if (!t || !t.k0) return false;
-    t.imported = false; t.updated = nowS();
+    t.imported = false; t.updated = stampAfter(t);
     this.meta.tombstones = this.meta.tombstones.filter((x) => x.k0 !== t.k0);
     this.persist(); this.emit();
     if (!this.canSaveBackup) return false;
@@ -521,24 +595,36 @@ export class App {
     return this.saveBackup();
   }
 
-  /** Sign out: memory, the stored session, cache and CryptoKey, the phrase's S, the signer and the subscriptions. */
-  async forgetAll() {
+  /** Drop everything this tab holds: subscriptions, tags with their keys, the phrase's S, the signer. */
+  _dropAll() {
     for (const id of [...this._queues.keys()]) this._stopQueue(id);
-    this._globalSub?.close(); this._globalSub = null;
-    this._bridgeSub?.close(); this._bridgeSub = null;
+    this._closeLive();
     for (const t of this.tags) this._closeSub(t);
     this.tags = [];
     this.stay = false;
     clearTimeout(this._saveTimer);
+    this._stamp = null;
+    this._baseIds.clear(); this._goneIds.clear();
     this.aDerived = null;
     this.backupPending = false;
     this.signer?.close();
     this.signer = null;
+    // _dels stays: signed deletions hold no key, and a cancelled command must leave the relays after a sign-out too
     this.meta = { d: null, owner: null, tombstones: [] };
     this.backupInfo = { a: null, b: null, bId: null };
-    clearCache();
     this.emit();
+  }
+
+  /** Sign out, in every tab of this browser that shares the stored session: memory, session, cache and CryptoKey. */
+  async forgetAll() {
+    const stamp = this._stamp;
+    this._dropAll();
+    clearCache();
+    await this._saveP.catch(() => {}); // a write under way must not land after the delete
     await clearSession();
+    if (stamp) this._channelOpen().post({ type: 'out', stamp });
+    // no key among them; they cross the reload that follows and go on in the signed-out page
+    if (this._dels.size) saveHandoff({ dels: [...this._dels.values()] });
   }
 
   // ---------------------------------------------------------------- stay signed in (IndexedDB)
@@ -546,6 +632,7 @@ export class App {
   /** Turn "stay signed in" on and write the session now. Returns false when the browser refuses storage. */
   async enableStay() {
     this.stay = true;
+    this._channelOpen();
     return this.persistNow();
   }
 
@@ -555,26 +642,145 @@ export class App {
     this._saveTimer = setTimeout(() => this.persistNow(), 600);
   }
 
-  async persistNow() {
-    if (!this.stay) return false;
+  /** Write the session now, after any write under way. False when it was not written. */
+  persistNow() {
+    if (!this.stay) return Promise.resolve(false);
     clearTimeout(this._saveTimer);
-    return saveSession({
-      v: 1, meta: this.meta, tags: this.tags.map(serializeTag), backupPending: this.backupPending, backupInfo: this.backupInfo,
-      S: this.aDerived ? Array.from(this.aDerived.S) : null,
-      signer: this.signer?.session() ?? null,
+    const p = this._saveP.then(() => this._save());
+    this._saveP = p.catch(() => {});
+    return p;
+  }
+
+  /**
+   * One write. The stored session is shared by every tab: when another tab wrote since this one last read it, its
+   * state is taken in first and the write is tried again over that revision, so neither tab's tags are lost. When it
+   * was signed out elsewhere, nothing is written and this tab drops its keys too.
+   */
+  async _save() {
+    for (let i = 0; i < 8 && this.stay; i++) {
+      const ids = this.tags.map((t) => t.id);
+      const gone = [...this._goneIds];
+      const r = await writeSession({
+        v: 1, meta: this.meta, tags: this.tags.map(serializeTag), backupPending: this.backupPending, backupInfo: this.backupInfo, dels: [...this._dels.values()],
+        S: this.aDerived ? Array.from(this.aDerived.S) : null,
+        signer: this.signer?.session() ?? null,
+      }, this._stamp);
+      if (!this.stay) return false; // signed out here meanwhile: forgetAll() deletes what this wrote
+      if (r.state === 'ok') {
+        this._stamp = r.stamp;
+        this._baseIds = new Set(ids);
+        for (const id of gone) this._goneIds.delete(id);
+        this._channelOpen().post({ type: 'changed', stamp: r.stamp });
+        return true;
+      }
+      if (r.state === 'gone') { this._signedOutElsewhere(); return false; }
+      if (r.state !== 'conflict') return false;
+      await this._readOther();
+    }
+    return false;
+  }
+
+  /** The stored session changed or was signed out in another tab (also without a message: asked when the tab wakes up). */
+  checkSession() {
+    if (!this.stay || !this._stamp) return Promise.resolve();
+    const p = this._saveP.then(async () => {
+      if (!this.stay || !this._stamp) return;
+      const cur = await storedStamp();
+      if (!cur || (cur.sid && this._stamp.sid && cur.sid !== this._stamp.sid)) this._signedOutElsewhere();
+      else if (cur.sid !== this._stamp.sid || cur.rev !== this._stamp.rev) await this._readOther();
     });
+    this._saveP = p.catch(() => {});
+    return p;
+  }
+
+  _channelOpen() {
+    this._channel ??= sessionChannel((m) => {
+      if (!this.stay || !this._stamp || !m?.stamp) return;
+      // the store decides, the message only says when to look
+      if (m.type === 'out' || m.stamp.sid !== this._stamp.sid || m.stamp.rev > this._stamp.rev) this.checkSession();
+    });
+    return this._channel;
+  }
+
+  _signedOutElsewhere() {
+    this._dropAll();
+    this.onSignedOut?.();
+  }
+
+  /** Read the stored session another tab wrote and take in what this one does not know. */
+  async _readOther() {
+    const got = await readSession();
+    if (!got) return; // deleted just now: the next write or check finds out
+    // a session of the old format has no name: it keeps the one this tab knows
+    this._stamp = got.stamp.sid || !this._stamp ? got.stamp : { ...got.stamp, keep: this._stamp.sid || this._stamp.keep };
+    if (got.data?.tags) this._takeOther(got.data);
+    else { this._baseIds.clear(); this._goneIds.clear(); } // unreadable: nothing in it to compare with
+  }
+
+  _takeOther(h) {
+    const theirs = new Set(h.tags.map((s) => s.id));
+    // someone else's session in the same browser: its tags are kept, but never written to this owner's backup
+    const foreign = (this.signer && h.signer && this.signer.pubkey !== h.signer.pubkey)
+      || (this.aDerived && h.S && bytesToHex(this.aDerived.S) !== bytesToHex(Uint8Array.from(h.S)));
+    // a tag both tabs knew and the other no longer has was removed there; one only this tab has was added here
+    for (const t of [...this.tags]) if (!theirs.has(t.id) && this._baseIds.has(t.id)) { this._closeSub(t); this._stopQueue(t.id); this.tags = this.tags.filter((x) => x !== t); }
+    const added = [];
+    for (const s of h.tags) {
+      const t = this.tag(s.id) ?? (s.share ? this.tags.find((x) => sameShare(x.share, s.share)) : null);
+      if (t) {
+        if (t.share && s.share) this._takeShare(t, s.share);
+        const had = t.pending;
+        const dropped = mergeTag(t, s, MAX_POSITIONS);
+        if (dropped) {
+          if (dropped === had) this._stopQueue(t.id);
+          const dels = cancelEvents(dropped.sent, t.chain);
+          if (dels.length) this._publishDeletions(t, dels);
+        } else if (had && !t.pending) this._stopQueue(t.id);
+        if (t.pending && t.pending !== had) this._confirmFromHistory(t);
+      } else if (!this._goneIds.has(s.id)) {
+        const rec = this._savedTag(s);
+        if (foreign) rec.imported = true;
+        this.tags.push(rec); added.push(rec);
+      }
+    }
+    this._keepDeletions(h.dels);
+    if (!foreign) {
+      if (h.meta) {
+        this.meta.d ||= h.meta.d ?? null; this.meta.owner ||= h.meta.owner ?? null;
+        for (const x of h.meta.tombstones ?? []) {
+          const y = this.meta.tombstones.find((z) => z.k0 === x.k0);
+          if (!y) this.meta.tombstones.push(x); else if (x.removed > y.removed) y.removed = x.removed;
+        }
+      }
+      if (h.S && !this.aDerived) this.aDerived = deriveFromS(Uint8Array.from(h.S));
+      if (h.signer && !this.signer) this.signer = lazySigner(h.signer, this.pool);
+      this.backupPending ||= !!h.backupPending;
+      const bi = h.backupInfo ?? {};
+      if ((bi.a ?? 0) > (this.backupInfo.a ?? 0)) this.backupInfo.a = bi.a;
+      if ((bi.b ?? 0) > (this.backupInfo.b ?? 0)) { this.backupInfo.b = bi.b; this.backupInfo.bId = bi.bId; }
+    }
+    this._baseIds = theirs;
+    for (const id of [...this._goneIds]) if (!theirs.has(id)) this._goneIds.delete(id);
+    this.emit();
+    for (const t of added) this.syncTag(t);
+    this._watchClaims();
   }
 
   /** On load: open the stored session without any signer round-trip. The signer reconnects when it is needed. */
   async restoreStay() {
-    const h = await loadSession();
+    const got = await readSession();
+    const h = got?.data;
     if (!h?.tags) return false;
     this.stay = true;
+    this._stamp = got.stamp;
+    this._baseIds = new Set(h.tags.map((s) => s.id));
+    this._channelOpen();
     if (h.S) this.aDerived = deriveFromS(Uint8Array.from(h.S));
     if (h.meta) this.meta = { d: h.meta.d ?? null, owner: h.meta.owner ?? null, tombstones: h.meta.tombstones ?? [] };
     if (h.signer) this.signer = lazySigner(h.signer, this.pool);
     this.backupPending = !!h.backupPending;
     if (h.backupInfo) this.backupInfo = { a: null, b: null, bId: null, ...h.backupInfo };
+    this._keepDeletions(h.dels);
     this._loadSaved(h.tags);
     return true;
   }
@@ -598,19 +804,22 @@ export class App {
     return 'ok';
   }
 
+  /** The tag record of a stored one (vault.js serializeTag). */
+  _savedTag(s) {
+    const parsed = s.k0 ? { k0: s.k0, name: s.name, type: s.type, mark: s.mark }
+      : { shared: s.share, name: s.name, type: s.type, mark: s.mark };
+    const { chain, tag } = makeTag(parsed, [], s.name);
+    // the id of a shared tag stays when a later link moved its keys to another epoch
+    return { ...tag, id: s.id ?? tag.id, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions: s.positions ?? [], lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
+      pending: s.pending, lastCommand: s.lastCommand, ended: s.ended ?? [], endedRan: s.endedRan ?? null, lastExpired: s.lastExpired ?? null, modeUntil: s.modeUntil,
+      modeIntervalS: s.modeIntervalS, intervalMin: s.intervalMin ?? null, updated: s.updated ?? 0, imported: !!s.imported,
+      extra: s.extra ?? {}, zones: s.zones ?? [], alarm: s.alarm ?? null, inZone: s.inZone ?? null, syncedTo: s.syncedTo ?? null,
+      mbAnchors: s.mbAnchors ?? {}, anchor: s.anchor ?? null, lastAck: s.lastAck ?? null, leftPlace: s.leftPlace ?? null, leftAt: s.leftAt ?? null, guardAlerted: !!s.guardAlerted,
+      counterBackAt: s.counterBackAt ?? null };
+  }
+
   _loadSaved(list) {
-    for (const s of list) {
-      const parsed = s.k0 ? { k0: s.k0, name: s.name, type: s.type, mark: s.mark }
-        : { shared: s.share, name: s.name, type: s.type, mark: s.mark };
-      const { chain, tag } = makeTag(parsed, [], s.name);
-      const positions = s.positions ?? [];
-      this.tags.push({ ...tag, chain, sharedBy: s.sharedBy, shares: s.shares ?? [], positions, lastN: s.lastN ?? -1, cmdSeq: s.cmdSeq,
-        pending: s.pending, lastCommand: s.lastCommand, ended: s.ended ?? [], endedRan: s.endedRan ?? null, lastExpired: s.lastExpired ?? null, modeUntil: s.modeUntil,
-        modeIntervalS: s.modeIntervalS, intervalMin: s.intervalMin ?? null, updated: s.updated ?? 0, imported: !!s.imported,
-        extra: s.extra ?? {}, zones: s.zones ?? [], alarm: s.alarm ?? null, inZone: s.inZone ?? null, syncedTo: s.syncedTo ?? null,
-        mbAnchors: s.mbAnchors ?? {}, anchor: s.anchor ?? null, lastAck: s.lastAck ?? null, leftPlace: s.leftPlace ?? null, leftAt: s.leftAt ?? null, guardAlerted: !!s.guardAlerted,
-        counterBackAt: s.counterBackAt ?? null });
-    }
+    for (const s of list) this.tags.push(this._savedTag(s));
     this.emit();
     for (const t of this.tags) this.syncTag(t);
   }
@@ -623,10 +832,10 @@ export class App {
    * session is simply written before the reload.
    */
   stashForReload() {
-    if (!this.tags.length) return;
     if (this.stay) return this.persistNow();
+    if (!this.tags.length && !this._dels.size) return;
     saveHandoff({
-      tags: this.tags.map(serializeTag), meta: this.meta,
+      tags: this.tags.map(serializeTag), meta: this.meta, dels: [...this._dels.values()],
       S: this.aDerived ? Array.from(this.aDerived.S) : null,
       signer: this.signer?.session() ?? null,
     });
@@ -634,6 +843,7 @@ export class App {
 
   takeStash() {
     const h = takeHandoff();
+    this._keepDeletions(h?.dels);
     if (!h?.tags?.length) return false;
     if (h.S) this.aDerived = deriveFromS(Uint8Array.from(h.S));
     if (h.meta) this.meta = h.meta;
@@ -683,6 +893,7 @@ export class App {
             for (const id of ids) this.syncing.delete(id);
             this._startLive();
             this._watchClaims();
+            this.retryDeletions();
             this.emit();
           }
         } finally { this._syncP = null; }
@@ -694,13 +905,18 @@ export class App {
   async _syncTags(tags) {
     if (this.queryMode === 'all') {
       const now = nowS();
-      const since = Math.min(...tags.map((t) => (t.syncedTo ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S)));
-      const r = await fetchAllReports(this.pool, this.relays, Math.max(since, now - SYNC_BACK_S), { max: FETCH_ALL_MAX, page: FETCH_PAGE, maxWait: this.queryWaitMs });
+      const from = Math.max(now - SYNC_BACK_S, Math.min(...tags.map((t) => (t.syncedTo ? t.syncedTo - SYNC_OVERLAP_S : now - SYNC_BACK_S))));
+      const fetch = (since) => fetchAllReports(this.pool, this.relays, since, { max: FETCH_ALL_MAX, page: FETCH_PAGE, maxWait: this.queryWaitMs });
+      // the first sync of a tag in this page looks further back, for reports a bridge published late
+      const wide = tags.some((t) => !t._scanned) ? Math.min(from, now - SYNC_OPEN_S) : from;
+      let r = await fetch(wide);
+      if (r.overflow && wide < from) r = await fetch(from); // too many reports for the extra span: do without it
+      this._unanswered = !r.answered && !r.overflow;
       if (r.stale.length) this._dropStale(r.stale);
       if (!r.overflow) {
         await this._matchAll(tags, r.events);
         // only a fetch some relay answered in full covers the range: otherwise the next catch-up asks again
-        if (r.answered) for (const t of tags) t.syncedTo = now;
+        if (r.answered) for (const t of tags) { t.syncedTo = now; t._scanned = true; }
         this.persist();
         return;
       }
@@ -711,11 +927,11 @@ export class App {
 
   /**
    * Relays that count as connected but did not answer: their socket is dead (the computer slept). Close
-   * them so the next query connects anew, and renew the live subscriptions that ran over them.
+   * them so the next query connects anew; the live subscriptions that ran over them are opened again after the sync.
    */
   _dropStale(urls) {
     try { this.pool.close(urls); } catch { /* gone already */ }
-    this._globalSub?.close(); this._globalSub = null;
+    this._closeLive();
     for (const t of this.tags) this._closeSub(t);
   }
 
@@ -815,30 +1031,30 @@ export class App {
   _startLive() {
     this._ensureBridgeSub();
     if (this.queryMode === 'all') {
-      if (this._globalSub) return;
-      this._globalSub = this.pool.subscribeMany(this.relays, { kinds: [NOSTR_REPORT_KIND], since: nowS() - 120 }, {
-        onevent: async (ev) => {
-          // no sync mark here: a live report says nothing about the ones a missed catch-up did not fetch
-          for (const t of this.tags) if (this.firstSyncDone.has(t.id) && await this._onEvent(t, ev, true)) break;
-        },
+      // a relay that was down when this began gets its subscription once it answers
+      if (this._globalSub) { this._globalSub.renew(); return; }
+      // a relay sends a new event only when its created_at is inside the filter: a bridge publishes a late one with the
+      // time it heard the report
+      this._globalSub = new LiveSub(this.pool, this.relays, [{ kinds: [NOSTR_REPORT_KIND], since: nowS() - SYNC_OVERLAP_S }], async (ev) => {
+        // no sync mark here: a live report says nothing about the ones a missed catch-up did not fetch
+        for (const t of this.tags) if (this.firstSyncDone.has(t.id) && await this._onEvent(t, ev, true)) break;
       });
       return;
     }
     this._globalSub?.close(); this._globalSub = null;
-    for (const t of this.tags) if (this.firstSyncDone.has(t.id) && !this._subs.has(t.id)) this._live(t);
+    for (const t of this.tags) {
+      if (!this.firstSyncDone.has(t.id)) continue;
+      if (this._subs.has(t.id)) this._subs.get(t.id).renew(); else this._live(t);
+    }
   }
 
   _live(t) {
     this._closeSub(t);
     const win = this._window(t);
     const tags = win.tagsAhead(128);
-    const sub = this.pool.subscribeMany(this.relays, { kinds: [NOSTR_REPORT_KIND], '#y': tags, since: nowS() - 3600 }, {
-      onevent: async (ev) => {
-        const got = await this._onEvent(t, ev, true);
-        if (got) this._live(t);
-      },
-    });
-    this._subs.set(t.id, sub);
+    this._subs.set(t.id, new LiveSub(this.pool, this.relays, [{ kinds: [NOSTR_REPORT_KIND], '#y': tags, since: nowS() - SYNC_OVERLAP_S }], async (ev) => {
+      if (await this._onEvent(t, ev, true) && this.tags.includes(t)) this._live(t);
+    }));
   }
 
   /** Opens one relay event for a tag. true when it carried a new report. */
@@ -883,6 +1099,7 @@ export class App {
 
   /** approxUntil (ms): a bridge drained the report late, the time lies in [receivedAt, approxUntil] (0.8.1) */
   async _addReport(t, n, r, receivedAt, approxUntil = null, j = -1, x = null, live = false) {
+    if (approxUntil != null) receivedAt = notBeforeFix(r, receivedAt, approxUntil);
     const isNew = n > t.lastN;
     const pos = { n, receivedAt, ...r, j, ...(x ? { x } : {}) };
     delete pos.neighbours; delete pos.wifi;
@@ -904,7 +1121,8 @@ export class App {
     }
     // the guard: a fix further than the radius from the guarded spot raises the alarm once
     const guard = guardOf(t);
-    if (isNew && guard && r.hasFix && !t.guardAlerted && approxUntil == null && distanceM(guard.lat, guard.lon, r.lat, r.lon) > Math.max(guard.r_m || GUARD_M, 3 * (r.haccM ?? 0))) {
+    const moved = !!guard && r.hasFix && approxUntil == null && distanceM(guard.lat, guard.lon, r.lat, r.lon) > Math.max(guard.r_m || GUARD_M, 3 * (r.haccM ?? 0));
+    if (guardFires(moved, t.guardAlerted, isNew, upgrade)) {
       t.alarm = { guard: true, at: receivedAt };
       t.guardAlerted = true;
     }
@@ -926,25 +1144,17 @@ export class App {
       const rest = cancelEvents(pend.sent, t.chain);
       t.pending = null;
       this._stopQueue(t.id);
-      if (rest.length) this.publish(rest).catch(() => {});
+      if (rest.length) this._publishDeletions(t, rest);
       this._watchClaims();
     } else if (decision === 'confirmed') {
       confirmed = true;
-      t.lastCommand = { kind: pend.kind, confirmedAt: receivedAt };
-      if (pend.kind === 'LOST') { t.modeUntil = receivedAt + LOST_MIN * 60_000; t.modeIntervalS = 600; }
-      else if (pend.kind === 'TRACK') { t.modeUntil = receivedAt + (pend.durationMin ?? TRACK_MIN) * 60_000; t.modeIntervalS = pend.intervalS ?? 300; }
-      else if (pend.kind === 'NORMAL') { t.modeUntil = null; t.modeIntervalS = null; }
-      else if (pend.kind === 'INTERVAL') this._intervalTaken(t, pend);
-      // the send it answered was on one of the grids: that grid is the tag's (R32)
-      if (pend.sentForGrid != null && t.anchor) {
+      this._confirmed(t, pend, receivedAt);
+      // the send it answered was on one of the grids: that grid is the tag's (R32). Not when the report's time is only
+      // approximate: the report moved the tag's anchor on, and its own grid can't be built without an exact time.
+      if (pend.sentForGrid != null && t.anchor && approxUntil == null) {
         const gridN = [t.anchor.a, ...(t.anchor.cands ?? [])].find((g) => g && (g.n === pend.sentForGrid || g.viaN === pend.sentForGrid))?.n ?? pend.sentForGrid;
         t.anchor = anchorOnConfirmed(t.anchor, gridN);
       }
-      // the tag took it: entries for later checks would only flood the mesh for nothing
-      const rest = cancelEvents(pend.sent, t.chain);
-      t.pending = null;
-      this._stopQueue(t.id);
-      if (rest.length) this.publish(rest).catch(() => {});
       this._watchClaims();
     } else if (decision === 'superseded') {
       // another device's command reached the tag first: this one can no longer run. It goes out once more with the
@@ -1009,7 +1219,7 @@ export class App {
       if (old.length) {
         t.pending.sent = t.pending.sent.filter((x) => !old.includes(x));
         const dels = cancelEvents(old, t.chain);
-        if (dels.length) this.publish(dels).catch(() => {});
+        if (dels.length) this._publishDeletions(t, dels);
       }
     }
     this.persist();
@@ -1021,6 +1231,29 @@ export class App {
     // and the anchors for the next reports (PROTOCOL.md 4.2), whether a command waits or not
     if (isNew && this.firstSyncDone.has(t.id)) this.publishAnchors(t).catch(() => {});
     if (superseded && supAction === 'requeue') this.requeueCommand(t, superseded).catch(() => {});
+  }
+
+  /** The tag took the pending command, as the report of `at` shows. */
+  _confirmed(t, pend, at) {
+    t.lastCommand = { kind: pend.kind, confirmedAt: at };
+    if (pend.kind === 'LOST') { t.modeUntil = at + LOST_MIN * 60_000; t.modeIntervalS = 600; }
+    else if (pend.kind === 'TRACK') { t.modeUntil = at + (pend.durationMin ?? TRACK_MIN) * 60_000; t.modeIntervalS = pend.intervalS ?? 300; }
+    else if (pend.kind === 'NORMAL') { t.modeUntil = null; t.modeIntervalS = null; }
+    else if (pend.kind === 'INTERVAL') this._intervalTaken(t, pend);
+    // the tag took it: entries for later checks would only flood the mesh for nothing
+    const rest = cancelEvents(pend.sent, t.chain);
+    t.pending = null;
+    this._stopQueue(t.id);
+    if (rest.length) this._publishDeletions(t, rest);
+  }
+
+  /** A pending command learned from another tab: a report this tab has read may have confirmed it already. */
+  _confirmFromHistory(t) {
+    const pend = t.pending, fp = pendingFp(pend);
+    for (const p of t.positions) {
+      addSeen(pend, p.n);
+      if (!p.cmdRefused && decide(pend, fp, p.n, false, p.cmdSeq, p.cmdFp) === 'confirmed') { this._confirmed(t, pend, p.receivedAt); return; }
+    }
   }
 
   /**
@@ -1077,7 +1310,7 @@ export class App {
     if (!plan) return 0;
     this._timedAcks.delete(t.id);
     const dels = cancelEvents(set.sent, t.chain);
-    if (dels.length) await this.publish(dels).catch(() => 0);
+    if (dels.length) await this._publishDeletions(t, dels);
     return this.publishAck(t, plan);
   }
 
@@ -1096,7 +1329,8 @@ export class App {
       g: newGroup(), queuedAt: Date.now(), notConfirmed: false, reportsSince: 0, ...(opts.requeued ? { requeued: true } : {}),
       ...(kind === 'TRACK' ? { intervalS: arg > 0 ? arg : 300, durationMin: durationMin > 0 ? durationMin : TRACK_MIN } : {}),
       ...(kind === 'INTERVAL' ? { wakeMin: arg, every: opts.every ?? 1, checkS: opts.checkS ?? CHECK_S_DEFAULT } : {}) };
-    this.persist(); this.emit();
+    // written before the first entry goes out: closing the page now must not forget a command that is on its way
+    this.persistNow(); this.emit();
     if (dels.length) this._publishDeletions(t, dels);
     this.publishAnchors(t).catch(() => {});
     this.timedAcksWithMore(t).catch(() => {});
@@ -1107,14 +1341,74 @@ export class App {
     return this.publishPending(t);
   }
 
-  /** Deletions of an ended command, remembered per tag until the relays answered (a 0.11.x tag waits for them). */
+  /**
+   * Publish the deletions of mailbox entries. Each is kept, also in the stored session, until every relay took it: an
+   * entry that stays on one relay can still make a bridge send the command, up to 48 h later. Remembered per tag until
+   * the relays answered, too (a 0.11.x tag waits for them).
+   */
   _publishDeletions(t, dels) {
-    const p = this.publish(dels).catch(() => 0);
+    for (const ev of dels) this._dels.delete(ev.tags.find((x) => x[0] === 'e')[1]); // sent once more: owed by every relay again
+    this._keepDeletions(dels.map((ev) => ({ ev, exp: Number(ev.tags.find((x) => x[0] === 'expiration')?.[1] ?? 0),
+      left: Object.fromEntries(this.relays.map((u) => [u, 0])) })));
+    this.persistNow();
+    const p = this._sendDeletions(dels, this.relays);
     const m = (this._delWaits ??= new Map());
     const all = [...(m.get(t.id) ?? []), p];
     m.set(t.id, all);
     p.finally(() => { const l = (m.get(t.id) ?? []).filter((x) => x !== p); if (l.length) m.set(t.id, l); else m.delete(t.id); });
     return p;
+  }
+
+  /** Take over deletions still to be sent (also those a stored session or another tab holds). */
+  _keepDeletions(list) {
+    for (const d of list ?? []) {
+      const id = d?.ev?.tags?.find((x) => x[0] === 'e')?.[1];
+      if (id && !this._dels.has(id)) this._dels.set(id, d);
+    }
+    // a relay that is gone for good must not make the list grow: the oldest entries expire first
+    while (this._dels.size > DELS_MAX) this._dels.delete(this._dels.keys().next().value);
+  }
+
+  /**
+   * nostr-tools waits for one answer per event and relay: the same deletion sent twice at once would leave the first
+   * send waiting for ever, so a second one follows the first.
+   */
+  _sendDeletions(evs, relays) {
+    const idOf = (ev) => ev.tags.find((x) => x[0] === 'e')[1];
+    const onAnswer = (ev, url, error) => {
+      const id = idOf(ev), d = this._dels.get(id);
+      if (!d) return;
+      if (error == null) delete d.left[url];
+      // a relay that cannot be reached is asked again without end, one that keeps refusing is not
+      else if (!error.startsWith('connection failure')) { d.left[url] = (d.left[url] ?? 0) + 1; if (d.left[url] >= DEL_TRIES) delete d.left[url]; }
+      if (!Object.keys(d.left).length) this._dels.delete(id);
+      this.persist();
+    };
+    const send = async (list, urls, after) => {
+      const keys = list.flatMap((ev) => urls.map((u) => idOf(ev) + ' ' + u));
+      const go = () => this.publish(list, urls, onAnswer);
+      const p = (after ? after.then(go) : go()).catch(() => 0); // at once when nothing is under way: before any new entry
+      for (const k of keys) this._delBusy.set(k, p);
+      const ok = await p;
+      for (const k of keys) if (this._delBusy.get(k) === p) this._delBusy.delete(k);
+      return ok;
+    };
+    const free = evs.filter((ev) => !relays.some((u) => this._delBusy.has(idOf(ev) + ' ' + u)));
+    const jobs = free.length ? [send(free, relays)] : [];
+    for (const ev of evs) if (!free.includes(ev)) for (const u of relays) jobs.push(send([ev], [u], this._delBusy.get(idOf(ev) + ' ' + u)));
+    return Promise.all(jobs).then((l) => l.reduce((x, y) => x + y, 0));
+  }
+
+  /** Deletions some relay has not taken yet go out again to the relays that are connected now, or to all when none is (on connect, and every minute). */
+  retryDeletions(nowSec = nowS()) {
+    const jobs = new Map(); // url -> events
+    const up = this._dels.size ? new Set(this.relayStatus().filter((r) => r.ok).map((r) => r.url)) : null;
+    for (const [id, d] of this._dels) {
+      // expired with its entry, or only owed to relays the owner took out
+      if ((d.exp && d.exp <= nowSec) || !Object.keys(d.left).some((u) => this.relays.includes(u))) { this._dels.delete(id); continue; }
+      for (const url of Object.keys(d.left)) if ((up.has(url) || !up.size) && !this._delBusy.has(id + ' ' + url)) jobs.set(url, [...(jobs.get(url) ?? []), d.ev]);
+    }
+    return Promise.all([...jobs].map(([url, evs]) => this._sendDeletions(evs, [url])));
   }
 
   /** Wait (at most 15 s) until the relays answered the tag's deletions under way. */
@@ -1214,11 +1508,20 @@ export class App {
             const prevYs = pend.ys;
             pend.ys = [...new Set([...(pend.ys ?? []), ...entry.ys])].slice(-400);
             this._watchClaims();
-            const ok = await this.publish([ev]);
-            if (ok) {
-              pend.sent = [...(pend.sent ?? []), ...sentOf([ev])].slice(-60);
-              this.persist();
-            } else if (!pend.sentAt) {
+            // remembered before it goes out: a relay may hold it although its OK never came, and when the command ends
+            // meanwhile it has to be deleted like the others. Until an OK came it is published again (notYetOut).
+            const rec = { ...sentOf([ev])[0], unsure: true };
+            pend.sent = [...(pend.sent ?? []).filter((x) => !x.exp || x.exp > now), rec].slice(-SENT_MAX);
+            this.persistNow();
+            let left = false; // it may have reached a relay
+            const ok = await this.publish([ev], this.relays, (_e, _u, error) => { if (!error?.startsWith('connection failure')) left = true; });
+            if (ok) { left = true; delete rec.unsure; }
+            // the command ended, or this entry became useless, while it was on its way: a relay may have got the
+            // deletion before the entry
+            if (left && (t.pending !== pend || !pend.sent.some((x) => x.id === rec.id))) this._publishDeletions(t, cancelEvents([rec], t.chain));
+            if (!left) pend.sent = pend.sent.filter((x) => x.id !== rec.id);
+            this.persist();
+            if (!left && !pend.sentAt) {
               pend.ys = prevYs;
               this._watchClaims();
             }
@@ -1245,11 +1548,11 @@ export class App {
    * tags (a bridge that heard it directly; its key may be one the announcement does not show).
    */
   _ensureBridgeSub() {
-    if (this._bridgeSub || !this.relays.length) return;
-    this._bridgeSub = this.pool.subscribeMany(this.relays, { kinds: [38244], since: nowS() - 4 * 3600, limit: 32 }, {
-      // LT3: only a bridge that announces ["v", "3"] speaks this wire format
-      onevent: (ev) => { if (ev?.pubkey && isLt3Bridge(ev)) this.recordKnownBridge(ev.pubkey); },
-    });
+    if (!this.relays.length) return;
+    if (this._bridgeSub) { this._bridgeSub.renew(); return; }
+    // LT3: only a bridge that announces ["v", "3"] speaks this wire format
+    this._bridgeSub = new LiveSub(this.pool, this.relays, [{ kinds: [38244], since: nowS() - 4 * 3600, limit: 32 }],
+      (ev) => { if (ev?.pubkey && isLt3Bridge(ev)) this.recordKnownBridge(ev.pubkey); });
   }
 
   /**
@@ -1280,18 +1583,16 @@ export class App {
     // so every kind 24244 is read and matched here
     const all = this.queryMode === 'all' && reportYs.size > 0;
     const key = all ? '*' : ys.join(',');
-    if (key === this._claimKey && this._claimSub) return;
+    if (key === this._claimKey && this._claimSub) { this._claimSub.renew(); return; }
     this._claimSub?.close(); this._claimSub = null;
     this._claimKey = key;
     if (!ys.length) return;
     const filters = all ? [{ kinds: [24244], since: nowS() - 60 }, { kinds: [4245], since: nowS() - 600 }]
       : [{ kinds: [24244], '#y': ys, since: nowS() - 60 },
         ...(reportYs.size ? [{ kinds: [4245], '#y': [...reportYs.keys()].slice(-250), since: nowS() - 3600 }] : [])];
-    this._claimSub = this.pool.subscribeMany(this.relays, filters, {
-      onevent: (ev) => {
-        if (ev?.kind === 4245) { this.onReceipt(ev); return; }
-        if (this.markSentFromClaim(ev)) this._watchClaims();
-      },
+    this._claimSub = new LiveSub(this.pool, this.relays, filters, (ev) => {
+      if (ev?.kind === 4245) { this.onReceipt(ev); return; }
+      if (this.markSentFromClaim(ev)) this._watchClaims();
     });
   }
 

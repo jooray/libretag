@@ -70,7 +70,6 @@
     <string name="dg_card_battery_empty">El último informe (%1$s) decía %2$s. Por debajo de un 7 %% el localizador deja de informar. Cárgalo.</string>
     <string name="dg_card_schedule_pending">Cambiaste el ritmo a %1$s. Hasta que el localizador lo confirme, el próximo informe puede llegar con cualquiera de los dos ritmos, como muy tarde %2$s.</string>
     <string name="dg_card_schedule_mismatch">El localizador informa %1$s. La app tiene %2$s. Hasta que coincidan, los comandos pueden no alcanzarlo.</string>
-    <string name="dg_card_schedule_unsent">Los ajustes que cambiaste aún hay que escribirlos por cable. Hasta entonces el localizador mantiene su ritmo anterior.</string>
     <string name="dg_card_out_of_range">Ningún repetidor oyó los dos últimos informes, así que el localizador puede estar fuera del alcance de la malla. Sigue intentándolo %1$s.</string>
     <string name="dg_card_node_down">Los informes de este localizador llegaban por tu propio nodo MeshCore, que no está conectado desde %1$s.</string>
     <string name="dg_card_maybe_with_you">El localizador calla cuando ve tus dispositivos, y el informe que lo dice puede haberse perdido. Este teléfono puede preguntarle por Bluetooth en su próximo despertar, hacia %1$s.</string>
