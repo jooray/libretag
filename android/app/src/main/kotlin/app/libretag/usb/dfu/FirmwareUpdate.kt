@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import app.libretag.BuildConfig
+import app.libretag.usb.ConsoleParsers
 import app.libretag.usb.Via
 import app.libretag.DiagLog
 import app.libretag.LibreTagApp
@@ -43,9 +44,11 @@ object BundledFirmware {
     fun assetFor(board: String) = "firmware/tracker-dfu-$board.zip"
 
     val available: Boolean get() = entries.isNotEmpty() || BuildConfig.FIRMWARE_ESP_IMAGES.isNotBlank()
-    /** The version this app ships (the same for every board). */
-    val version: String? get() = entries.firstOrNull()?.version
-        ?: BuildConfig.FIRMWARE_ESP_IMAGES.split(';').firstOrNull()?.split(':')?.getOrNull(2)
+    /** The lowest version this app ships, for a tag whose board is not known: boards can ship different versions. */
+    val version: String? get() = lowest((entries + espEntries).map { it.version })
+
+    internal fun lowest(versions: List<String>): String? =
+        versions.reduceOrNull { a, b -> if (ConsoleParsers.isOlder(b, a)) b else a }
 
     /** ESP32 boards (Heltec): a merged flash image for the ROM loader, "board:sha256:version;…". */
     private val espEntries: List<Entry> = BuildConfig.FIRMWARE_ESP_IMAGES.split(';').filter { it.isNotBlank() }
@@ -55,6 +58,9 @@ object BundledFirmware {
 
     fun availableFor(board: String?): Boolean = board != null && (entries.any { it.board == board } || isEsp(board))
     fun versionFor(board: String?): String? = (entries + espEntries).firstOrNull { it.board == board }?.version
+    /** What a tag on [board] can be updated to: its bundled package, else the source's version (computer guide). */
+    fun latestFor(board: String?): String =
+        (if (board == null) version else versionFor(board)) ?: BuildConfig.FIRMWARE_LATEST
 
     /** Flash size of an ESP32 board, for the ROM loader's SPI parameters. */
     fun espFlashBytes(board: String): Int = when (board) {

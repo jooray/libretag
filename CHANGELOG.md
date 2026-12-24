@@ -2,6 +2,24 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.19.1 (2026-12-24): tracker firmware 0.12.1
+
+| Part | Version |
+|---|---|
+| Android app (with the in-app bridge) | 0.19.1 (bundles tracker firmware 0.12.1) |
+| Web app | 0.8.2 |
+| Tracker firmware | 0.12.1 on all boards (patches 0095 to 0097) |
+| everything else | as in 0.19.0; bridge patch 0098 is still in the source only |
+
+- **Tracker firmware 0.12.1.** `unpair` erases the field log, zones, known devices and the last position before the console unlocks. The log keeps the newest records when a segment is damaged. Fixes for the key page, the TX retry and commands sent after a lost answer. PROTOCOL.md 2, 2.6, 3.1, 3.2 and 6.
+- **ThinkNode M3 and MeshTracker X1.** M3: battery divider corrected (it read about 14 % too high), GPS supply off between searches, buzzer supply. Both: a late radio interrupt no longer wakes a sleeping radio.
+- **Hardware state.** Only the Wio Tracker L1 ran 0.12.1 before the release (updated from 0.11.3 over USB; receiving over LoRa not confirmed, no repeater was in range). X1, M3 and Heltec V3 are built and simulated, `unpair` is simulated only.
+- **Android, firmware per board.** `BundledFirmware.latestFor(board)`: Service, Add tag, the update screen, diagnostics and the Why card offer the version bundled for the tag's own board. Before, one version stood for all boards; all of them are on 0.12.1 now. A Heltec image older than the source gets its version from `dist/VERSION_TRACKER_<board>`. The web app shows no firmware offers, the host and the bridges do not flash tags: nothing to change there.
+- **Slovak wording.** One word each on the website, in the web app and in the Android app: "tag" and "repeater" (before: "lokátor" in the apps, "opakovač" on the website). The bridge apps have no Slovak texts of their own; Czech keeps "lokátor".
+- **TLA+ models** follow the command protocol of 0.19.0 (`formal/tla/README.md`).
+
+Release notes: `docs/release-notes/app-0.19.1.md`.
+
 ## 0.19.0 (2026-12-24): fewer missed reports and alerts, safer keys
 
 | Part | Version |

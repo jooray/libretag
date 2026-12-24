@@ -47,7 +47,16 @@ uv run --project ../../host python ../../host/tools/dfu.py pack build-x1/zephyr/
 uv run --project ../../host python ../../host/tools/dfu.py pack --board thinknode_m3 build-m3/zephyr/zephyr.hex -o ../../dist/libretag-tracker-thinknode_m3-dfu.zip
 ```
 
+A board on which the new firmware has not run yet keeps its last released image: leave its file in `dist/` as it is and, for a Heltec image, write its version to `dist/VERSION_TRACKER_<board>`. The app offers each board its own version.
+
 Copy the tracker images to `dist/libretag-tracker-<board>.{uf2,bin}` and the DFU zips as above **before** building the Android release: Gradle bundles them into the app (Service, Update firmware). The ESP32-S3 builds need the Espressif toolchain from the Zephyr SDK and `west blobs fetch hal_espressif` (section "ESP32-S3 without GPS" below). Size limits: the nRF52840 application area ends where the Adafruit bootloader starts (the linker fails if an image does not fit); on the Heltec bridge, free DRAM is the tight resource, so read the `dram0_0_seg` line of the build output and keep a few KB free.
+
+## 0.12.1: unpair erases first, logs keep the newest records
+
+- `unpair` erases the field log, history, zones, known devices, last fix and owner before the new key page is written; an error leaves the tag locked with the old keys. It needs the QSPI volume to mount (patch 0095).
+- Both segments of a ring file full at boot: the newer one is current and nothing is deleted. The key counters go back after a failed save. `txq_reset()` stops the retry timer. Up to two expected phone adverts after a lost ACK (patch 0095, PROTOCOL.md 3.1).
+- ThinkNode M3: GPS supply off between searches, battery divider 1.75:1, buzzer supply (patch 0096). LR11xx and LR20xx: a late DIO1 interrupt no longer wakes a sleeping radio (patch 0097).
+- Hardware: a Wio Tracker L1 was updated from 0.11.3 over serial DFU on 2026-12-24: keys, settings, zones, history and boot log kept over the update and two reboots; the Bluetooth console opens and refuses a wrong key. LoRa reception was not confirmed (no repeater in range) and `unpair` was not run. The X1, M3 and Heltec V3 images are released without a hardware run.
 
 ## 0.12.0: commands run in order, an unknown command is answered
 

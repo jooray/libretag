@@ -26,7 +26,8 @@ CONSTANTS
     LossyClaims,    \* a bridge may miss a rival's ACK claim
     LinkBits,       \* the app takes the tag's own `link' bits of a report (byte 2 bits 4, 5) when it has no
                     \* note for that report (QuietPlan.link); FALSE: an app that only reads copies and notes
-    SyncRounds      \* idealised: a round is decided only after every bridge over hops has claimed
+    SyncRounds,     \* idealised: a round is decided only after every bridge over hops has claimed
+    StuckRouted     \* a deliberate fault, to see that RoutedEnds can fail: the tag keeps a dead path (FALSE)
 
 VARIABLES
     reach, moves,
@@ -120,7 +121,8 @@ TagReport(m, notice) ==
 \* (lt_link_on_unconfirmed, lt_link_on_flood_sent)
 TagDecide ==
     /\ win /\ must /\ acked = "none" /\ ~flooded
-    /\ link' = "FAR" /\ pathTo' = 0 /\ flooded' = TRUE
+    /\ IF StuckRouted THEN UNCHANGED <<link, pathTo>> ELSE link' = "FAR" /\ pathTo' = 0
+    /\ flooded' = TRUE
     /\ UNCHANGED <<tn, nrep, win, first, c11To, must, acked, moved, rlink>>
     /\ UNCHANGED <<worldVars, bridgeVars, chanVars, appVars, ghostVars>>
 
@@ -377,8 +379,9 @@ Probe_AppLinkTagFar == ~(Quiet /\ aNoteN = nrep /\ aLink # "FAR" /\ link = "FAR"
 \* the tag holds ROUTED while its path is dead or the bridge forgot the record
 Probe_RoutedPathLive == link = "ROUTED" => (reach[pathTo] = "hops" /\ prec[pathTo])
 
-\* liveness (FairSpec): a ROUTED belief with a dead path ends at the next report that has to
-\* arrive (or the path comes back, or the model runs out of reports)
+\* liveness (FairSpec): a ROUTED belief with a dead path ends at the next report that has to arrive, or the
+\* path comes back. The model may run out of reports first: then the last report did not have to arrive, or
+\* it got its ACK. (Without this condition the property would hold for a tag that keeps the path for ever.)
 PathDead == link = "ROUTED" /\ (reach[pathTo] # "hops" \/ ~prec[pathTo])
-RoutedEnds == PathDead ~> (~PathDead \/ tn > MaxN)
+RoutedEnds == PathDead ~> (~PathDead \/ (tn > MaxN /\ (~must \/ acked # "none")))
 =============================================================================

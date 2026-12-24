@@ -33,9 +33,9 @@ describe('the languages', () => {
   });
   it('counts take the right form', async () => {
     await setLang('sk');
-    expect(t('home.tags', { n: 1 })).toBe('1 lokátor');
-    expect(t('home.tags', { n: 3 })).toBe('3 lokátory');
-    expect(t('home.tags', { n: 5 })).toBe('5 lokátorov');
+    expect(t('home.tags', { n: 1 })).toBe('1 tag');
+    expect(t('home.tags', { n: 3 })).toBe('3 tagy');
+    expect(t('home.tags', { n: 5 })).toBe('5 tagov');
     await setLang('cs');
     expect(t('home.tags', { n: 5 })).toBe('5 lokátorů');
     await setLang('en');

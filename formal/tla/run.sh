@@ -91,9 +91,9 @@ run_one() {
     stats=$(grep -E 'distinct states found' "$log" | tail -1 | sed -E 's/^([0-9]+) states generated, ([0-9]+) distinct states found.*/distinct=\2/')
     [ -n "$stats" ] || stats=$(grep -E '^Progress: [0-9]+ states checked' "$log" | tail -1 | sed -E 's/^Progress: ([0-9]+) states checked, ([0-9]+) traces.*/checked=\1 traces=\2/')
     [ -n "$stats" ] || stats=$(grep -E '^Progress' "$log" | tail -1 | sed -E 's/.* ([0-9,]+) distinct states found.*/distinct>=\1/')
-    viol=$(grep -E '^Error: Invariant .* is violated|^Error: Temporal properties were violated|^Error: Action property .* is violated' "$log" | head -1)
+    viol=$(grep -E '^Error: Invariant .* is violated|^Error: Temporal propert(y .* was|ies were) violated|^Error: Action property .* is violated' "$log" | head -1)
     if [ -n "$viol" ]; then
-        n=$(echo "$viol" | sed -E 's/^Error: Invariant (.*) is violated.*/\1/; s/^Error: Temporal properties were violated.*/a temporal property/')
+        n=$(echo "$viol" | sed -E 's/^Error: Invariant (.*) is violated.*/\1/; s/^Error: Temporal property (.*) was violated.*/\1/; s/^Error: Temporal properties were violated.*/a temporal property/')
         got="VIOLATED $n"
     elif grep -q 'Model checking completed. No error has been found' "$log"; then got="holds"
     elif [ -n "$why" ] && [ "$sim" = 1 ] && [ "${why%% *}" = timeout ]; then got="no violation (simulation, stopped by the timeout, not a proof)"

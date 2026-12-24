@@ -2,7 +2,7 @@
 
 An open tracker on top of a MeshCore LoRa network. It sends encrypted positions, mostly as a quiet zero-hop hello to the nearest bridge or your own node, and listens for commands for a short time. Anyone can run a bridge. It has no permanent MeshCore identity, and only the owner can see the content.
 
-Current versions (a preview): tracker firmware 0.12.0 (runs on the Wio Tracker L1 and the MeshTracker X1, experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.19.0, web app 0.8.1 (`pwa/`), Android bridge 0.8.1, Python bridge 0.9.1, protocol LT3 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
+Current versions (a preview): tracker firmware 0.12.1 (runs on the Wio Tracker L1; 0.12.0 ran on the MeshTracker X1 and experimentally on the ThinkNode M3; an ESP32-S3 build without GPS runs on the bench), LibreTag app 0.19.1, web app 0.8.2 (`pwa/`), Android bridge 0.8.1, Python bridge 0.9.1, protocol LT3 with the quiet mesh. Changes: `CHANGELOG.md`. What is done and what is open: SPEC.md, "Prototype status". Licences of bundled code: `THIRD_PARTY_NOTICES.md`.
 
 ## Install
 
@@ -84,7 +84,7 @@ make -C ../firmware/lt_core/test test   # lt_core + lt_nostr (libsecp256k1 is in
 
 ## Tracker firmware (ZephCore, Wio Tracker L1 / L1 Pro)
 
-Version 0.12.0. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
+Version 0.12.1. Release files: the UF2 (drive) and the serial DFU package, see "Install" above. Changes per version are in `firmware/README.md`.
 
 Build (workspace `firmware/zephcore`; the changes against ZephCore are a series of patches in `firmware/zephcore-patches/`, the base is pinned in `firmware/zephcore.lock`; how the base changes and what to check after each change is in `firmware/README.md`):
 

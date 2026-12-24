@@ -34,12 +34,14 @@ val dfuPackages: String = dfuZips.entries.joinToString(";") { (board, zip) ->
     "$board:" + MessageDigest.getInstance("SHA-256").digest(zip.readBytes()).joinToString("") { "%02x".format(it) } + ":" + dfuVersionOf(zip)
 }
 // ESP32 boards (Heltec): the merged flash image written at 0x0 by the app's ROM loader client
-// (usb/esp/EspLoader.kt). dist/libretag-tracker-<board>.bin, the version is firmware/VERSION.
+// (usb/esp/EspLoader.kt). dist/libretag-tracker-<board>.bin. Its version is dist/VERSION_TRACKER_<board> when the
+// image is older than the source (a board not tested with the newest firmware yet), else firmware/VERSION.
 val espBoards = listOf("heltec_wifi_lora32_v3")
 val espImages: Map<String, File> = espBoards.associateWith { File(dfuDir, "libretag-tracker-$it.bin") }.filterValues { it.isFile }
 val firmwareVersion = File(rootDir, "../firmware/VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"
 val espPackages: String = espImages.entries.joinToString(";") { (board, bin) ->
-    "$board:" + MessageDigest.getInstance("SHA-256").digest(bin.readBytes()).joinToString("") { "%02x".format(it) } + ":" + firmwareVersion
+    "$board:" + MessageDigest.getInstance("SHA-256").digest(bin.readBytes()).joinToString("") { "%02x".format(it) } + ":" +
+        (File(dfuDir, "VERSION_TRACKER_$board").takeIf { it.exists() }?.readText()?.trim() ?: firmwareVersion)
 }
 // 0.18.1: the standalone bridge for the same boards (ZephCore nostr_bridge build), dist/libretag-bridge-<board>.bin,
 // installed from the app over the CP2102 like the tag image. Its version is the release's (VERSION_BRIDGE in dist/, else the app's).
@@ -64,8 +66,8 @@ android {
         applicationId = "app.libretag"
         minSdk = 26
         targetSdk = 34
-        versionCode = 73
-        versionName = "0.19.0"
+        versionCode = 74
+        versionName = "0.19.1"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")

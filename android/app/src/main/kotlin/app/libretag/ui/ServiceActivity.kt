@@ -8,7 +8,6 @@ import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import app.libretag.BuildConfig
 import app.libretag.R
 import app.libretag.data.Tracker
 import app.libretag.usb.ConsoleParsers
@@ -114,7 +113,7 @@ class ServiceActivity : ScreenActivity() {
         if (syncing) pad(LinearProgressIndicator(this).apply { isIndeterminate = true })
         // firmware
         val v = conn.version
-        val latest = BuildConfig.FIRMWARE_LATEST
+        val latest = BundledFirmware.latestFor(conn.board)
         val older = v != null && ConsoleParsers.isOlder(v, latest)
         pad(listItem(R.drawable.ic_chip, when {
             v == null -> getString(R.string.svc_fw_unknown)
@@ -122,7 +121,7 @@ class ServiceActivity : ScreenActivity() {
             else -> getString(R.string.svc_fw_ok, v)
         }, when {
             ble && older -> getString(R.string.blecon_fw_cable)
-            BundledFirmware.availableFor(conn.board) && older -> getString(R.string.fw_service_sub, BundledFirmware.version)
+            BundledFirmware.availableFor(conn.board) && older -> getString(R.string.fw_service_sub, latest)
             older -> getString(R.string.svc_fw_later)
             else -> conn.board?.let { boardName(it) } ?: conn.productName
         }).apply { setOnLongClickListener { consoleDialog(); true } })
@@ -254,7 +253,7 @@ class ServiceActivity : ScreenActivity() {
     }
 
     private fun updateGuide() {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.svc_fw_update).setMessage(getString(R.string.svc_fw_steps, BuildConfig.FIRMWARE_LATEST))
+        MaterialAlertDialogBuilder(this).setTitle(R.string.svc_fw_update).setMessage(getString(R.string.svc_fw_steps, BundledFirmware.latestFor(app.usb.connected?.board)))
             .setPositiveButton(R.string.ok, null).show()
     }
 }

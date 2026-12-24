@@ -7,7 +7,6 @@ import android.view.WindowManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import app.libretag.BuildConfig
 import app.libretag.usb.Via
 import app.libretag.R
 import app.libretag.usb.ConsoleParsers
@@ -66,7 +65,7 @@ class FirmwareUpdateActivity : ScreenActivity() {
     }
 
     private fun idle() {
-        val bundled = BundledFirmware.version
+        val bundled = BundledFirmware.version?.let { BundledFirmware.latestFor(app.usb.connected?.board) }
         // a tag already in its bootloader: offer to go on with it
         FirmwareUpdate.bootloaderOnCable(this)?.let {
             content.addView(card(getString(R.string.fw_boot_found), R.drawable.ic_usb) {
@@ -152,7 +151,7 @@ class FirmwareUpdateActivity : ScreenActivity() {
             DfuFail.PERMISSION -> getString(R.string.fw_fail_permission)
             DfuFail.TRANSFER -> getString(R.string.fw_fail_transfer, d)
             DfuFail.NO_RETURN -> getString(R.string.fw_fail_no_return)
-            DfuFail.WRONG_VERSION -> getString(R.string.fw_fail_wrong_version, d, BundledFirmware.version ?: "?")
+            DfuFail.WRONG_VERSION -> getString(R.string.fw_fail_wrong_version, d, BundledFirmware.latestFor(app.usb.connected?.board))
         }
         content.addView(card(getString(R.string.fw_fail_title), R.drawable.ic_alert) {
             addView(text(R.style.TextAppearance_LibreTag_BodyMedium, msg, R.color.ink2), lp().margins(t = dp(6)))
@@ -167,7 +166,7 @@ class FirmwareUpdateActivity : ScreenActivity() {
     }
 
     private fun computerGuide() {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.svc_fw_update).setMessage(getString(R.string.svc_fw_steps, BuildConfig.FIRMWARE_LATEST))
+        MaterialAlertDialogBuilder(this).setTitle(R.string.svc_fw_update).setMessage(getString(R.string.svc_fw_steps, BundledFirmware.latestFor(app.usb.connected?.board)))
             .setPositiveButton(R.string.ok, null).show()
     }
 }

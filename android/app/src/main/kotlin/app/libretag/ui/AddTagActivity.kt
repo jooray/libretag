@@ -4,7 +4,6 @@ import app.libretag.usb.ConsoleCommands
 import app.libretag.usb.Via
 import app.libretag.usb.UsbTagSession
 import app.libretag.data.Status
-import app.libretag.BuildConfig
 import app.libretag.DiagLog
 import android.content.Intent
 import android.os.Bundle
@@ -240,8 +239,8 @@ class AddTagActivity : AppCompatActivity() {
                 tag.find == UsbFind.NEW -> addView(card(getString(R.string.wz_new_found), R.drawable.ic_check) {
                     cardText(listOfNotNull(tag.board?.let { boardName(it) } ?: tag.productName, tag.version?.let { getString(R.string.wz_fw, it) },
                         tag.status.battery?.let { getString(R.string.svc_battery, it) }).joinToString(" · ") + ". " + getString(R.string.wz_new_text))
-                    tag.version?.let { v -> if (ConsoleParsers.isOlder(v, BuildConfig.FIRMWARE_LATEST))
-                        cardText(getString(R.string.wz_fw_old, BuildConfig.FIRMWARE_LATEST)) }
+                    tag.version?.let { v -> if (ConsoleParsers.isOlder(v, BundledFirmware.latestFor(tag.board)))
+                        cardText(getString(R.string.wz_fw_old, BundledFirmware.latestFor(tag.board))) }
                 })
                 tag.find == UsbFind.MINE -> addView(card(getString(R.string.wz_mine_title), R.drawable.ic_lock) {
                     val t = tag.tagId?.let { app.store.get(it) }
@@ -337,7 +336,7 @@ class AddTagActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.wz_flash_foreign_btn) { _, _ ->
                 MaterialAlertDialogBuilder(this).setTitle(R.string.wz_flash_foreign_btn)
-                    .setMessage(getString(R.string.wz_flash_confirm, BundledFirmware.version ?: "", names[pick]))
+                    .setMessage(getString(R.string.wz_flash_confirm, BundledFirmware.latestFor(boards[pick]), names[pick]))
                     .setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.wz_flash_go) { _, _ ->
                         FirmwareUpdate.startForeign(this, boards[pick])

@@ -2,6 +2,7 @@ package app.libretag.ui
 
 import app.libretag.usb.ConsoleParsers
 import app.libretag.BuildConfig
+import app.libretag.usb.dfu.BundledFirmware
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -282,8 +283,8 @@ object TagSheets {
         rows += a.getString(R.string.diag_interval) to Format.every(a, t.reportPeriodMin * 60) +
             if (t.reportEvery > 1) " · ${Format.every(a, t.intervalMin * 60)}" else ""
         rows += a.getString(R.string.diag_firmware) to (t.firmware?.let { fw ->
-            if (ConsoleParsers.isOlder(fw, BuildConfig.FIRMWARE_LATEST))
-                a.getString(R.string.fw_available_short, fw, BuildConfig.FIRMWARE_LATEST) else fw
+            val latest = BundledFirmware.latestFor(t.board)
+            if (ConsoleParsers.isOlder(fw, latest)) a.getString(R.string.fw_available_short, fw, latest) else fw
         } ?: a.getString(R.string.diag_unknown_usb))
         t.board?.let { rows += a.getString(R.string.diag_hardware) to a.boardName(it) }
         app.trackerNpub(t)?.let { rows += a.getString(R.string.menu_nostr_contact) to it }

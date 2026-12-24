@@ -4,7 +4,7 @@
     <string name="blecon_connect">Pripojiť cez Bluetooth</string>
     <string name="blecon_sheet_title">Pripojiť cez Bluetooth</string>
     <string name="blecon_restart">Reštartuj %1$s: raz stlač jeho tlačidlo reset. Tri minúty počúva cez Bluetooth.</string>
-    <string name="blecon_once">Stlač raz. Dvojité stlačenie prepne lokátor do režimu aktualizácie.</string>
+    <string name="blecon_once">Stlač raz. Dvojité stlačenie prepne tag do režimu aktualizácie.</string>
     <string name="blecon_looking">Hľadám %1$s…</string>
     <string name="blecon_found">Nájdené. Pripájam…</string>
     <string name="blecon_not_seen">%1$s som nenašiel. Reštartuj ho a drž telefón blízko.</string>
@@ -12,8 +12,8 @@
     <string name="blecon_connect_short">Pripojiť</string>
     <string name="blecon_connected">Pripojené cez Bluetooth</string>
     <string name="blecon_disconnect">Odpojiť</string>
-    <string name="blecon_lost">Spojenie cez Bluetooth sa prerušilo. Reštartuj lokátor a pripoj sa znova, alebo použi kábel.</string>
-    <string name="blecon_tag_closed">Lokátor ukončil reláciu. Reštartuj ho a pokračuj.</string>
+    <string name="blecon_lost">Spojenie cez Bluetooth sa prerušilo. Reštartuj tag a pripoj sa znova, alebo použi kábel.</string>
+    <string name="blecon_tag_closed">Tag ukončil reláciu. Reštartuj ho a pokračuj.</string>
     <string name="blecon_reconnecting">Spojenie sa prerušilo. Pripájam znova…</string>
     <string name="blecon_reconnected">Znova pripojené</string>
     <string name="blecon_failed">Nepodarilo sa pripojiť cez Bluetooth: %1$s</string>
@@ -26,12 +26,12 @@
     <string name="blecon_remote">Otvoriť Bluetooth na diaľku</string>
     <string name="blecon_remote_at">%1$s otvorí Bluetooth zhruba o %2$s.</string>
     <string name="blecon_remote_next">%1$s otvorí Bluetooth pri najbližšej kontrole.</string>
-    <string name="blecon_remote_via_ble">Tento telefón odovzdá žiadosť lokátoru cez Bluetooth, preto ho drž blízko.</string>
+    <string name="blecon_remote_via_ble">Tento telefón odovzdá žiadosť tagu cez Bluetooth, preto ho drž blízko.</string>
     <string name="blecon_remote_via_node">Tvoj uzol MeshCore pošle žiadosť len rádiám v dosahu. Repeatery ju ďalej nepodajú.</string>
     <string name="blecon_remote_via_nostr">Žiadosť doručia mosty Nostr.</string>
-    <string name="blecon_remote_wait">Nechaj túto obrazovku otvorenú. Keď lokátor začne počúvať, objaví sa tlačidlo Pripojiť.</string>
+    <string name="blecon_remote_wait">Nechaj túto obrazovku otvorenú. Keď tag začne počúvať, objaví sa tlačidlo Pripojiť.</string>
     <string name="blecon_remote_replace_title">Nahradiť čakajúci príkaz?</string>
-    <string name="blecon_remote_replace">%1$s ešte lokátor nedosiahol. Otvorením Bluetooth sa nahradí.</string>
+    <string name="blecon_remote_replace">%1$s ešte tag nedosiahol. Otvorením Bluetooth sa nahradí.</string>
     <string name="blecon_remote_replace_ok">Nahradiť</string>
     <!-- the tag's console in Service (long press on the firmware row) -->
     <string name="blecon_console">Konzola</string>
@@ -39,11 +39,11 @@
     <string name="blecon_console_send">Odoslať</string>
 
     <!-- 0.13.1: the wake advert (firmware 0.9.5) -->
-    <string name="blecon_wake_at">Telefón čaká, kým sa %1$s zobudí, zhruba o %2$s. Drž ho blízko lokátora.</string>
-    <string name="blecon_wake_next">Telefón čaká, kým sa %1$s zobudí. Drž ho blízko lokátora.</string>
-    <string name="blecon_wake_auto">Keď lokátor odpovie, aplikácia sa pripojí. Ak túto obrazovku opustíš, upozorní ťa notifikácia. Telefón prestane čakať o %1$s.</string>
+    <string name="blecon_wake_at">Telefón čaká, kým sa %1$s zobudí, zhruba o %2$s. Drž ho blízko tagu.</string>
+    <string name="blecon_wake_next">Telefón čaká, kým sa %1$s zobudí. Drž ho blízko tagu.</string>
+    <string name="blecon_wake_auto">Keď tag odpovie, aplikácia sa pripojí. Ak túto obrazovku opustíš, upozorní ťa notifikácia. Telefón prestane čakať o %1$s.</string>
     <string name="blecon_wake_stop">Prestať čakať</string>
     <string name="blecon_wake_missed">%1$s sa do %2$s neozval. Priblíž telefón a skús to znova.</string>
     <string name="blecon_wake_notif_title">%1$s počúva cez Bluetooth</string>
-    <string name="blecon_wake_notif_text">Klepnutím sa pripojíš. Lokátor počúva 3 minúty.</string>
+    <string name="blecon_wake_notif_text">Klepnutím sa pripojíš. Tag počúva 3 minúty.</string>
 </resources>

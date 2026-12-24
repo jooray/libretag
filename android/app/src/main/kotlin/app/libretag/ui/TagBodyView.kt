@@ -162,7 +162,7 @@ class TagBodyView(ctx: Context, private val host: DetailHost) : NestedScrollView
         val d = la.diag.value[tag.id]
         val band = app.libretag.data.Diagnosis.band(d, s)
         val lvl = if (band) s.level else TagStatus.Level.NONE
-        why.bind(tag, s, d, la.diagContext(tag, now), app.libretag.usb.dfu.BundledFirmware.version, now)
+        why.bind(tag, s, d, la.diagContext(tag, now), app.libretag.usb.dfu.BundledFirmware.latestFor(tag.board), now)
         // big status plate
         val (fill, stroke, fg) = when (if (band) s.level else TagStatus.Level.NONE) {
             TagStatus.Level.CRIT -> Triple(R.color.crit, R.color.crit, R.color.on_crit)

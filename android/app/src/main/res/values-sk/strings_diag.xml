@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Diagnostika lokátora (aplikácia 0.12, docs/design/tag-diagnosis.md): prečo je lokátor oneskorený.
+<!-- Diagnostika tagu (aplikácia 0.12, docs/design/tag-diagnosis.md): prečo je tag oneskorený.
      Vety v riadkoch (dg_row_*) sa vojdú do riadka zoznamu: najviac 44 znakov aj s vyplnenými hodnotami. -->
 <resources>
     <plurals name="st_missed">
@@ -39,7 +39,7 @@
     <string name="dg_row_battery_empty_unknown">Batéria asi vybitá</string>
     <string name="dg_row_schedule_pending">Nový plán na ceste · najneskôr %1$s</string>
     <string name="dg_row_schedule_mismatch">Hlási %1$s, aplikácia %2$s</string>
-    <string name="dg_row_schedule_unsent">Plán ešte nie je v lokátore</string>
+    <string name="dg_row_schedule_unsent">Plán ešte nie je v tagu</string>
     <string name="dg_row_out_of_range">Ticho %1$s · žiadny repeater v dosahu</string>
     <string name="dg_row_node_down">Tvoj uzol je vypnutý · ozval sa %1$s</string>
     <string name="dg_row_maybe_with_you">Ticho %1$s · možno je pri tebe</string>
@@ -55,14 +55,14 @@
         <item quantity="many">%1$d hlásenia nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
         <item quantity="other">%1$d hlásení nedorazilo. V zdieľanom mesh sa to stáva. Ďalšie má prísť okolo %2$s.</item>
     </plurals>
-    <string name="dg_card_bootloader">Lokátor na kábli čaká na firmvér a kým sa nereštartuje, nehlási. Ak si ho aktualizovať nechcel, raz stlač jeho tlačidlo reset.</string>
-    <string name="dg_card_esp_download">Lokátor na kábli je v režime sťahovania, takže firmvér nebeží.</string>
-    <string name="dg_card_tx_floor">Batéria má pod 3,25 V, preto lokátor mlčí, aby sa nereštartoval. Sám začne hlásiť nad 3,35 V alebo na nabíjačke.</string>
-    <string name="dg_card_reset_loop">Lokátor sa reštartoval %1$d-krát za sebou (%2$s). Po každom reštarte čaká s prvým hlásením dlhšie, teraz %3$s. Zvyčajne za to môže slabá batéria alebo uvoľnený konektor.</string>
+    <string name="dg_card_bootloader">Tag na kábli čaká na firmvér a kým sa nereštartuje, nehlási. Ak si ho aktualizovať nechcel, raz stlač jeho tlačidlo reset.</string>
+    <string name="dg_card_esp_download">Tag na kábli je v režime sťahovania, takže firmvér nebeží.</string>
+    <string name="dg_card_tx_floor">Batéria má pod 3,25 V, preto tag mlčí, aby sa nereštartoval. Sám začne hlásiť nad 3,35 V alebo na nabíjačke.</string>
+    <string name="dg_card_reset_loop">Tag sa reštartoval %1$d-krát za sebou (%2$s). Po každom reštarte čaká s prvým hlásením dlhšie, teraz %3$s. Zvyčajne za to môže slabá batéria alebo uvoľnený konektor.</string>
     <string name="dg_card_on_cable">Pripojený k tomuto telefónu. Posledné hlásenie %1$s, ďalšie %2$s.</string>
-    <string name="dg_card_counter_ahead">Počítadlo hlásení lokátora je ďaleko pred počítadlom aplikácie, preto aplikácia jeho hlásenia nenájde.</string>
-    <string name="dg_card_firmware_too_old">Aplikácia číta hlásenia z firmvéru %2$s a novšieho. Lokátor má %1$s. Aktualizuj ho cez kábel.</string>
-    <string name="dg_card_phone_offline">Telefón nemá internet ani uzol MeshCore, takže nemôže prijímať hlásenia. Lokátor sa naposledy ozval %1$s. Aplikácia to skontroluje znova, keď sa spojenie vráti.</string>
+    <string name="dg_card_counter_ahead">Počítadlo hlásení tagu je ďaleko pred počítadlom aplikácie, preto aplikácia jeho hlásenia nenájde.</string>
+    <string name="dg_card_firmware_too_old">Aplikácia číta hlásenia z firmvéru %2$s a novšieho. Tag má %1$s. Aktualizuj ho cez kábel.</string>
+    <string name="dg_card_phone_offline">Telefón nemá internet ani uzol MeshCore, takže nemôže prijímať hlásenia. Tag sa naposledy ozval %1$s. Aplikácia to skontroluje znova, keď sa spojenie vráti.</string>
     <plurals name="dg_card_relays_down">
         <item quantity="one">Tvoj relay neodpovedá. Hlásenia, ktoré mosty publikovali, čakajú tam.</item>
         <item quantity="few">Ani jeden z tvojich %1$d relayov neodpovedá. Hlásenia, ktoré mosty publikovali, čakajú tam.</item>
@@ -70,22 +70,22 @@
         <item quantity="other">Ani jeden z tvojich %1$d relayov neodpovedá. Hlásenia, ktoré mosty publikovali, čakajú tam.</item>
     </plurals>
     <string name="dg_card_just_back">Telefón nemohol prijímať od %1$s do %2$s. Pýtam sa relayov na hlásenia z tohto obdobia.</string>
-    <string name="dg_card_not_delivered">Most zachytil lokátor %1$s (%2$s), ale hlásenie na tvojich relayoch nie je. Lokátor funguje.</string>
-    <string name="dg_card_not_delivered_add">Most zachytil lokátor %1$s (%2$s), ale hlásenie na tvojich relayoch nie je. Lokátor funguje. Pridaj niektorý z relayov mosta, aby ti jeho hlásenia chodili.</string>
-    <string name="dg_card_with_you">Telefón zachytil lokátor cez Bluetooth %1$s a lokátor vidí jedno z tvojich zariadení. Kým si nablízku, mlčí a najneskôr %2$s sa ohlási.</string>
-    <string name="dg_card_with_you_console">Cez Bluetooth lokátor %1$s oznámil, že vidí jedno z tvojich zariadení. Kým si nablízku, mlčí a najneskôr %2$s sa ohlási.</string>
-    <string name="dg_card_restarted_here">Telefón zachytil štart lokátora %1$s. Prvé hlásenie príde asi 30 s po reštarte.</string>
-    <string name="dg_card_restarting">Lokátor sa reštartoval %1$s. Zvyčajne za to môže slabá batéria.</string>
-    <string name="dg_card_update_unfinished">Aktualizácia sa začala %1$s a lokátor sa odvtedy neozval. Možno je ešte v režime aktualizácie, kde čaká bez časového limitu. Pripoj ho k telefónu a over to.</string>
-    <string name="dg_card_battery_empty">Posledné hlásenie (%1$s) uvádzalo %2$s. Pod približne 7 %% lokátor prestane hlásiť. Nabi ho.</string>
-    <string name="dg_card_schedule_pending">Zmenil si plán na %1$s. Kým ho lokátor nepotvrdí, ďalšie hlásenie môže prísť podľa ktoréhokoľvek plánu, najneskôr %2$s.</string>
-    <string name="dg_card_schedule_mismatch">Lokátor hlási %1$s. Aplikácia má %2$s. Kým sa nezhodnú, príkazy môžu lokátor minúť.</string>
-    <string name="dg_card_out_of_range">Posledné dve hlásenia nezachytil žiadny repeater, lokátor môže byť mimo dosahu mesh. Skúša to ďalej %1$s.</string>
-    <string name="dg_card_node_down">Hlásenia tohto lokátora chodili cez tvoj uzol MeshCore, ktorý nie je pripojený od %1$s.</string>
-    <string name="dg_card_maybe_with_you">Lokátor mlčí, keď vidí tvoje zariadenia, a hlásenie, ktoré to oznamovalo, sa mohlo stratiť. Telefón sa ho môže spýtať cez Bluetooth pri ďalšom prebudení, okolo %1$s.</string>
-    <string name="dg_card_maybe_with_you_plain">Lokátor mlčí, keď vidí tvoje zariadenia, a hlásenie, ktoré to oznamovalo, sa mohlo stratiť.</string>
-    <string name="dg_card_maybe_quiet_place">Posledná poloha bola v zóne %1$s. Lokátor tam mlčí a hlásenie, ktoré to oznamovalo, sa mohlo stratiť.</string>
-    <string name="dg_card_after_cable">Odkedy bol lokátor na kábli (%1$s), nič neprišlo. Ak ho aktualizoval počítač, môže byť ešte v režime aktualizácie. Pripoj ho k telefónu a over to.</string>
+    <string name="dg_card_not_delivered">Most zachytil tag %1$s (%2$s), ale hlásenie na tvojich relayoch nie je. Tag funguje.</string>
+    <string name="dg_card_not_delivered_add">Most zachytil tag %1$s (%2$s), ale hlásenie na tvojich relayoch nie je. Tag funguje. Pridaj niektorý z relayov mosta, aby ti jeho hlásenia chodili.</string>
+    <string name="dg_card_with_you">Telefón zachytil tag cez Bluetooth %1$s a tag vidí jedno z tvojich zariadení. Kým si nablízku, mlčí a najneskôr %2$s sa ohlási.</string>
+    <string name="dg_card_with_you_console">Cez Bluetooth tag %1$s oznámil, že vidí jedno z tvojich zariadení. Kým si nablízku, mlčí a najneskôr %2$s sa ohlási.</string>
+    <string name="dg_card_restarted_here">Telefón zachytil štart tagu %1$s. Prvé hlásenie príde asi 30 s po reštarte.</string>
+    <string name="dg_card_restarting">Tag sa reštartoval %1$s. Zvyčajne za to môže slabá batéria.</string>
+    <string name="dg_card_update_unfinished">Aktualizácia sa začala %1$s a tag sa odvtedy neozval. Možno je ešte v režime aktualizácie, kde čaká bez časového limitu. Pripoj ho k telefónu a over to.</string>
+    <string name="dg_card_battery_empty">Posledné hlásenie (%1$s) uvádzalo %2$s. Pod približne 7 %% tag prestane hlásiť. Nabi ho.</string>
+    <string name="dg_card_schedule_pending">Zmenil si plán na %1$s. Kým ho tag nepotvrdí, ďalšie hlásenie môže prísť podľa ktoréhokoľvek plánu, najneskôr %2$s.</string>
+    <string name="dg_card_schedule_mismatch">Tag hlási %1$s. Aplikácia má %2$s. Kým sa nezhodnú, príkazy môžu tag minúť.</string>
+    <string name="dg_card_out_of_range">Posledné dve hlásenia nezachytil žiadny repeater, tag môže byť mimo dosahu mesh. Skúša to ďalej %1$s.</string>
+    <string name="dg_card_node_down">Hlásenia tohto tagu chodili cez tvoj uzol MeshCore, ktorý nie je pripojený od %1$s.</string>
+    <string name="dg_card_maybe_with_you">Tag mlčí, keď vidí tvoje zariadenia, a hlásenie, ktoré to oznamovalo, sa mohlo stratiť. Telefón sa ho môže spýtať cez Bluetooth pri ďalšom prebudení, okolo %1$s.</string>
+    <string name="dg_card_maybe_with_you_plain">Tag mlčí, keď vidí tvoje zariadenia, a hlásenie, ktoré to oznamovalo, sa mohlo stratiť.</string>
+    <string name="dg_card_maybe_quiet_place">Posledná poloha bola v zóne %1$s. Tag tam mlčí a hlásenie, ktoré to oznamovalo, sa mohlo stratiť.</string>
+    <string name="dg_card_after_cable">Odkedy bol tag na kábli (%1$s), nič neprišlo. Ak ho aktualizoval počítač, môže byť ešte v režime aktualizácie. Pripoj ho k telefónu a over to.</string>
     <plurals name="dg_card_phone_clock">
         <item quantity="one">Hodiny telefónu sa líšia asi o %1$d min. Od nich závisia očakávané časy a časované príkazy.</item>
         <item quantity="few">Hodiny telefónu sa líšia asi o %1$d min. Od nich závisia očakávané časy a časované príkazy.</item>
@@ -93,24 +93,24 @@
         <item quantity="other">Hodiny telefónu sa líšia asi o %1$d min. Od nich závisia očakávané časy a časované príkazy.</item>
     </plurals>
     <string name="dg_card_unknown">Od %1$s žiadne hlásenie a nič to nevysvetľuje. Poloha a batéria nižšie sú z tej doby.</string>
-    <string name="dg_card_asking">Pýtam sa pri ďalšom prebudení, okolo %1$s. Maj telefón pri lokátore.</string>
-    <string name="dg_card_not_here">Nie je tu: lokátor %1$s cez Bluetooth neodpovedal.</string>
+    <string name="dg_card_asking">Pýtam sa pri ďalšom prebudení, okolo %1$s. Maj telefón pri tagu.</string>
+    <string name="dg_card_not_here">Nie je tu: tag %1$s cez Bluetooth neodpovedal.</string>
 
     <!-- findings without a silence -->
-    <string name="dg_find_node_down">Tvoj uzol MeshCore nie je pripojený a hlásenia tohto lokátora chodili len cez neho.</string>
+    <string name="dg_find_node_down">Tvoj uzol MeshCore nie je pripojený a hlásenia tohto tagu chodili len cez neho.</string>
     <string name="dg_find_battery_cliff">Batéria klesla o %1$d bodov od predošlého hlásenia.</string>
     <string name="dg_find_no_gps_run">Od %1$s bez GPS polohy.</string>
-    <string name="dg_find_counter_back">Hlásenie (%1$s) prišlo so starším počítadlom. Nepoužíva rovnaký kľúč aj druhý lokátor?</string>
-    <string name="dg_find_counter_ahead">Počítadlo hlásení lokátora je ďaleko pred tým, čo aplikácia pozná.</string>
-    <string name="dg_find_firmware_behind">Lokátor má firmvér %1$s, dostupný je %2$s.</string>
-    <string name="dg_find_flood_cap">Lokátor vyčerpal denný limit vysielania, preto teraz hlási len %1$s, aby šetril mesh.</string>
-    <string name="dg_find_restarting">Lokátor sa od %1$s niekoľkokrát reštartoval.</string>
+    <string name="dg_find_counter_back">Hlásenie (%1$s) prišlo so starším počítadlom. Nepoužíva rovnaký kľúč aj druhý tag?</string>
+    <string name="dg_find_counter_ahead">Počítadlo hlásení tagu je ďaleko pred tým, čo aplikácia pozná.</string>
+    <string name="dg_find_firmware_behind">Tag má firmvér %1$s, dostupný je %2$s.</string>
+    <string name="dg_find_flood_cap">Tag vyčerpal denný limit vysielania, preto teraz hlási len %1$s, aby šetril mesh.</string>
+    <string name="dg_find_restarting">Tag sa od %1$s niekoľkokrát reštartoval.</string>
 
     <!-- actions -->
     <string name="dg_act_finish_update">Dokončiť aktualizáciu</string>
     <string name="dg_act_update_firmware">Aktualizovať firmvér</string>
     <string name="dg_act_how_to_restart">Ako reštartovať</string>
-    <string name="dg_act_restart">Reštartovať lokátor</string>
+    <string name="dg_act_restart">Reštartovať tag</string>
     <string name="dg_act_read_log">Prečítať záznam</string>
     <string name="dg_act_open_ble">Otvoriť cez Bluetooth</string>
     <string name="dg_act_check_here">Skontrolovať, či je tu</string>
@@ -118,7 +118,7 @@
     <string name="dg_act_connections">Spojenia</string>
     <string name="dg_act_try_again">Skúsiť znova</string>
     <string name="dg_act_add_relay">Pridať relay</string>
-    <string name="dg_act_use_tag_schedule">Použiť plán lokátora</string>
+    <string name="dg_act_use_tag_schedule">Použiť plán tagu</string>
     <string name="dg_act_send_mine">Poslať môj znova</string>
     <string name="dg_act_catch_up">Dohnať</string>
     <string name="dg_act_date_settings">Nastavenia dátumu a času</string>
@@ -126,17 +126,17 @@
     <string name="dg_act_service">Pripojiť a skontrolovať</string>
     <string name="dg_all_checks">Všetky kontroly</string>
     <string name="dg_hide_checks">Skryť kontroly</string>
-    <string name="dg_how_to_restart_title">Reštart lokátora</string>
-    <string name="dg_how_to_restart_text">Raz stlač tlačidlo reset. Ak lokátor zostane v režime aktualizácie, má neúplný firmvér: pripoj ho k telefónu a zvoľ Dokončiť aktualizáciu.</string>
+    <string name="dg_how_to_restart_title">Reštart tagu</string>
+    <string name="dg_how_to_restart_text">Raz stlač tlačidlo reset. Ak tag zostane v režime aktualizácie, má neúplný firmvér: pripoj ho k telefónu a zvoľ Dokončiť aktualizáciu.</string>
     <string name="dg_add_relay_title">Pridať tento relay?</string>
     <string name="dg_add_relay_text">%1$s je relay, na ktorý publikuje most. Most to tvrdí sám o sebe, preto ho pridaj, len ak mu veríš. Aplikácia potom číta hlásenia aj z neho.</string>
     <string name="dg_add_relay_ok">Pridať</string>
     <string name="dg_relay_added">Relay pridaný</string>
-    <string name="dg_restart_sent">Reštartujem lokátor…</string>
-    <string name="dg_report_sent">Lokátor dostal pokyn hlásiť</string>
-    <string name="dg_schedule_adopted">Aplikácia teraz používa plán lokátora</string>
-    <string name="dg_caught_up">Hľadám hlásenia od počítadla lokátora</string>
-    <string name="dg_no_console">Najprv pripoj lokátor káblom alebo cez Bluetooth.</string>
+    <string name="dg_restart_sent">Reštartujem tag…</string>
+    <string name="dg_report_sent">Tag dostal pokyn hlásiť</string>
+    <string name="dg_schedule_adopted">Aplikácia teraz používa plán tagu</string>
+    <string name="dg_caught_up">Hľadám hlásenia od počítadla tagu</string>
+    <string name="dg_no_console">Najprv pripoj tag káblom alebo cez Bluetooth.</string>
 
     <!-- the checklist: key, then value -->
     <string name="dg_chk_online">Telefón online</string>
@@ -196,26 +196,26 @@
     <!-- notifications -->
     <string name="notif_silent_cause">%1$s. %2$s</string>
     <string name="notif_restart_title">%1$s sa stále reštartuje</string>
-    <string name="notif_restart_text">Zvyčajne slabá batéria alebo uvoľnený konektor. Otvor lokátor a pozri, kedy sa reštartoval.</string>
+    <string name="notif_restart_text">Zvyčajne slabá batéria alebo uvoľnený konektor. Otvor tag a pozri, kedy sa reštartoval.</string>
     <string name="notif_update_title">%1$s môže byť ešte v režime aktualizácie</string>
     <string name="notif_update_text">Od začiatku aktualizácie sa neozval. Raz stlač jeho tlačidlo reset alebo ho pripoj k telefónu.</string>
     <string name="notif_blind_title">LibreTag nemôže prijímať hlásenia</string>
-    <string name="notif_blind_text">Telefón už 2 hodiny nedosiahne na relaye ani na tvoj uzol a lokátor je strážený.</string>
+    <string name="notif_blind_text">Telefón už 2 hodiny nedosiahne na relaye ani na tvoj uzol a tag je strážený.</string>
 
     <!-- home strip: a bootloader on the cable that fits no tag -->
-    <string name="dg_strip_bootloader">Lokátor na kábli je v režime aktualizácie. Kým sa nereštartuje, nehlási.</string>
+    <string name="dg_strip_bootloader">Tag na kábli je v režime aktualizácie. Kým sa nereštartuje, nehlási.</string>
 
     <!-- map pill suffixes -->
     <string name="dg_pill_with_you">s tebou</string>
     <string name="dg_pill_cable">na kábli</string>
 
     <!-- Settings -->
-    <string name="set_ble_sightings">Všímať si moje lokátory cez Bluetooth</string>
-    <string name="set_ble_sightings_sub">Telefón na pozadí počúva Bluetooth signál tvojich lokátorov, aby vedel, kedy sa lokátor reštartoval alebo je pri tebe. Nepoužíva tvoju polohu.</string>
+    <string name="set_ble_sightings">Všímať si moje tagy cez Bluetooth</string>
+    <string name="set_ble_sightings_sub">Telefón na pozadí počúva Bluetooth signál tvojich tagov, aby vedel, kedy sa tag reštartoval alebo je pri tebe. Nepoužíva tvoju polohu.</string>
 
     <!-- Track: how often and how long (app 0.12) -->
     <string name="cmd_track_for">Sledovať %1$s, %2$s</string>
-    <string name="track_choose_title2">Sledovať lokátor</string>
+    <string name="track_choose_title2">Sledovať tag</string>
     <string name="track_how_often">Ako často</string>
     <string name="track_how_long">Ako dlho</string>
     <plurals name="track_reports">
@@ -224,7 +224,7 @@
         <item quantity="many">%1$d hlásenia, do %2$s</item>
         <item quantity="other">%1$d hlásení, do %2$s</item>
     </plurals>
-    <string name="track_cap_warn">Toľko lokátor za deň poslať nesmie. Asi po %1$s spomalí na jedno hlásenie za hodinu, aby nezahltil mesh.</string>
+    <string name="track_cap_warn">Toľko tag za deň poslať nesmie. Asi po %1$s spomalí na jedno hlásenie za hodinu, aby nezahltil mesh.</string>
     <string name="track_choose_ok_for">Sledovať %1$s</string>
     <!-- Track for longer than the chips (app 0.17.5): a number and a unit, up to 45 days -->
     <string name="track_custom">Vlastné…</string>
