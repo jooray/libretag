@@ -28,9 +28,8 @@ def fake_serial(monkeypatch):
 @pytest.mark.skipif(os.name != "posix", reason="POSIX open sequence")
 def test_esp_releases_rts_before_dtr():
     log = open_serial("/dev/fake", esp=True).log
-    assert log[log.index("open") + 1:] == [("rts", False), ("dtr", False)]
+    assert log == [("dtr", True), ("rts", True), "open", ("rts", False), ("dtr", False)]
 
 
 def test_nrf_opens_with_dtr_up():
     assert open_serial("/dev/fake").log == [("dtr", True), ("rts", False), "open"]
-

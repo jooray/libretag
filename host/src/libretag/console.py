@@ -7,6 +7,7 @@ connection (10 minutes at most; closing the port ends it).
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -106,10 +107,10 @@ def find_port() -> str:
         raise LookupError("no tag on a USB port (plug it in, or pass --port)")
     raise LookupError("several tags on USB: " + ", ".join(p.device for p in ports) + "; pass --port")
 
+
 def open_serial(path: str, esp: bool = False):
     """115200 8N1. The nRF console (CDC ACM) sends only to a host that raised DTR.
     On an ESP32, DTR and RTS drive reset and boot: both end up off, RTS first."""
-    import os
     import serial
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = path, 115200, 0.1
@@ -122,4 +123,3 @@ def open_serial(path: str, esp: bool = False):
         s.dtr, s.rts = (False, False) if esp else (True, False)
         s.open()
     return s
-
