@@ -7,6 +7,7 @@ connection (10 minutes at most; closing the port ends it).
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -108,11 +109,17 @@ def find_port() -> str:
 
 
 def open_serial(path: str, esp: bool = False):
-    """115200 8N1. The nRF console (CDC ACM) sends only to a host that raised DTR; on an ESP32's
-    CP2102 DTR and RTS drive reset and boot, so with esp=True both stay low."""
+    """115200 8N1. The nRF console (CDC ACM) sends only to a host that raised DTR.
+    On an ESP32, DTR and RTS drive reset and boot: both end up off, RTS first."""
     import serial
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = path, 115200, 0.1
-    s.dtr, s.rts = (False, False) if esp else (True, False)
-    s.open()
+    if esp and os.name == "posix":
+        s.dtr, s.rts = True, True    # same as what the OS does on open
+        s.open()
+        s.rts = False                # must be first
+        s.dtr = False
+    else:
+        s.dtr, s.rts = (False, False) if esp else (True, False)
+        s.open()
     return s
