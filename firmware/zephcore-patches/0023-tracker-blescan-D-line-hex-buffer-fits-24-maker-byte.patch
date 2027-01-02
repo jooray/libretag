@@ -1,16 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 23:29:20 +0100
-Subject: [PATCH 23/67] tracker: blescan D line hex buffer fits 24 maker bytes
- (was 16+1: a long maker payload overran it into the sort index and printed
- empty table slots as 00:00:00:00:00:00 rows)
+Subject: [PATCH 023/102] tracker: blescan D line hex buffer fits 24 maker
+ bytes (was 16+1: a long maker payload overran it into the sort index and
+ printed empty table slots as 00:00:00:00:00:00 rows)
 
 ---
  zephcore/src/main_tracker.cpp | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index c6bf0b3..cc2e155 100644
+index c6bf0b37..cc2e155c 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -2449,7 +2449,7 @@ static void ble_cat(char *b, size_t sz, size_t *l, const char *fmt, ...)

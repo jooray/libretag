@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 24 Dec 2026 00:56:03 +0100
-Subject: [PATCH 95/97] LibreTag tracker: unpair erases private data first;
+Subject: [PATCH 095/102] LibreTag tracker: unpair erases private data first;
  ring files keep the newest records; key page and TX retry fixes
 
 unpair (and a boot without a key page) erases the field log, history, zones, known devices, the last position and
@@ -17,7 +17,7 @@ right slots of the grid it leaves. The buzzer supply is on only while it beeps.
  3 files changed, 399 insertions(+), 112 deletions(-)
 
 diff --git a/zephcore/src/lt_fieldlog.c b/zephcore/src/lt_fieldlog.c
-index 97c34d5..9791328 100644
+index 97c34d51..97913285 100644
 --- a/zephcore/src/lt_fieldlog.c
 +++ b/zephcore/src/lt_fieldlog.c
 @@ -4,12 +4,14 @@
@@ -101,7 +101,7 @@ index 97c34d5..9791328 100644
  
  void lt_fl_get_info(struct lt_fl_info *o)
 diff --git a/zephcore/src/lt_fieldlog.h b/zephcore/src/lt_fieldlog.h
-index 2cd3e75..8ddf66c 100644
+index 2cd3e75a..8ddf66c0 100644
 --- a/zephcore/src/lt_fieldlog.h
 +++ b/zephcore/src/lt_fieldlog.h
 @@ -47,8 +47,9 @@ void lt_fl_flush(void);
@@ -117,7 +117,7 @@ index 2cd3e75..8ddf66c 100644
  void lt_fl_get_info(struct lt_fl_info *out);
  
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 9df7387..045d40f 100644
+index 9df7387c..045d40f6 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -27,6 +27,7 @@

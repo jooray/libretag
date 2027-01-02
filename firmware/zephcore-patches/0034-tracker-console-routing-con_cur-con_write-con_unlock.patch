@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 18 Nov 2026 14:44:29 +0100
-Subject: [PATCH 34/67] tracker: console routing (con_cur, con_write,
+Subject: [PATCH 034/102] tracker: console routing (con_cur, con_write,
  con_unlocked): output goes to the console that sent the last line; no
  behaviour change
 
@@ -10,7 +10,7 @@ Subject: [PATCH 34/67] tracker: console routing (con_cur, con_write,
  1 file changed, 41 insertions(+), 15 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index fb51cab..e364475 100644
+index fb51cabf..e3644751 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -433,6 +433,26 @@ static uint32_t now_unix(void)

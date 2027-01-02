@@ -1,0 +1,678 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibreTag <dev@libretag.invalid>
+Date: Sat, 2 Jan 2027 15:31:51 +0100
+Subject: [PATCH 100/102] LibreTag: adapt to ZephCore 1.19.2
+
+- Dispatcher: a packet the radio did not send goes back to the queue once now; the bridge keeps
+  its own retry (retryFailedTx), which checks first that a command or ACK is still wanted.
+- Bridge: SNTP sets the clock at once, also backward; setCurrentTime() slews now.
+- CONFIG_ESP_SPIRAM became CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM; without this the V4.3 bridge
+  silently used the small buffers of a board without PSRAM.
+- No dedicated network work queue and no TCP SACK: DRAM the Heltec V3 does not have.
+- Tracker: keep helpers/oled_power.c, which upstream removed.
+- SX126x: the radio-off of the tracker puts the chip to sleep again. The driver left that to
+  device runtime PM, which no ZephCore build enables: it would have rested in STDBY_RC.
+---
+ zephcore/CMakeLists.txt                       |   1 +
+ zephcore/Kconfig                              |   2 +-
+ zephcore/app/BridgeMesh.h                     |  12 +-
+ zephcore/app/NostrPool.cpp                    |   4 +-
+ zephcore/app/NostrPool.h                      |   2 +-
+ zephcore/app/main_bridge.cpp                  |   4 +-
+ zephcore/boards/common/nostr_bridge.conf      |   4 +
+ zephcore/boards/common/tracker_wifi.conf      |   1 +
+ zephcore/helpers/oled_power.c                 |  45 ++++++
+ zephcore/helpers/oled_power.h                 |  26 ++++
+ zephcore/include/mesh/Dispatcher.h            |   3 +
+ .../drivers/lora/native/sx126x/sx126x_zc.c    |   1 +
+ .../zephyr/0003-lora-sx126x-native.patch      | 132 +++++++++++++-----
+ zephcore/src/Dispatcher.cpp                   |   7 +-
+ 14 files changed, 199 insertions(+), 45 deletions(-)
+ create mode 100644 zephcore/helpers/oled_power.c
+ create mode 100644 zephcore/helpers/oled_power.h
+
+diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
+index 045965c1..b3a4fd7d 100644
+--- a/zephcore/CMakeLists.txt
++++ b/zephcore/CMakeLists.txt
+@@ -764,6 +764,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+     ${LIBRETAG_CORE_DIR}/lt_country_grid.c
+     ${LIBRETAG_CORE_DIR}/lt_subregion_grid.c
+     app/RepeaterDataStore.cpp
++    helpers/oled_power.c
+     adapters/transport/ZephyrUartStream.cpp
+   )
+   target_include_directories(app PRIVATE ${LIBRETAG_CORE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/adapters/usb)
+diff --git a/zephcore/Kconfig b/zephcore/Kconfig
+index a45570f9..28b8912f 100644
+--- a/zephcore/Kconfig
++++ b/zephcore/Kconfig
+@@ -37,7 +37,7 @@ config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
+ # (Heltec V3, where 96 KB does not fit): every V3 bridge release through
+ # 0.17.6 shipped with it. Ahead of Kconfig.zephyr so it beats mbedTLS's default.
+ config MBEDTLS_HEAP_SIZE
+-	default 98304 if ZEPHCORE_ROLE_NOSTR_BRIDGE && ESP_SPIRAM
++	default 98304 if ZEPHCORE_ROLE_NOSTR_BRIDGE && SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	default 81920 if ZEPHCORE_ROLE_NOSTR_BRIDGE
+ 	depends on MBEDTLS_ENABLE_HEAP
+ 
+diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
+index 91c2baa4..75dfef70 100644
+--- a/zephcore/app/BridgeMesh.h
++++ b/zephcore/app/BridgeMesh.h
+@@ -54,7 +54,7 @@ class BridgeMesh : public Dispatcher {
+ 	int64_t _last_announce_ms;
+ 	bool _announced_once;
+ 
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	static constexpr size_t DEDUP_CAP = 256;
+ 	static constexpr size_t ONAIR_CAP = 64;
+ #else
+@@ -120,7 +120,7 @@ class BridgeMesh : public Dispatcher {
+ 	lt_del_ring_t _del_ring; /* deletions of entries not seen yet */
+ 	lt_eose_health_t _eose;  /* relays that refuse queries are left out of the deletion checks */
+ 	uint32_t _eose_miss_s;   /* uptimeS() of the last counted miss */
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	static constexpr size_t ANCHOR_CAP = 384;
+ 	static constexpr size_t MB_CAP = 32;
+ 	static constexpr size_t KNOWN_BRIDGE_CAP = 16;
+@@ -175,7 +175,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint8_t ev8[8];
+ 		char reply_scope[BRIDGE_REGION_NAME_LEN];
+ 	};
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	static constexpr size_t FB_CAP = 16;
+ 	static constexpr size_t SREF_CAP = 16;
+ #else
+@@ -245,7 +245,7 @@ class BridgeMesh : public Dispatcher {
+ 	};
+ 	static constexpr uint8_t CLAIM_F_USED = 1, CLAIM_F_ACK_NOTE = 2, CLAIM_F_ACK_CLAIM = 4, CLAIM_F_KNOWN = 8,
+ 				 CLAIM_F_CMD_CLAIM = 16, CLAIM_F_PROVEN = 32, CLAIM_F_CMD_NOTE = 64;
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	static constexpr size_t CLAIM_CAP = 32;
+ #else
+ 	static constexpr size_t CLAIM_CAP = 16;
+@@ -306,7 +306,7 @@ class BridgeMesh : public Dispatcher {
+ 		uint32_t heard_ts;
+ 		uint32_t due_ms;     /* uptime ms, wrapping */
+ 	};
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ 	static constexpr size_t DELAYED_CAP = 8;
+ #else
+ 	static constexpr size_t DELAYED_CAP = 4;
+@@ -413,6 +413,8 @@ protected:
+ 	void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+ 	void logTx(Packet *pkt, int len) override;
+ 	void onTxAbandoned(Packet *pkt) override;
++	/* a command or ACK may be cancelled or expire meanwhile: the entry's own retry checks that first */
++	bool retryFailedTx() const override { return false; }
+ 	DispatcherAction onRecvPacket(Packet *pkt) override;
+ 
+ public:
+diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
+index a42d4606..d9d751fe 100644
+--- a/zephcore/app/NostrPool.cpp
++++ b/zephcore/app/NostrPool.cpp
+@@ -20,7 +20,7 @@
+ 
+ LOG_MODULE_REGISTER(zephcore_nostr_pool, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
+ 
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ #define POOL_MAX_ACTIVE   3  /* max concurrent wss:// relays (PSRAM) */
+ #else
+ #define POOL_MAX_ACTIVE   2  /* max concurrent wss:// relays (no-PSRAM S3) */
+@@ -67,7 +67,7 @@ static atomic_t g_reload_req = ATOMIC_INIT(0);
+ static struct relay_conn g_conns[POOL_MAX_ACTIVE];
+ static struct nostr_pool_stats g_stats;
+ 
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ #define BRIDGE_EXT_BSS __attribute__((section(".ext_ram.bss")))
+ #else
+ #define BRIDGE_EXT_BSS
+diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
+index 5eecae0f..01f9b69c 100644
+--- a/zephcore/app/NostrPool.h
++++ b/zephcore/app/NostrPool.h
+@@ -15,7 +15,7 @@
+ extern "C" {
+ #endif
+ 
+-#ifdef CONFIG_ESP_SPIRAM
++#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM
+ #define NOSTR_MAX_EVENT_JSON  1536
+ #define NOSTR_PUB_QUEUE_LEN   24
+ #define NOSTR_RX_QUEUE_LEN    24
+diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
+index 75a35c0e..5ebf762b 100644
+--- a/zephcore/app/main_bridge.cpp
++++ b/zephcore/app/main_bridge.cpp
+@@ -134,7 +134,9 @@ static uint32_t bridge_now_unix(void)
+ 
+ static void time_sync_cb(uint32_t unix_ts)
+ {
+-	s_rtc_clock.setCurrentTime(unix_ts);
++	/* a step also backward: setCurrentTime() would slew an earlier time at 1/12, and the mailbox
++	 * windows and timed commands need the true time now */
++	s_rtc_clock.resetCurrentTime(unix_ts);
+ 	atomic_set(&s_clock_synced, 1);
+ 	LOG_INF("Clock synced via SNTP: %u", unix_ts);
+ }
+diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
+index 24092dcd..74f31b28 100644
+--- a/zephcore/boards/common/nostr_bridge.conf
++++ b/zephcore/boards/common/nostr_bridge.conf
+@@ -32,6 +32,10 @@ CONFIG_NET_MGMT_EVENT_INFO=y
+ CONFIG_NET_MGMT_EVENT_STACK_SIZE=4096
+ CONFIG_DNS_RESOLVER=y
+ CONFIG_DNS_SERVER_IP_ADDRESSES=y
++# Network work stays on the system work queue, no TCP SACK, as before the Zephyr bump
++# (docs/lld/08-connectivity.md section 27): about 1.9 KB of DRAM the V3 does not have to spare
++CONFIG_NET_DEDICATED_WORKQUEUE=n
++CONFIG_NET_TCP_SACK=n
+ 
+ # WiFi STA (client)
+ CONFIG_WIFI=y
+diff --git a/zephcore/boards/common/tracker_wifi.conf b/zephcore/boards/common/tracker_wifi.conf
+index 07d5ccdf..945c9658 100644
+--- a/zephcore/boards/common/tracker_wifi.conf
++++ b/zephcore/boards/common/tracker_wifi.conf
+@@ -28,3 +28,4 @@ CONFIG_NET_PKT_RX_COUNT=4
+ CONFIG_NET_PKT_TX_COUNT=4
+ CONFIG_NET_BUF_RX_COUNT=8
+ CONFIG_NET_BUF_TX_COUNT=8
++CONFIG_NET_DEDICATED_WORKQUEUE=n
+diff --git a/zephcore/helpers/oled_power.c b/zephcore/helpers/oled_power.c
+new file mode 100644
+index 00000000..1c4456e5
+--- /dev/null
++++ b/zephcore/helpers/oled_power.c
+@@ -0,0 +1,45 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * ZephCore - OLED display power management
++ *
++ * Sends I2C display-off command to SH1106/SSD1306 OLED to save power.
++ * The Wio Tracker L1's SH1106 has no hardware power gate, so this is
++ * the only way to prevent it from drawing ~20mA in standby.
++ */
++
++#include <zephyr/kernel.h>
++#include <zephyr/device.h>
++#include <zephyr/devicetree.h>
++
++#include <zephyr/logging/log.h>
++LOG_MODULE_REGISTER(zephcore_oled_power, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
++
++#include "oled_power.h"
++
++#if IS_ENABLED(CONFIG_I2C) && DT_NODE_HAS_STATUS(DT_NODELABEL(i2c0), okay)
++
++#include <zephyr/drivers/i2c.h>
++
++#define OLED_I2C_ADDR 0x3D  /* Wio Tracker L1 SH1106 address */
++
++void oled_sleep(void)
++{
++	const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
++	if (!device_is_ready(i2c_dev)) {
++		return;
++	}
++
++	uint8_t cmd[] = {0x00, 0xAE};  /* Display OFF */
++	int ret = i2c_write(i2c_dev, cmd, sizeof(cmd), OLED_I2C_ADDR);
++	if (ret == 0) {
++		LOG_INF("OLED display put to sleep (power saving)");
++	} else {
++		LOG_DBG("OLED sleep failed (ret=%d) — no OLED present", ret);
++	}
++}
++
++#else
++
++void oled_sleep(void) { }
++
++#endif
+diff --git a/zephcore/helpers/oled_power.h b/zephcore/helpers/oled_power.h
+new file mode 100644
+index 00000000..17c29b69
+--- /dev/null
++++ b/zephcore/helpers/oled_power.h
+@@ -0,0 +1,26 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * ZephCore - OLED display power management
++ *
++ * Sends I2C display-off command to SH1106/SSD1306 OLED to save power.
++ * No-op if I2C or OLED hardware is not present.
++ */
++
++#ifndef ZEPHCORE_OLED_POWER_H
++#define ZEPHCORE_OLED_POWER_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/**
++ * Put OLED display to sleep (Display OFF command via I2C).
++ * Safe to call on any board — no-op when I2C or OLED is absent.
++ */
++void oled_sleep(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* ZEPHCORE_OLED_POWER_H */
+diff --git a/zephcore/include/mesh/Dispatcher.h b/zephcore/include/mesh/Dispatcher.h
+index b6f5d0bb..3768b15b 100644
+--- a/zephcore/include/mesh/Dispatcher.h
++++ b/zephcore/include/mesh/Dispatcher.h
+@@ -273,6 +273,9 @@ protected:
+   // ZEPHCORE: a queued packet is given up for good (send timed out, or invalid) and is about to be
+   // released; logTxFail alone cannot tell this from an LBT refusal, which re-queues the packet.
+   virtual void onTxAbandoned(Packet* packet) { }
++  // ZEPHCORE: whether a packet the radio did not send goes back to the queue once. A role that
++  // re-checks a packet before it sends it again returns false and retries from onTxAbandoned().
++  virtual bool retryFailedTx() const { return true; }
+   virtual const char* getLogDateTime() { return ""; }
+ 
+   virtual uint32_t getCADFailRetryDelay() const;
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c b/zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
+index 11efcdf9..1c8128a4 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
+@@ -100,6 +100,7 @@ static const struct lora_radio_zc_ops sx126x_zc_ops = {
+ 	.cad_start = sx126x_cad_start,
+ 	.cad_stop = sx126x_zc_cad_stop,
+ 	.cad_rx_arm = sx126x_zc_cad_rx_arm,
++	.rx_off = sx126x_rx_off,
+ 	.cad_base_peak = sx126x_cad_base_peak,
+ 	.cad_peak_min = sx126x_cad_peak_min,
+ 	.cad_peak_max = sx126x_cad_peak_max,
+diff --git a/zephcore/patches/zephyr/0003-lora-sx126x-native.patch b/zephcore/patches/zephyr/0003-lora-sx126x-native.patch
+index 8c1ec4db..183feca3 100644
+--- a/zephcore/patches/zephyr/0003-lora-sx126x-native.patch
++++ b/zephcore/patches/zephyr/0003-lora-sx126x-native.patch
+@@ -40,7 +40,7 @@ index 06708438cca..746c79470e2 100644
+  
+  zephyr_library_sources_ifdef(CONFIG_LORA_GFSK
+ diff --git a/drivers/lora/native/sx126x/sx126x.c b/drivers/lora/native/sx126x/sx126x.c
+-index 39d7cd469c0..0ba30dd8459 100644
++index 39d7cd469c0..835777c4519 100644
+ --- a/drivers/lora/native/sx126x/sx126x.c
+ +++ b/drivers/lora/native/sx126x/sx126x.c
+ @@ -6,16 +6,55 @@
+@@ -198,7 +198,6 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	return sx126x_hal_write_regs(dev, SX126X_REG_LORA_SYNC_WORD_MSB, buf, 2);
+  }
+  
+--int sx126x_set_rx_gain(const struct device *dev, bool boosted)
+ +/* RSSI / AGC band calibration (DS Sec 6.1.6, Table 6-4).
+ + *
+ + * Semtech: "The power seen by the SX1261/2 analog front-end is affected by
+@@ -263,8 +262,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+ + * -- sx126x_set_rx_gain() owns that register and runs later in
+ + * sx126x_config(). */
+ +static int sx126x_apply_agc_band_cal(const struct device *dev, uint32_t freq)
+- {
+--	uint8_t val = boosted ? SX126X_RX_GAIN_BOOSTED : SX126X_RX_GAIN_POWER_SAVING;
+++{
+ +	struct sx126x_data *data = dev->data;
+ +	const struct sx126x_agc_band_cal *cal = sx126x_agc_cal_for(freq);
+ +	uint8_t val;
+@@ -288,7 +286,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+ +	if (ret < 0) {
+ +		return ret;
+ +	}
+- 
+++
+ +	val = cal->gforst_powthr;
+ +	ret = sx126x_hal_write_regs(dev, SX126X_REG_AGC_GFORST_POWTHR, &val, 1);
+ +	if (ret < 0) {
+@@ -308,10 +306,11 @@ index 39d7cd469c0..0ba30dd8459 100644
+ +	return SX126X_RX_GAIN_VAL(data->agc_sensi_adjust, boosted);
+ +}
+ +
+-+int sx126x_set_rx_gain(const struct device *dev, bool boosted)
+-+{
++ int sx126x_set_rx_gain(const struct device *dev, bool boosted)
++ {
++-	uint8_t val = boosted ? SX126X_RX_GAIN_BOOSTED : SX126X_RX_GAIN_POWER_SAVING;
+ +	uint8_t val = sx126x_rx_gain_byte(dev, boosted);
+-+
++ 
+ +	/* Host-driven RX paths re-apply the desired gain right after SetRx
+ +	 * (after BUSY goes low, before any preamble can arrive) in
+ +	 * sx126x_rx_start().  Note that DS sec 9.6 documents
+@@ -709,7 +708,53 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	ret = sx126x_reconnect_rf_gpios(dev);
+  	if (ret < 0) {
+  		return ret;
+-@@ -773,29 +1172,81 @@ static int sx126x_resume(const struct device *dev)
++@@ -770,32 +1169,127 @@ static int sx126x_resume(const struct device *dev)
++ }
++ #endif /* CONFIG_PM_DEVICE */
++ 
+++/* LibreTag: the receiver was switched off and nothing is in flight: warm sleep
+++ * (about 1 uA) instead of STDBY_RC (about 0.6 mA). Without device runtime PM
+++ * nothing else puts the chip to sleep; with it, the suspend does. The next
+++ * claim wakes the chip, see sx126x_irq_rearm().
+++ */
+++void sx126x_rx_off(const struct device *dev)
+++{
+++	struct sx126x_data *data = dev->data;
+++	const uint8_t cfg = SX126X_SLEEP_WARM_START;
+++
+++	if (IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME) || data->asleep) {
+++		return;
+++	}
+++
+++	/* A packet that ended just before the standby leaves DIO1 high and its
+++	 * work queued: the bit goes here, the work finds the chip asleep. */
+++	if (sx126x_set_standby(dev, SX126X_STANDBY_RC) < 0 ||
+++	    sx126x_clear_irq_status(dev, SX126X_IRQ_ALL) < 0) {
+++		LOG_ERR("Standby before sleep failed");
+++		return;
+++	}
+++
+++	/* Also after an error: the command may have reached the chip */
+++	data->asleep = true;
+++	if (sx126x_hal_write_cmd(dev, SX126X_CMD_SET_SLEEP, &cfg, 1) < 0) {
+++		LOG_ERR("Sleep failed");
+++	}
+++}
+++
+++/* The first thing a claim does to the radio, so the place to wake it */
+++static void sx126x_irq_rearm(const struct device *dev)
+++{
+++	struct sx126x_data *data = dev->data;
+++
+++	if (data->asleep) {
+++		data->asleep = false;
+++		if (sx126x_wake(dev) < 0) {
+++			LOG_ERR("Wake from sleep failed");
+++		}
+++	}
+++	sx126x_hal_dio1_irq_enable(dev);
+++}
+++
+  /* Leave the RF path off once an operation is over */
+  static void sx126x_idle(const struct device *dev)
+  {
+@@ -798,7 +843,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	uint8_t payload_len = 0, offset = 0;
+  	uint8_t len;
+  	int ret;
+-@@ -808,8 +1259,28 @@ static int sx126x_read_packet(const struct device *dev, uint32_t irq_status,
++@@ -808,8 +1302,28 @@ static int sx126x_read_packet(const struct device *dev, uint32_t irq_status,
+  
+  	sx126x_get_packet_status(dev, rssi, snr);
+  
+@@ -829,7 +874,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  		return -EIO;
+  	}
+  
+-@@ -820,6 +1291,12 @@ static int sx126x_read_packet(const struct device *dev, uint32_t irq_status,
++@@ -820,6 +1334,12 @@ static int sx126x_read_packet(const struct device *dev, uint32_t irq_status,
+  		return ret;
+  	}
+  
+@@ -842,7 +887,25 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	LOG_DBG("RX done: %d bytes, RSSI=%d, SNR=%d", len, *rssi, *snr);
+  
+  	return len;
+-@@ -838,6 +1315,8 @@ static int sx126x_get_and_clear_irq(const struct device *dev, uint32_t *irq)
++@@ -828,9 +1348,17 @@ static int sx126x_read_packet(const struct device *dev, uint32_t irq_status,
++ /* Read and clear the pending interrupts */
++ static int sx126x_get_and_clear_irq(const struct device *dev, uint32_t *irq)
++ {
+++	const struct sx126x_data *data = dev->data;
++ 	uint16_t irq_status = 0;
++ 	int ret;
++ 
+++	/* The reception was cancelled while this interrupt's work waited. Any SPI
+++	 * access would wake the chip, with nobody left to put it back to sleep. */
+++	if (data->asleep) {
+++		*irq = 0;
+++		return 0;
+++	}
+++
++ 	ret = sx126x_get_irq_status(dev, &irq_status);
++ 	if (ret < 0) {
++ 		return ret;
++@@ -838,6 +1366,8 @@ static int sx126x_get_and_clear_irq(const struct device *dev, uint32_t *irq)
+  
+  	LOG_DBG("IRQ status: 0x%04x", irq_status);
+  
+@@ -851,7 +914,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	/* Clear handled IRQs */
+  	ret = sx126x_clear_irq_status(dev, irq_status);
+  	if (ret < 0) {
+-@@ -849,6 +1328,80 @@ static int sx126x_get_and_clear_irq(const struct device *dev, uint32_t *irq)
++@@ -849,6 +1379,80 @@ static int sx126x_get_and_clear_irq(const struct device *dev, uint32_t *irq)
+  	return 0;
+  }
+  
+@@ -932,7 +995,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  static int sx126x_set_configured_packet_params(const struct device *dev, uint8_t payload_len,
+  					       bool adjust_len_implicit)
+  {
+-@@ -893,7 +1446,7 @@ int sx126x_config_carrier(const struct device *dev, uint32_t frequency, int8_t t
++@@ -893,7 +1497,7 @@ int sx126x_config_carrier(const struct device *dev, uint32_t frequency, int8_t t
+  		return ret;
+  	}
+  
+@@ -941,7 +1004,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  }
+  
+  static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
+-@@ -938,6 +1491,15 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
++@@ -938,6 +1542,15 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
+  		return ret;
+  	}
+  
+@@ -957,7 +1020,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	/* Set modulation parameters */
+  	ret = bandwidth_to_reg(config->bandwidth, &bw_reg);
+  	__ASSERT_NO_MSG(ret == 0);
+-@@ -948,6 +1510,12 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
++@@ -948,6 +1561,12 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
+  		return ret;
+  	}
+  
+@@ -970,7 +1033,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	/* Set sync word */
+  	ret = sx126x_set_sync_word(dev, config);
+  	if (ret < 0) {
+-@@ -960,6 +1528,12 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
++@@ -960,6 +1579,12 @@ static int sx126x_apply_lora_config(const struct device *dev, const void *cfg)
+  		return ret;
+  	}
+  
+@@ -983,7 +1046,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	data->gfsk = false;
+  	LOG_DBG("Config: freq=%u, SF=%d, BW=%d, CR=%d, power=%d",
+  		config->frequency, config->datarate, config->bandwidth,
+-@@ -1025,6 +1599,40 @@ static int sx126x_send_packet(const struct device *dev, const uint8_t *data_buf,
++@@ -1025,6 +1650,40 @@ static int sx126x_send_packet(const struct device *dev, const uint8_t *data_buf,
+  	/* Enable antenna and set TX path */
+  	sx126x_set_rf_path(dev, true, true);
+  
+@@ -1024,7 +1087,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	/* Start transmission */
+  	return sx126x_set_tx(dev, timeout_ms);
+  }
+-@@ -1065,7 +1673,7 @@ static uint32_t sx126x_airtime(const struct device *dev, uint32_t data_len)
++@@ -1065,7 +1724,7 @@ static uint32_t sx126x_airtime(const struct device *dev, uint32_t data_len)
+  					!data->config.packet_crc_disable, data_len);
+  }
+  
+@@ -1033,7 +1096,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  {
+  	uint8_t buf[1];
+  	int ret;
+-@@ -1091,7 +1699,7 @@ static int sx126x_start_cw(const struct device *dev, uint32_t frequency, int8_t
++@@ -1091,7 +1750,7 @@ static int sx126x_start_cw(const struct device *dev, uint32_t frequency, int8_t
+  
+  	/* Set PA config and TX power */
+  	ret = sx126x_hal_configure_tx_params(dev, tx_power, frequency,
+@@ -1042,7 +1105,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	if (ret < 0) {
+  		return ret;
+  	}
+-@@ -1107,21 +1715,23 @@ static const struct lora_radio_ops sx126x_radio_ops = {
++@@ -1107,21 +1766,23 @@ static const struct lora_radio_ops sx126x_radio_ops = {
+  	.irq_tx_done = SX126X_IRQ_TX_DONE,
+  	.irq_rx_done = SX126X_IRQ_RX_DONE,
+  	.irq_timeout = SX126X_IRQ_RX_TX_TIMEOUT,
+@@ -1054,7 +1117,8 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	.idle = sx126x_idle,
+  	.stop = sx126x_stop,
+  	.irq_get = sx126x_get_and_clear_irq,
+- 	.irq_rearm = sx126x_hal_dio1_irq_enable,
++-	.irq_rearm = sx126x_hal_dio1_irq_enable,
+++	.irq_rearm = sx126x_irq_rearm,
+ +	.irq_other = lora_radio_zc_irq_other,
+  	.tx_check = sx126x_tx_check,
+  	.tx_start = sx126x_send_packet,
+@@ -1071,7 +1135,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  };
+  
+  static DEVICE_API(lora, sx126x_lora_api) = {
+-@@ -1130,16 +1740,433 @@ static DEVICE_API(lora, sx126x_lora_api) = {
++@@ -1130,16 +1791,433 @@ static DEVICE_API(lora, sx126x_lora_api) = {
+  	.config_gfsk = sx126x_lora_config_gfsk,
+  #endif
+  	.send = lora_radio_send,
+@@ -1508,7 +1572,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  #ifdef CONFIG_PM_DEVICE
+  static int sx126x_pm_action(const struct device *dev,
+  			    enum pm_device_action action)
+-@@ -1162,12 +2189,28 @@ static int sx126x_pm_action(const struct device *dev,
++@@ -1162,12 +2240,28 @@ static int sx126x_pm_action(const struct device *dev,
+  }
+  #endif
+  
+@@ -1537,7 +1601,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  
+  	/* Initialize HAL */
+  	ret = sx126x_hal_init(dev);
+-@@ -1209,6 +2252,7 @@ static int sx126x_init(const struct device *dev)
++@@ -1209,6 +2303,7 @@ static int sx126x_init(const struct device *dev)
+  
+  #define SX126X_INIT(node_id, variant_in)							\
+  	static struct sx126x_data sx126x_data_##node_id;					\
+@@ -1545,7 +1609,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  												\
+  	static const struct sx126x_hal_config sx126x_config_##node_id = {			\
+  		.common = { .ops = &sx126x_radio_ops },						\
+-@@ -1220,6 +2264,7 @@ static int sx126x_init(const struct device *dev)
++@@ -1220,6 +2315,7 @@ static int sx126x_init(const struct device *dev)
+  		.antenna_enable = GPIO_DT_SPEC_GET_OR(node_id, antenna_enable_gpios, {0}),	\
+  		.tx_enable = GPIO_DT_SPEC_GET_OR(node_id, tx_enable_gpios, {0}),		\
+  		.rx_enable = GPIO_DT_SPEC_GET_OR(node_id, rx_enable_gpios, {0}),		\
+@@ -1553,7 +1617,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  		.dio2_tx_enable = DT_PROP(node_id, dio2_tx_enable),				\
+  		.dio3_tcxo_enable = DT_NODE_HAS_PROP(node_id, dio3_tcxo_voltage),		\
+  		.dio3_tcxo_voltage = DT_PROP_OR(node_id, dio3_tcxo_voltage, 0),			\
+-@@ -1227,6 +2272,7 @@ static int sx126x_init(const struct device *dev)
++@@ -1227,6 +2323,7 @@ static int sx126x_init(const struct device *dev)
+  		.rx_boosted = DT_PROP(node_id, rx_boosted),					\
+  		.regulator_ldo = DT_PROP(node_id, regulator_ldo),				\
+  		.force_ldro = DT_PROP(node_id, force_ldro),					\
+@@ -1561,7 +1625,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  	};											\
+  												\
+  	PM_DEVICE_DT_DEFINE(node_id, sx126x_pm_action);						\
+-@@ -1254,6 +2300,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
++@@ -1254,6 +2351,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+  
+  #define SX126X_STM32WL_INIT(inst)						\
+  	static struct sx126x_data sx126x_stm32wl_data_##inst;			\
+@@ -1570,7 +1634,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  										\
+  	static const struct sx126x_hal_config sx126x_stm32wl_config_##inst = {	\
+  		.common = { .ops = &sx126x_radio_ops },				\
+-@@ -1270,6 +2318,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
++@@ -1270,6 +2369,8 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+  						      {0}),			\
+  		.rx_enable = GPIO_DT_SPEC_INST_GET_OR(inst, rx_enable_gpios,	\
+  						      {0}),			\
+@@ -1579,7 +1643,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  		.dio2_tx_enable = DT_INST_PROP(inst, dio2_tx_enable),		\
+  		.dio3_tcxo_enable = DT_INST_NODE_HAS_PROP(inst, dio3_tcxo_voltage), \
+  		.dio3_tcxo_voltage = DT_INST_PROP_OR(inst, dio3_tcxo_voltage, 0), \
+-@@ -1278,6 +2328,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
++@@ -1278,6 +2379,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(semtech_llcc68, SX126X_INIT, SX126X_LLCC68)
+  		.rx_boosted = DT_INST_PROP(inst, rx_boosted),			\
+  		.regulator_ldo = DT_INST_PROP(inst, regulator_ldo),		\
+  		.force_ldro = DT_INST_PROP(inst, force_ldro),			\
+@@ -1588,7 +1652,7 @@ index 39d7cd469c0..0ba30dd8459 100644
+  										\
+  	PM_DEVICE_DT_INST_DEFINE(inst, sx126x_pm_action);			\
+ diff --git a/drivers/lora/native/sx126x/sx126x.h b/drivers/lora/native/sx126x/sx126x.h
+-index dfe0dd8a933..9eb8e5bbac1 100644
++index dfe0dd8a933..4c995874c13 100644
+ --- a/drivers/lora/native/sx126x/sx126x.h
+ +++ b/drivers/lora/native/sx126x/sx126x.h
+ @@ -12,10 +12,14 @@
+@@ -1606,7 +1670,7 @@ index dfe0dd8a933..9eb8e5bbac1 100644
+  
+  	struct sx126x_hal_data hal;
+  
+-@@ -26,10 +30,55 @@ struct sx126x_data {
++@@ -26,10 +30,59 @@ struct sx126x_data {
+  	 */
+  	struct lora_modem_config_gfsk gfsk_config;
+  	bool gfsk;
+@@ -1641,6 +1705,9 @@ index dfe0dd8a933..9eb8e5bbac1 100644
+ +	struct k_work_delayable dc_watchdog_work;
+ +	uint8_t dc_watchdog_strikes;
+ +
+++	/* LibreTag: in warm sleep after sx126x_rx_off(), until the next claim */
+++	bool asleep;
+++
+ +#ifdef CONFIG_ZEPHCORE_LORA_RETENTION_DEBUG
+ +	/* Retention-list verification tally (sx126x_retention_debug_check) */
+ +	uint32_t retention_checks;
+@@ -1656,6 +1723,7 @@ index dfe0dd8a933..9eb8e5bbac1 100644
+ +int sx126x_set_standby(const struct device *dev, uint8_t mode);
+ +int sx126x_get_irq_status(const struct device *dev, uint16_t *status);
+ +int sx126x_clear_irq_status(const struct device *dev, uint16_t mask);
+++void sx126x_rx_off(const struct device *dev);
+ +uint32_t sx126x_preamble_grace_ms(struct sx126x_data *data);
+ +uint32_t sx126x_max_payload_ms(struct sx126x_data *data);
+ +uint32_t sx126x_cad_timeout_ms(struct sx126x_data *data);
+diff --git a/zephcore/src/Dispatcher.cpp b/zephcore/src/Dispatcher.cpp
+index 66b83753..4549f812 100644
+--- a/zephcore/src/Dispatcher.cpp
++++ b/zephcore/src/Dispatcher.cpp
+@@ -184,16 +184,17 @@ void Dispatcher::loop() {
+ 
+       _radio->onSendFinished();
+       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+-      onTxAbandoned(outbound);
+ 
+       // ZEPHCORE: the radio did not send it: back to the queue, once, with a
+-      // fresh channel check (upstream drops it). LLD 03 §38.
++      // fresh channel check (upstream drops it). LLD 03 §38. A role that does its
++      // own retries (retryFailedTx() false) is told it was given up instead.
+       noteTxAttempt(outbound, outbound->_zc_tx_retried ? "txfail-drop" : "txfail", 0);
+-      if (!outbound->_zc_tx_retried) {
++      if (!outbound->_zc_tx_retried && retryFailedTx()) {
+         outbound->_zc_tx_retried = true;
+         outbound->_zc_lbt_since = 0;
+         _mgr->requeueOutbound(outbound, outbound_priority, futureMillis(0));
+       } else {
++        onTxAbandoned(outbound);
+         releasePacket(outbound);  // return to pool
+       }
+       outbound = NULL;

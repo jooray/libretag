@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 02:12:07 +0100
-Subject: [PATCH 03/67] LibreTag tracker 0.5.0: LT2, low battery 25 %
+Subject: [PATCH 003/102] LibreTag tracker 0.5.0: LT2, low battery 25 %
 
 ---
  zephcore/Kconfig              | 2 +-
@@ -10,10 +10,10 @@ Subject: [PATCH 03/67] LibreTag tracker 0.5.0: LT2, low battery 25 %
  3 files changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/zephcore/Kconfig b/zephcore/Kconfig
-index 9179706..acb570a 100644
+index 43e9b1f5..6195bfb3 100644
 --- a/zephcore/Kconfig
 +++ b/zephcore/Kconfig
-@@ -218,7 +218,7 @@ config LIBRETAG_FIX_TIMEOUT_SEC
+@@ -243,7 +243,7 @@ config LIBRETAG_FIX_TIMEOUT_SEC
  
  config LIBRETAG_LOW_BATT_PCT
  	int "Battery percentage that sets the LOW_BATT flag"
@@ -23,7 +23,7 @@ index 9179706..acb570a 100644
  config LIBRETAG_CHANNEL_MODE
  	bool "Send reports on the #libretag hashtag channel (for MeshCore Open apps)"
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 49f03dd..6a1f1be 100644
+index 49f03dd2..6a1f1be7 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -33,7 +33,7 @@ index 49f03dd..6a1f1be 100644
 +#define LT_FW_VERSION "0.5.0"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index af881d6..940d18b 100644
+index af881d63..940d18b4 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -430,6 +430,8 @@ static void load_cfg(void)

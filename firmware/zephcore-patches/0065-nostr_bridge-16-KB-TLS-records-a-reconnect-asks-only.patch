@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 5 Dec 2026 13:28:59 +0100
-Subject: [PATCH 65/67] nostr_bridge: 16 KB TLS records; a reconnect asks only
- from the last frame
+Subject: [PATCH 065/102] nostr_bridge: 16 KB TLS records; a reconnect asks
+ only from the last frame
 
 relay.primal.net closed with rx -EIO 0 to 7 s after every connect
 (55 reconnects in 10 min, 5155 events): it sends full 16 KB TLS records
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
  2 files changed, 16 insertions(+), 4 deletions(-)
 
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 3fae9ea..8ad4a10 100644
+index 3fae9ea8..8ad4a10a 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -43,6 +43,7 @@ struct relay_conn {
@@ -91,7 +91,7 @@ index 3fae9ea..8ad4a10 100644
  					}
  				}
 diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
-index d1e04d5..fc23a3b 100644
+index d1e04d53..fc23a3b9 100644
 --- a/zephcore/boards/common/nostr_bridge.conf
 +++ b/zephcore/boards/common/nostr_bridge.conf
 @@ -51,7 +51,9 @@ CONFIG_MBEDTLS=y

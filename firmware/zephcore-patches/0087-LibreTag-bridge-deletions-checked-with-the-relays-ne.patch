@@ -1,8 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 19 Dec 2026 01:02:32 +0100
-Subject: [PATCH] LibreTag bridge: deletions checked with the relays, newest
- entry of a key wins, deletion ends the fallback; 10 KB DRAM back on the V3
+Subject: [PATCH 087/102] LibreTag bridge: deletions checked with the relays,
+ newest entry of a key wins, deletion ends the fallback; 10 KB DRAM back on
+ the V3
 
 - A deletion of a held entry is a flag on it (a resent event adds nothing); one for an entry not seen
   yet goes into a 16-slot ring (id and author prefixes, 48 h, lt_bridge_core); it drops the entry only
@@ -24,7 +25,7 @@ Subject: [PATCH] LibreTag bridge: deletions checked with the relays, newest
  create mode 100644 zephcore/boards/common/nostr_bridge.overlay
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index ee478ad..1f9f756 100644
+index ee478ad9..1f9f7565 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -827,6 +827,14 @@ int32_t BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk, uint32_t
@@ -219,7 +220,7 @@ index ee478ad..1f9f756 100644
  	for (size_t i = 0; i < FB_CAP; i++) {
  		if (!_fb[i].used || up_ms < _fb[i].due_ms) continue;
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index fc1089e..b047285 100644
+index fc1089ec..b047285a 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -91,6 +91,10 @@ class BridgeMesh : public Dispatcher {
@@ -255,7 +256,7 @@ index fc1089e..b047285 100644
  
  	/* These only enqueue (Dispatcher sends later, after duty-cycle and LBT checks): *out gets the packet */
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 43f4313..664fc13 100644
+index 43f4313e..664fc138 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -347,7 +347,16 @@ static void handle_relay_rx(struct relay_conn *c)
@@ -277,7 +278,7 @@ index 43f4313..664fc13 100644
  	} else if (strncmp((const char *)rx_buf, "[\"OK\",", 6) == 0) {
  		g_stats.tx_ok++;
 diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
-index 335d37e..bffb6e8 100644
+index 335d37e4..bffb6e87 100644
 --- a/zephcore/boards/common/nostr_bridge.conf
 +++ b/zephcore/boards/common/nostr_bridge.conf
 @@ -62,6 +62,11 @@ CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384=y
@@ -294,7 +295,7 @@ index 335d37e..bffb6e8 100644
  # SNTP time synchronization after WiFi connect
 diff --git a/zephcore/boards/common/nostr_bridge.overlay b/zephcore/boards/common/nostr_bridge.overlay
 new file mode 100644
-index 0000000..6483389
+index 00000000..6483389b
 --- /dev/null
 +++ b/zephcore/boards/common/nostr_bridge.overlay
 @@ -0,0 +1,11 @@

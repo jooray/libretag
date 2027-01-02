@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 3 Dec 2026 17:52:21 +0100
-Subject: [PATCH 58/67] nostr_bridge: fix 38244 announcement, publish 24244 ack
- notes, add near-ACK jitter, fix routed ACK path order
+Subject: [PATCH 058/102] nostr_bridge: fix 38244 announcement, publish 24244
+ ack notes, add near-ACK jitter, fix routed ACK path order
 
 ---
  zephcore/app/BridgeMesh.cpp | 98 ++++++++++++++++++++++++++++++-------
@@ -11,7 +11,7 @@ Subject: [PATCH 58/67] nostr_bridge: fix 38244 announcement, publish 24244 ack
  3 files changed, 96 insertions(+), 20 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index c4fb2d5..71e25d4 100644
+index c4fb2d51..71e25d4e 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -110,7 +110,8 @@ const char *BridgeMesh::resolveReplyScope(const Packet *pkt, bool is_direct) con
@@ -217,7 +217,7 @@ index c4fb2d5..71e25d4 100644
  		}
  	}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 2296801..52b30ca 100644
+index 2296801d..52b30ca0 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -109,7 +109,8 @@ class BridgeMesh : public Dispatcher {
@@ -261,7 +261,7 @@ index 2296801..52b30ca 100644
  	const char *resolveReplyScope(const Packet *pkt, bool is_direct) const;
  
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 995286e..0bc5322 100644
+index 995286e6..0bc5322c 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -393,6 +393,7 @@ static void pool_thread_fn(void *p1, void *p2, void *p3)

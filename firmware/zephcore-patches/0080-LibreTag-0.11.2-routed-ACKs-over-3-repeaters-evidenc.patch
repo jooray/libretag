@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 9 Dec 2026 23:57:03 +0100
-Subject: [PATCH] LibreTag 0.11.2: routed ACKs over 3 repeaters (evidence only,
- no stored path)
+Subject: [PATCH 080/102] LibreTag 0.11.2: routed ACKs over 3 repeaters
+ (evidence only, no stored path)
 
 ---
  zephcore/app/BridgeMesh.cpp   | 2 +-
@@ -11,7 +11,7 @@ Subject: [PATCH] LibreTag 0.11.2: routed ACKs over 3 repeaters (evidence only,
  3 files changed, 6 insertions(+), 6 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index f500ca4..2ab2c62 100644
+index f500ca4a..2ab2c62a 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -374,7 +374,7 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
@@ -24,7 +24,7 @@ index f500ca4..2ab2c62 100644
  			lk->hops = hops;
  			size_t pbytes = (size_t)hops * lk->hash_size;
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index db6e632..4993ad1 100644
+index db6e6325..4993ad14 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -127,8 +127,8 @@ class BridgeMesh : public Dispatcher {
@@ -50,7 +50,7 @@ index db6e632..4993ad1 100644
  	};
  	static constexpr size_t PACK_CAP = 8;
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index b41881e..23dab2a 100644
+index b41881e6..23dab2af 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -3902,7 +3902,7 @@ static bool take_ack(const uint8_t *dg, size_t dl, bool direct_empty, uint16_t k

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 24 Nov 2026 14:17:53 +0100
-Subject: [PATCH 44/67] tracker: console track takes effect (seq 0, not the
+Subject: [PATCH 044/102] tracker: console track takes effect (seq 0, not the
  last mesh command's seq)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 44/67] tracker: console track takes effect (seq 0, not the
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index f357f24..1a3096c 100644
+index f357f248..1a3096c5 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -6691,7 +6691,7 @@ static void cli_exec(char *l)

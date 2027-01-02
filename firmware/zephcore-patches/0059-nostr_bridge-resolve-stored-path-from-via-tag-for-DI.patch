@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 3 Dec 2026 18:20:41 +0100
-Subject: [PATCH 59/67] nostr_bridge: resolve stored path from via tag for
+Subject: [PATCH 059/102] nostr_bridge: resolve stored path from via tag for
  DIRECT j=11 routed ACKs
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 59/67] nostr_bridge: resolve stored path from via tag for
  2 files changed, 25 insertions(+), 12 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 71e25d4..ae33472 100644
+index 71e25d4e..ae334724 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -369,8 +369,19 @@ void BridgeMesh::executeMailboxEntry(MailboxEntry &e, PathLock &lk)
@@ -101,7 +101,7 @@ index 71e25d4..ae33472 100644
  		}
  	}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 52b30ca..dc54511 100644
+index 52b30ca0..dc545118 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -137,6 +137,7 @@ class BridgeMesh : public Dispatcher {

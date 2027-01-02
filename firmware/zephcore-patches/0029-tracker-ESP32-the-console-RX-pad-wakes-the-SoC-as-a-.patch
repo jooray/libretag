@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 17 Nov 2026 20:18:24 +0100
-Subject: [PATCH 29/67] tracker (ESP32): the console RX pad wakes the SoC as a
- GPIO level wake (the UART wake source did not wake the S3 here)
+Subject: [PATCH 029/102] tracker (ESP32): the console RX pad wakes the SoC as
+ a GPIO level wake (the UART wake source did not wake the S3 here)
 
 ---
  zephcore/src/lt_pm_uart_esp32.c | 48 +++++++++++++++++++++------------
  1 file changed, 31 insertions(+), 17 deletions(-)
 
 diff --git a/zephcore/src/lt_pm_uart_esp32.c b/zephcore/src/lt_pm_uart_esp32.c
-index e8c8d37..a529c7e 100644
+index e8c8d377..a529c7ec 100644
 --- a/zephcore/src/lt_pm_uart_esp32.c
 +++ b/zephcore/src/lt_pm_uart_esp32.c
 @@ -1,13 +1,19 @@

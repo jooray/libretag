@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 12:44:27 +0100
-Subject: [PATCH 13/67] tracker: low-battery DM as dm4x.full (165 B, any bridge
- can publish it), text 'batt N%'
+Subject: [PATCH 013/102] tracker: low-battery DM as dm4x.full (165 B, any
+ bridge can publish it), text 'batt N%'
 
 ---
  zephcore/src/main_tracker.cpp | 7 ++++---
  1 file changed, 4 insertions(+), 3 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 25d98fd..1773172 100644
+index 25d98fd6..17731725 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -1064,8 +1064,9 @@ static bool txq_add_dm(const char *text)

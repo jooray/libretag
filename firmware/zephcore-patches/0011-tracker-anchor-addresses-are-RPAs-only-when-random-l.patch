@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 12:34:10 +0100
-Subject: [PATCH 11/67] tracker: anchor addresses are RPAs only when random;
+Subject: [PATCH 011/102] tracker: anchor addresses are RPAs only when random;
  low-battery DM as dm4x.ref (NIP-40 expiration); gps shows timers
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 11/67] tracker: anchor addresses are RPAs only when random;
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 5b16e7c..25d98fd 100644
+index 5b16e7c5..25d98fd6 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -1065,7 +1065,7 @@ static bool txq_add_dm(const char *text)

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 09:00:13 +0100
-Subject: [PATCH 04/67] tracker: report history ring (sealed report +
+Subject: [PATCH 004/102] tracker: report history ring (sealed report +
  diagnostics without position), log and history commands
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 04/67] tracker: report history ring (sealed report +
  1 file changed, 152 insertions(+)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 940d18b..22c1506 100644
+index 940d18b4..22c1506e 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -329,6 +329,91 @@ static bool save_cfg(void)

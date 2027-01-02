@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile functions of the tracker firmware on the host and run tracker_sim.cpp, lr11xx_sim.c and lr20xx_sim.c against them.
+"""Compile functions of the tracker firmware on the host and run tracker_sim.cpp and radio_off_sim.c against them.
 
 ZephCore's main_tracker.cpp is one large Zephyr program. This script cuts single definitions out of the
 real source (a line `//@ <file>: <start of the definition's first line>` in a simulation is replaced by
@@ -28,7 +28,8 @@ def definition(lines, name, start):
         for j in range(i, len(lines)):
             if lines[j].startswith("}") or (j == i and line.rstrip().endswith("}")):
                 return f'#line {i + 1} "{name}"\n' + "\n".join(lines[i:j + 1]) + "\n"
-    sys.exit(f"tracker_sim: no definition starts with '{start}' in {name}")
+    sys.exit(f"tracker_sim: no definition starts with '{start}' in {name}"
+             " (a fresh checkout needs one firmware build first: it patches the Zephyr tree)")
 
 
 def main():
@@ -39,7 +40,7 @@ def main():
         print(f"tracker_sim: skipped, no {src}/main_tracker.cpp")
         return 0
     # all of them, also after a failure
-    return max([simulate(src, sim) for sim in ("tracker_sim.cpp", "lr11xx_sim.c", "lr20xx_sim.c")])
+    return max([simulate(src, sim) for sim in ("tracker_sim.cpp", "radio_off_sim.c")])
 
 
 def simulate(src, sim):

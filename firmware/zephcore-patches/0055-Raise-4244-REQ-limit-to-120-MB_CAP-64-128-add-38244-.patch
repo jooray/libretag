@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 2 Dec 2026 23:17:02 +0100
-Subject: [PATCH 55/67] Raise 4244 REQ limit to 120, MB_CAP 64/128, add 38244
+Subject: [PATCH 055/102] Raise 4244 REQ limit to 120, MB_CAP 64/128, add 38244
  expiration
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 55/67] Raise 4244 REQ limit to 120, MB_CAP 64/128, add 38244
  3 files changed, 7 insertions(+), 7 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 72d9fd6..9643a94 100644
+index 72d9fd6e..9643a94e 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -742,8 +742,8 @@ void BridgeMesh::publishAnnouncement(bool radio_up)
@@ -26,7 +26,7 @@ index 72d9fd6..9643a94 100644
  	char json[NOSTR_MAX_EVENT_JSON];
  	size_t jlen = lt_bridge_sign_event_json(_cfg->nsec, now, LT_KIND_LT2_ANNOUNCE,
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index d59dd7c..00d8c8d 100644
+index d59dd7c5..00d8c8d2 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -93,9 +93,9 @@ class BridgeMesh : public Dispatcher {
@@ -42,7 +42,7 @@ index d59dd7c..00d8c8d 100644
  	MailboxEntry _mb[MB_CAP];
  
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index e5f45a8..995286e 100644
+index e5f45a8f..995286e6 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -143,9 +143,9 @@ static void send_subscriptions(struct relay_conn *c)

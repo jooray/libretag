@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 19 Dec 2026 03:27:57 +0100
-Subject: [PATCH] LibreTag bridge: command claim round with proof, runner-up
- takeover, "command sent" note on air (F12)
+Subject: [PATCH 091/102] LibreTag bridge: command claim round with proof,
+ runner-up takeover, "command sent" note on air (F12)
 
 An untimed command entry is claimed (kind 24244 with ["proof", SHA-256(P || key)] over the report heard here),
 decided after 1.5 s among the rival claims that count (announced or named in p, proof checked on arrival
@@ -18,7 +18,7 @@ lt_bridge_cmd_round_step.
  2 files changed, 509 insertions(+), 57 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 048bd30..038bc4c 100644
+index 048bd309..038bc4ce 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -81,6 +81,9 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -666,7 +666,7 @@ index 048bd30..038bc4c 100644
  	}
  
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index b742b30..5640f38 100644
+index b742b30e..5640f386 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -86,8 +86,9 @@ class BridgeMesh : public Dispatcher {

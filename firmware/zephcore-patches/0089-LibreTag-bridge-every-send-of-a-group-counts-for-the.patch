@@ -1,9 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 19 Dec 2026 02:17:04 +0100
-Subject: [PATCH] LibreTag bridge: every send of a group counts for the answer
- wait, restart wait, done claims without an own send, done groups kept until
- their entries expire (F10, F11, B24)
+Subject: [PATCH 089/102] LibreTag bridge: every send of a group counts for the
+ answer wait, restart wait, done claims without an own send, done groups kept
+ until their entries expire (F10, F11, B24)
 
 ---
  zephcore/app/BridgeMesh.cpp | 98 +++++++++++++++++--------------------
@@ -11,7 +11,7 @@ Subject: [PATCH] LibreTag bridge: every send of a group counts for the answer
  2 files changed, 49 insertions(+), 66 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 1f9f756..048bd30 100644
+index 1f9f7565..048bd309 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -67,7 +67,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -178,7 +178,7 @@ index 1f9f756..048bd30 100644
  		}
  	}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index b047285..b742b30 100644
+index b047285a..b742b30e 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -170,32 +170,25 @@ class BridgeMesh : public Dispatcher {

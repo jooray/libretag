@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 20:44:43 +0100
-Subject: [PATCH 14/67] tracker 0.7: checks (keyed wake-ups t_k from C_e(n),
+Subject: [PATCH 014/102] tracker 0.7: checks (keyed wake-ups t_k from C_e(n),
  receiver window alongside GPS and BLE, commands at check k, report n+1 right
  after), parked quiet (STILL), CHECKS flag, SET_IDLE check_s, console
  check/still/heartbeat, quiet shows the next check, state v7 migration; still
@@ -12,7 +12,7 @@ Subject: [PATCH 14/67] tracker 0.7: checks (keyed wake-ups t_k from C_e(n),
  1 file changed, 323 insertions(+), 48 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 1773172..5f877a1 100644
+index 17731725..5f877a17 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -107,9 +107,10 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)

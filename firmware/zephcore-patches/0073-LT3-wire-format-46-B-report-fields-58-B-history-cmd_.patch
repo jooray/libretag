@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 8 Dec 2026 08:08:43 +0100
-Subject: [PATCH] LT3 wire format: 46 B report fields, 58 B history, cmd_fp,
- BLE console 0x35/0x36, bridge 61/45/141 and ["v","3"]
+Subject: [PATCH 073/102] LT3 wire format: 46 B report fields, 58 B history,
+ cmd_fp, BLE console 0x35/0x36, bridge 61/45/141 and ["v","3"]
 
 Tracker: fills the LT3 report bytes (anchor_delta, sched_cfg, SCHED_MISMATCH, MUST_FLOOD,
 link, PREV_ACTIVE, cmd_seq + cmd_fp, hold_left_q, check_s, boot_info in byte 41, radio budget,
@@ -18,7 +18,7 @@ for reports; mailbox entries and announcements need ["v","3"]; kind 38244 carrie
  2 files changed, 171 insertions(+), 103 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 6cf8659..563fe5c 100644
+index 6cf86599..563fe5c9 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -291,8 +291,8 @@ void BridgeMesh::handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inne
@@ -219,7 +219,7 @@ index 6cf8659..563fe5c 100644
  		if (_cfg->regions[i][0] && o + 32 < sizeof(tags)) {
  			o += (size_t)snprintf(tags + o, sizeof(tags) - o,
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index a9dadae..00713a6 100644
+index a9dadae0..00713a6c 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -339,7 +339,8 @@ struct persisted {

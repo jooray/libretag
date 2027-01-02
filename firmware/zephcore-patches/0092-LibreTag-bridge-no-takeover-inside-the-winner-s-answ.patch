@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 19 Dec 2026 05:25:46 +0100
-Subject: [PATCH] LibreTag bridge: no takeover inside the winner's answer wait;
- "command sent" notes kept per entry, also before the entry
+Subject: [PATCH 092/102] LibreTag bridge: no takeover inside the winner's
+ answer wait; "command sent" notes kept per entry, also before the entry
 
 - The runner-up of a command claim round decides only LT_CMD_TAKEOVER_MS after the answer wait when it knows a
   send of the entry's group for another report (lt_bridge_cmd_round_step answer_wait_ms, LT_CMD_STEP_WAIT).
@@ -14,7 +14,7 @@ Subject: [PATCH] LibreTag bridge: no takeover inside the winner's answer wait;
  2 files changed, 44 insertions(+), 15 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 038bc4c..fe2f075 100644
+index 038bc4ce..fe2f075b 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -81,6 +81,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -120,7 +120,7 @@ index 038bc4c..fe2f075 100644
  	if (!e.is_ack && e.payload_len == LT_CMD_P_LEN) askDeletions(*slot);
  	else slot->del_state = DEL_CHECKED;
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 5640f38..93f2df5 100644
+index 5640f386..93f2df5a 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -247,6 +247,8 @@ class BridgeMesh : public Dispatcher {

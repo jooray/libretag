@@ -8,7 +8,7 @@ plugins {
 // LibreTag app (../../android, opt-out "Act as a bridge") both run it in their own process.
 android {
     namespace = "app.nostrmesh.core"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26

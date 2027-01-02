@@ -1,8 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 24 Dec 2026 01:02:32 +0100
-Subject: [PATCH] LibreTag bridge: deletions are asked again until the relays
- answered, hints only delay a command, no old command after its replacement
+Subject: [PATCH 098/102] LibreTag bridge: deletions are asked again until the
+ relays answered, hints only delay a command, no old command after its
+ replacement
 
 A relay that refuses queries no longer blocks commands. A "command sent" note of a key that is only announced delays
 the send and does not end it. A replaced command is dropped just before the radio. Reconnects back off, the publish
@@ -14,7 +15,7 @@ delay has its own queue, an interrupted backlog is read again, and open floods a
  3 files changed, 296 insertions(+), 100 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index fe2f075..1610afb 100644
+index fe2f075b..1610afb9 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -86,6 +86,10 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -554,7 +555,7 @@ index fe2f075..1610afb 100644
  				}
  				if (e.via_count > 0) {
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 93f2df5..91c2baa 100644
+index 93f2df5a..91c2baa4 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -96,6 +96,8 @@ class BridgeMesh : public Dispatcher {
@@ -647,7 +648,7 @@ index 93f2df5..91c2baa 100644
  	size_t cmdPlace(const CmdTx &q, const MailboxEntry &e) const;
  	void cmdSettle(CmdTx &q, MailboxEntry *e, bool answered);
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 664fc13..a42d460 100644
+index 664fc138..a42d4606 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -5,6 +5,7 @@

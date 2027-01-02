@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 18 Dec 2026 20:20:21 +0100
-Subject: [PATCH] LibreTag bridge: mailbox lock by lead time, several keys per
- report, variants never refuse the genuine packet
+Subject: [PATCH 085/102] LibreTag bridge: mailbox lock by lead time, several
+ keys per report, variants never refuse the genuine packet
 
 The lock rule of PROTOCOL.md 4.2, as lt2svc.py and Bridge.kt apply it, now
 decided in lt_bridge_core.c (lt_bridge_lock_report, host-tested):
@@ -23,7 +23,7 @@ decided in lt_bridge_core.c (lt_bridge_lock_report, host-tested):
  2 files changed, 111 insertions(+), 90 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index d53c9a4..ee478ad 100644
+index d53c9a49..ee478ad9 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -21,6 +21,19 @@ LOG_MODULE_REGISTER(zephcore_bridge_mesh, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
@@ -344,7 +344,7 @@ index d53c9a4..ee478ad 100644
  							if (memcmp(_locks[j].x, e.vias[v], 4) == 0) {
  								uint32_t last_use = _locks[j].used_ts > _locks[j].heard_ts
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index ab8d0c1..fc1089e 100644
+index ab8d0c1b..fc1089ec 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -74,6 +74,8 @@ class BridgeMesh : public Dispatcher {

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 5 Dec 2026 03:16:32 +0100
-Subject: [PATCH 63/67] nostr_bridge: notice a relay that went quiet or dropped
- the subscription
+Subject: [PATCH 063/102] nostr_bridge: notice a relay that went quiet or
+ dropped the subscription
 
 Before this the bridge sent pings but never checked that anything came
 back, and ignored CLOSED. A relay connection that stopped delivering
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
  1 file changed, 47 insertions(+), 1 deletion(-)
 
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index a867e9b..5bb9e6c 100644
+index a867e9bf..5bb9e6cd 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -26,6 +26,15 @@ LOG_MODULE_REGISTER(zephcore_nostr_pool, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);

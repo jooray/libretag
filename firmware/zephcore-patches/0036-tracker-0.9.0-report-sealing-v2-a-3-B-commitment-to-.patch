@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 18 Nov 2026 16:07:51 +0100
-Subject: [PATCH 36/67] tracker 0.9.0: report sealing v2 (a 3 B commitment to
+Subject: [PATCH 036/102] tracker 0.9.0: report sealing v2 (a 3 B commitment to
  the mailbox key pk_n in every report, one public key per sealed copy;
  selftest pk_us; CONFIG_LIBRETAG_NOSTR required)
 
@@ -11,7 +11,7 @@ Subject: [PATCH 36/67] tracker 0.9.0: report sealing v2 (a 3 B commitment to
  2 files changed, 46 insertions(+), 5 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index fd3f0bc..140a778 100644
+index fd3f0bc3..140a7784 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -21,7 +21,7 @@ index fd3f0bc..140a778 100644
 +#define LT_FW_VERSION "0.9.0"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index ae27925..5cda371 100644
+index ae279259..5cda3712 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -1541,14 +1541,46 @@ static void add_low_battery_dm(uint8_t pct)

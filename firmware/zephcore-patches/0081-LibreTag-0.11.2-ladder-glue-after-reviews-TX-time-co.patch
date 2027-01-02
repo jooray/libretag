@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 10 Dec 2026 02:06:32 +0100
-Subject: [PATCH] LibreTag 0.11.2: ladder glue after reviews (TX-time commit,
- attribution, ACK rank, listen tail, boot allowance), GNSS early abort
+Subject: [PATCH 081/102] LibreTag 0.11.2: ladder glue after reviews (TX-time
+ commit, attribution, ACK rank, listen tail, boot allowance), GNSS early abort
  IDLE-only, same-radio neighbour level; bridge: ACK claims [a,1], election,
  budget reservation, takeover, TX-done hook, P3.3 on copy 11, LRU known
  bridges, watchdog, periodic SNTP
@@ -25,10 +25,10 @@ Subject: [PATCH] LibreTag 0.11.2: ladder glue after reviews (TX-time commit,
  14 files changed, 1075 insertions(+), 212 deletions(-)
 
 diff --git a/zephcore/Kconfig b/zephcore/Kconfig
-index 0350895..d0404d6 100644
+index f379f8c7..67803f40 100644
 --- a/zephcore/Kconfig
 +++ b/zephcore/Kconfig
-@@ -232,6 +232,31 @@ config LIBRETAG_FIX_TIMEOUT_SEC
+@@ -257,6 +257,31 @@ config LIBRETAG_FIX_TIMEOUT_SEC
  	int "How long to wait for a GNSS fix before reporting without one"
  	default 90
  
@@ -61,10 +61,10 @@ index 0350895..d0404d6 100644
  	int "Battery percentage that sets the LOW_BATT flag"
  	default 25
 diff --git a/zephcore/adapters/gps/ZephyrGPSManager.cpp b/zephcore/adapters/gps/ZephyrGPSManager.cpp
-index 3ef8776..f0ca3ba 100644
+index 53dd0166..3c4b3dee 100644
 --- a/zephcore/adapters/gps/ZephyrGPSManager.cpp
 +++ b/zephcore/adapters/gps/ZephyrGPSManager.cpp
-@@ -471,6 +471,43 @@ void gps_sat_tally(uint8_t out[5])
+@@ -539,6 +539,43 @@ void gps_sat_tally(uint8_t out[5])
  }
  #endif /* CONFIG_ZEPHCORE_GPS_SAT_DIAG */
  
@@ -108,7 +108,7 @@ index 3ef8776..f0ca3ba 100644
  /* Find and initialize GNSS device */
  const struct device *gnss_dev = NULL;
  
-@@ -1119,6 +1156,37 @@ void gps_stop_acquiring(void)
+@@ -1425,6 +1462,37 @@ void gps_stop_acquiring(void)
  #endif
  }
  
@@ -147,10 +147,10 @@ index 3ef8776..f0ca3ba 100644
  {
  	memset(info, 0, sizeof(*info));
 diff --git a/zephcore/adapters/gps/ZephyrGPSManager.h b/zephcore/adapters/gps/ZephyrGPSManager.h
-index 3d8f5e2..02e0bee 100644
+index 05485817..ea12baf6 100644
 --- a/zephcore/adapters/gps/ZephyrGPSManager.h
 +++ b/zephcore/adapters/gps/ZephyrGPSManager.h
-@@ -122,6 +122,14 @@ void gps_stop_acquiring(void);
+@@ -147,6 +147,14 @@ void gps_stop_acquiring(void);
  /* GPS state info for UI display */
  void gps_get_state_info(struct gps_state_info *info);
  
@@ -166,7 +166,7 @@ index 3d8f5e2..02e0bee 100644
   * Safe to call from any context — only touches GPIO, no BLE or SPI.
   * Must be called before sys_poweroff() to prevent GPS module drawing
 diff --git a/zephcore/adapters/gps/gps_module_cfg.cpp b/zephcore/adapters/gps/gps_module_cfg.cpp
-index e1e6e44..06d64c7 100644
+index e1e6e44d..06d64c77 100644
 --- a/zephcore/adapters/gps/gps_module_cfg.cpp
 +++ b/zephcore/adapters/gps/gps_module_cfg.cpp
 @@ -119,9 +119,9 @@ static const char pmtk_aic[] = "$PMTK286,1*23\r\n";
@@ -205,7 +205,7 @@ index e1e6e44..06d64c7 100644
  #endif
  	gps_send_ubx(ubx_cfg_nmea_410, sizeof(ubx_cfg_nmea_410));
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 2ab2c62..dd6b9e0 100644
+index 2ab2c62a..dd6b9e0a 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -54,7 +54,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -1138,7 +1138,7 @@ index 2ab2c62..dd6b9e0 100644
  								matched = true;
  								break;
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 4993ad1..2686ba4 100644
+index 4993ad14..2686ba4b 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -78,27 +78,32 @@ class BridgeMesh : public Dispatcher {
@@ -1324,7 +1324,7 @@ index 4993ad1..2686ba4 100644
  
  public:
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index d3aa920..43f4313 100644
+index d3aa9203..43f4313e 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -422,6 +422,13 @@ static void sync_config_urls(uint8_t *active_n)
@@ -1371,7 +1371,7 @@ index d3aa920..43f4313 100644
  		}
  		if (!was_synced && now_unix_s() > 0) {
 diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
-index b0112e9..5eecae0 100644
+index b0112e9f..5eecae0f 100644
 --- a/zephcore/app/NostrPool.h
 +++ b/zephcore/app/NostrPool.h
 @@ -49,6 +49,9 @@ void nostr_pool_start(const struct BridgeConfig *cfg, struct k_event *ev_obj, ui
@@ -1385,7 +1385,7 @@ index b0112e9..5eecae0 100644
  bool nostr_pool_publish(const char *json, size_t len);
  
 diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
-index ce9292f..75a35c0 100644
+index ce9292fd..75a35c0e 100644
 --- a/zephcore/app/main_bridge.cpp
 +++ b/zephcore/app/main_bridge.cpp
 @@ -11,6 +11,7 @@
@@ -1431,7 +1431,7 @@ index ce9292f..75a35c0 100644
  			bridge_mesh.loop();
  		}
 diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
-index fc23a3b..335d37e 100644
+index fc23a3b9..335d37e4 100644
 --- a/zephcore/boards/common/nostr_bridge.conf
 +++ b/zephcore/boards/common/nostr_bridge.conf
 @@ -78,3 +78,4 @@ CONFIG_HEAP_MEM_POOL_SIZE=65536
@@ -1440,10 +1440,10 @@ index fc23a3b..335d37e 100644
  CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT=n
 +CONFIG_WATCHDOG=y
 diff --git a/zephcore/include/mesh/Dispatcher.h b/zephcore/include/mesh/Dispatcher.h
-index 0bc6947..c65f82b 100644
+index 6b534a37..b6f5d0bb 100644
 --- a/zephcore/include/mesh/Dispatcher.h
 +++ b/zephcore/include/mesh/Dispatcher.h
-@@ -220,6 +220,9 @@ protected:
+@@ -270,6 +270,9 @@ protected:
    virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
    virtual void logTx(Packet* packet, int len) { }
    virtual void logTxFail(Packet* packet, int len) { }
@@ -1454,18 +1454,18 @@ index 0bc6947..c65f82b 100644
  
    virtual uint32_t getCADFailRetryDelay() const;
 diff --git a/zephcore/src/Dispatcher.cpp b/zephcore/src/Dispatcher.cpp
-index 3dc0801..1de3fe4 100644
+index 68ace627..66b83753 100644
 --- a/zephcore/src/Dispatcher.cpp
 +++ b/zephcore/src/Dispatcher.cpp
-@@ -156,6 +156,7 @@ void Dispatcher::loop() {
+@@ -184,6 +184,7 @@ void Dispatcher::loop() {
  
        _radio->onSendFinished();
        logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
 +      onTxAbandoned(outbound);
  
-       releasePacket(outbound);  // return to pool
-       outbound = NULL;
-@@ -441,6 +442,7 @@ void Dispatcher::checkSend() {
+       // ZEPHCORE: the radio did not send it: back to the queue, once, with a
+       // fresh channel check (upstream drops it). LLD 03 §38.
+@@ -673,6 +674,7 @@ void Dispatcher::checkSend() {
  
      if (len + outbound->payload_len > MAX_TRANS_UNIT) {
        MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): FATAL: Invalid packet queued... too long, len=%d", getLogDateTime(), len + outbound->payload_len);
@@ -1474,7 +1474,7 @@ index 3dc0801..1de3fe4 100644
        outbound = NULL;
      } else {
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index d32e1e1..cc76966 100644
+index d32e1e1a..cc769663 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -1484,7 +1484,7 @@ index d32e1e1..cc76966 100644
 +#define LT_FW_VERSION "0.11.2"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 23dab2a..e743431 100644
+index 23dab2af..e743431f 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -366,6 +366,7 @@ BUILD_ASSERT(offsetof(struct persisted, prev_preset) == offsetof(struct persiste

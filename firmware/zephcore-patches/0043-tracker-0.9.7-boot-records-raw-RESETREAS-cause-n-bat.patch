@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 24 Nov 2026 11:03:59 +0100
-Subject: [PATCH 43/67] tracker 0.9.7: boot records (raw RESETREAS, cause, n,
+Subject: [PATCH 043/102] tracker 0.9.7: boot records (raw RESETREAS, cause, n,
  battery, the previous run's breadcrumb from noinit RAM: phase, activity,
  uptime, n, flags; the recorded fatal error with PC, LR, thread), an event log
  (quiet, mode, network, still/moving, transmit floor, flood cap, clock,
@@ -24,10 +24,10 @@ Subject: [PATCH 43/67] tracker 0.9.7: boot records (raw RESETREAS, cause, n,
  create mode 100644 zephcore/src/lt_diag.h
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 4453664..3966ffa 100644
+index 6787f3bf..12f79661 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
-@@ -638,6 +638,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -703,6 +703,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
    target_sources(app PRIVATE
      src/main_tracker.cpp
      src/lt_platform_zephyr.c
@@ -36,7 +36,7 @@ index 4453664..3966ffa 100644
      ${LIBRETAG_CORE_DIR}/lt_region.c
      ${LIBRETAG_CORE_DIR}/lt_country_grid.c
 diff --git a/zephcore/boards/common/tracker.conf b/zephcore/boards/common/tracker.conf
-index 38bc0a9..c358681 100644
+index 38bc0a97..c358681d 100644
 --- a/zephcore/boards/common/tracker.conf
 +++ b/zephcore/boards/common/tracker.conf
 @@ -35,3 +35,6 @@ CONFIG_SHELL=n
@@ -47,7 +47,7 @@ index 38bc0a9..c358681 100644
 +# 0.9.7: a fatal error records the thread it happened in (helpers/fatal_reboot.c, `boots`)
 +CONFIG_THREAD_NAME=y
 diff --git a/zephcore/helpers/boot_info.c b/zephcore/helpers/boot_info.c
-index 0f92204..04b7bcc 100644
+index 0f922040..04b7bccf 100644
 --- a/zephcore/helpers/boot_info.c
 +++ b/zephcore/helpers/boot_info.c
 @@ -15,11 +15,15 @@
@@ -93,7 +93,7 @@ index 0f92204..04b7bcc 100644
  {
  	if (!s_reset_cause_valid) {
 diff --git a/zephcore/helpers/boot_info.h b/zephcore/helpers/boot_info.h
-index 5b38b2d..bc7134a 100644
+index e77d4e14..3f58f84d 100644
 --- a/zephcore/helpers/boot_info.h
 +++ b/zephcore/helpers/boot_info.h
 @@ -23,6 +23,12 @@ extern "C" {
@@ -111,7 +111,7 @@ index 5b38b2d..bc7134a 100644
   * " PIN(reset button) SOFTWARE". Returns characters written, excluding the
 diff --git a/zephcore/src/lt_diag.c b/zephcore/src/lt_diag.c
 new file mode 100644
-index 0000000..c9670d3
+index 00000000..c9670d3a
 --- /dev/null
 +++ b/zephcore/src/lt_diag.c
 @@ -0,0 +1,212 @@
@@ -329,7 +329,7 @@ index 0000000..c9670d3
 +}
 diff --git a/zephcore/src/lt_diag.h b/zephcore/src/lt_diag.h
 new file mode 100644
-index 0000000..0ad481d
+index 00000000..0ad481d9
 --- /dev/null
 +++ b/zephcore/src/lt_diag.h
 @@ -0,0 +1,113 @@
@@ -447,7 +447,7 @@ index 0000000..0ad481d
 +}
 +#endif
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index ecfc574..7c83aca 100644
+index ecfc5743..7c83aca4 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -457,7 +457,7 @@ index ecfc574..7c83aca 100644
 +#define LT_FW_VERSION "0.9.7"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 9bf78bc..f357f24 100644
+index 9bf78bc1..f357f248 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -87,6 +87,7 @@ extern "C" {

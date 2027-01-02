@@ -1,13 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 17 Nov 2026 19:15:11 +0100
-Subject: [PATCH 28/67] tracker: ESP32-S3 without GPS: Wi-Fi scan (lt_wifi_scan
- via NET_REQUEST_WIFI_SCAN, random STA MAC, radio stopped after), Wi-Fi zones
- (wzone snap/list/show/del/clear/test/thr, hashed fingerprints in
- /lfs/libretag/wzones), zone and parked by Wi-Fi in the wake decision, second
- full BSSID in reports without a fix time, wifiscan/wifi passive|active, light
- sleep for the tracker role on boards that declare it, console UART wakes the
- SoC, sleep on|off, ESP32 energy figures
+Subject: [PATCH 028/102] tracker: ESP32-S3 without GPS: Wi-Fi scan
+ (lt_wifi_scan via NET_REQUEST_WIFI_SCAN, random STA MAC, radio stopped
+ after), Wi-Fi zones (wzone snap/list/show/del/clear/test/thr, hashed
+ fingerprints in /lfs/libretag/wzones), zone and parked by Wi-Fi in the wake
+ decision, second full BSSID in reports without a fix time, wifiscan/wifi
+ passive|active, light sleep for the tracker role on boards that declare it,
+ console UART wakes the SoC, sleep on|off, ESP32 energy figures
 
 ---
  zephcore/CMakeLists.txt                  |  17 +
@@ -25,10 +25,10 @@ Subject: [PATCH 28/67] tracker: ESP32-S3 without GPS: Wi-Fi scan (lt_wifi_scan
  create mode 100644 zephcore/src/lt_wifi_esp32.h
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 1b34761..4453664 100644
+index b432ad01..6787f3bf 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
-@@ -230,6 +230,17 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
+@@ -239,6 +239,17 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
          message(STATUS "  BLE OTA: auto-enabled (companion, MCUboot)")
      endif()
  
@@ -46,7 +46,7 @@ index 1b34761..4453664 100644
      # WiFi companion (app over TCP beside BLE and USB) on boards whose
      # zephcore.yml declares `capabilities: wifi: true`: the ones with the RAM
      # for WiFi and BLE together. Companion only; the servers' WiFi is the
-@@ -642,6 +653,12 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -707,6 +718,12 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
    if(NOT CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT AND (CONFIG_USB_CDC_ACM OR CONFIG_USBD_CDC_ACM_CLASS))
      target_sources(app PRIVATE adapters/usb/ZephyrUSBCDC.cpp)
    endif()
@@ -61,7 +61,7 @@ index 1b34761..4453664 100644
        set(LIBSECP256K1_DIR ${LIBRETAG_CORE_DIR}/../third_party/secp256k1)
 diff --git a/zephcore/boards/common/tracker_wifi.conf b/zephcore/boards/common/tracker_wifi.conf
 new file mode 100644
-index 0000000..07d5ccd
+index 00000000..07d5ccdf
 --- /dev/null
 +++ b/zephcore/boards/common/tracker_wifi.conf
 @@ -0,0 +1,30 @@
@@ -97,7 +97,7 @@ index 0000000..07d5ccd
 +CONFIG_NET_BUF_TX_COUNT=8
 diff --git a/zephcore/src/lt_pm_uart_esp32.c b/zephcore/src/lt_pm_uart_esp32.c
 new file mode 100644
-index 0000000..e8c8d37
+index 00000000..e8c8d377
 --- /dev/null
 +++ b/zephcore/src/lt_pm_uart_esp32.c
 @@ -0,0 +1,91 @@
@@ -194,7 +194,7 @@ index 0000000..e8c8d37
 +SYS_INIT(lt_pm_uart_init, APPLICATION, 91);
 diff --git a/zephcore/src/lt_pm_uart_esp32.h b/zephcore/src/lt_pm_uart_esp32.h
 new file mode 100644
-index 0000000..64609a3
+index 00000000..64609a34
 --- /dev/null
 +++ b/zephcore/src/lt_pm_uart_esp32.h
 @@ -0,0 +1,17 @@
@@ -217,7 +217,7 @@ index 0000000..64609a3
 +#endif
 diff --git a/zephcore/src/lt_wifi_esp32.c b/zephcore/src/lt_wifi_esp32.c
 new file mode 100644
-index 0000000..e38bde9
+index 00000000..e38bde94
 --- /dev/null
 +++ b/zephcore/src/lt_wifi_esp32.c
 @@ -0,0 +1,180 @@
@@ -403,7 +403,7 @@ index 0000000..e38bde9
 +}
 diff --git a/zephcore/src/lt_wifi_esp32.h b/zephcore/src/lt_wifi_esp32.h
 new file mode 100644
-index 0000000..ba0ec7f
+index 00000000..ba0ec7fa
 --- /dev/null
 +++ b/zephcore/src/lt_wifi_esp32.h
 @@ -0,0 +1,31 @@
@@ -439,7 +439,7 @@ index 0000000..ba0ec7f
 +}
 +#endif
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 24666eb..fbffd0f 100644
+index 24666eb8..fbffd0f8 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -86,6 +86,13 @@ extern "C" {

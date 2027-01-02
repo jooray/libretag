@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 17 Nov 2026 21:21:42 +0100
-Subject: [PATCH 32/67] tracker (Wi-Fi): status shows the last report's Wi-Fi
+Subject: [PATCH 032/102] tracker (Wi-Fi): status shows the last report's Wi-Fi
  fields and leaves out the repeater entry when a second tail took its slot
  (lt_core: two tails, PROTOCOL.md 2.2)
 
@@ -10,7 +10,7 @@ Subject: [PATCH 32/67] tracker (Wi-Fi): status shows the last report's Wi-Fi
  1 file changed, 7 insertions(+), 1 deletion(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index c8f5ae3..90cfd98 100644
+index c8f5ae35..90cfd987 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -3875,11 +3875,17 @@ static void print_status(void)

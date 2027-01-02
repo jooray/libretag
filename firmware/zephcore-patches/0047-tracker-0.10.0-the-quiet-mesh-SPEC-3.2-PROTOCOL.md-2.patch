@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 26 Nov 2026 16:35:04 +0100
-Subject: [PATCH 47/67] tracker 0.10.0: the quiet mesh (SPEC 3.2, PROTOCOL.md
+Subject: [PATCH 047/102] tracker 0.10.0: the quiet mesh (SPEC 3.2, PROTOCOL.md
  2.6, 2.7, 3.3 to 3.5)
 
 Copies 9 (zero-hop), 11 (along the stored path), 0 and 10 (floods at the scope level, one wider)
@@ -27,10 +27,10 @@ report every 3, still 2 24.
  3 files changed, 1900 insertions(+), 391 deletions(-)
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 72efbb1..4fc39d6 100644
+index 878576ed..1d964671 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
-@@ -641,6 +641,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -706,6 +706,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
      src/lt_diag.c
      src/lt_fieldlog.c
      ${LIBRETAG_CORE_DIR}/lt_core.c
@@ -39,7 +39,7 @@ index 72efbb1..4fc39d6 100644
      ${LIBRETAG_CORE_DIR}/lt_country_grid.c
      app/RepeaterDataStore.cpp
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 6f10ada..67d4bd6 100644
+index 6f10adac..67d4bd67 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -49,7 +49,7 @@ index 6f10ada..67d4bd6 100644
 +#define LT_FW_VERSION "0.10.0"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index af76105..c870b9a 100644
+index af761053..c870b9a9 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -130,10 +130,13 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)

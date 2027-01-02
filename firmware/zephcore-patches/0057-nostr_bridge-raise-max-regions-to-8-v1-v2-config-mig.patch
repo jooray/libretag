@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 3 Dec 2026 09:59:25 +0100
-Subject: [PATCH 57/67] nostr_bridge: raise max regions to 8 (v1->v2 config
+Subject: [PATCH 057/102] nostr_bridge: raise max regions to 8 (v1->v2 config
  migration) and fix scoped reply transport codes
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 57/67] nostr_bridge: raise max regions to 8 (v1->v2 config
  4 files changed, 120 insertions(+), 39 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 9643a94..c4fb2d5 100644
+index 9643a94e..c4fb2d51 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -89,18 +89,24 @@ bool BridgeMesh::onairSeenOrAdd(const uint8_t *data, size_t len)
@@ -146,7 +146,7 @@ index 9643a94..c4fb2d5 100644
  		}
  	}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 00d8c8d..2296801 100644
+index 00d8c8d2..2296801d 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -110,7 +110,8 @@ class BridgeMesh : public Dispatcher {
@@ -184,7 +184,7 @@ index 00d8c8d..2296801 100644
  protected:
  	void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
-index 600a6f2..5b7faab 100644
+index 600a6f23..5b7faab5 100644
 --- a/zephcore/app/bridge_config.cpp
 +++ b/zephcore/app/bridge_config.cpp
 @@ -19,6 +19,38 @@ static uint32_t calc_crc(const struct BridgeConfig *cfg)
@@ -291,7 +291,7 @@ index 600a6f2..5b7faab 100644
  
  	char tmp[96], dst[96];
 diff --git a/zephcore/app/bridge_config.h b/zephcore/app/bridge_config.h
-index 281f254..85404aa 100644
+index 281f254b..85404aa5 100644
 --- a/zephcore/app/bridge_config.h
 +++ b/zephcore/app/bridge_config.h
 @@ -12,9 +12,10 @@ extern "C" {

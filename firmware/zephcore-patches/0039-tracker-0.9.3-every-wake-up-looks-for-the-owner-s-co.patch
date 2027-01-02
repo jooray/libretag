@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 19 Nov 2026 08:45:29 +0100
-Subject: [PATCH 39/67] tracker 0.9.3: every wake-up looks for the owner's
+Subject: [PATCH 039/102] tracker 0.9.3: every wake-up looks for the owner's
  command advert: a wake-up with no presence or LOST scan (listen-only between
  reports, a check or report without known devices, TRACK) runs a 1.5 s passive
  scan for it alongside the LoRa window or the GPS search; a match at a
@@ -14,7 +14,7 @@ Subject: [PATCH 39/67] tracker 0.9.3: every wake-up looks for the owner's
  2 files changed, 123 insertions(+), 15 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 20dec55..8bf7756 100644
+index 20dec552..8bf7756c 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -24,7 +24,7 @@ index 20dec55..8bf7756 100644
 +#define LT_FW_VERSION "0.9.3"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index dd3811a..a559bfd 100644
+index dd3811a9..a559bfd6 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -349,6 +349,11 @@ static bool ble_def_active;

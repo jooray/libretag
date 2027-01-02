@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 8 Dec 2026 09:02:12 +0100
-Subject: [PATCH] LT3: drop backward-compatibility code (bridge config v1
- migration, old history ring file, stale version comments)
+Subject: [PATCH 075/102] LT3: drop backward-compatibility code (bridge config
+ v1 migration, old history ring file, stale version comments)
 
 ---
  zephcore/app/BridgeMesh.cpp    |  2 +-
@@ -12,7 +12,7 @@ Subject: [PATCH] LT3: drop backward-compatibility code (bridge config v1
  4 files changed, 10 insertions(+), 83 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 563fe5c..03bde2e 100644
+index 563fe5c9..03bde2ef 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -37,7 +37,7 @@ void bridge_diag(const char *fmt, ...)
@@ -25,7 +25,7 @@ index 563fe5c..03bde2e 100644
  void bridge_diag_dump(void (*println)(const char *))
  {
 diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
-index 5b7faab..f9ccfcd 100644
+index 5b7faab5..f9ccfcd2 100644
 --- a/zephcore/app/bridge_config.cpp
 +++ b/zephcore/app/bridge_config.cpp
 @@ -19,38 +19,6 @@ static uint32_t calc_crc(const struct BridgeConfig *cfg)
@@ -114,7 +114,7 @@ index 5b7faab..f9ccfcd 100644
  	    cfg->crc32 != calc_crc(cfg)) {
  		LOG_WRN("bridge_cfg invalid/corrupt, resetting to defaults");
 diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
-index 3acf9e3..ce9292f 100644
+index 3acf9e31..ce9292fd 100644
 --- a/zephcore/app/main_bridge.cpp
 +++ b/zephcore/app/main_bridge.cpp
 @@ -2,7 +2,7 @@
@@ -136,7 +136,7 @@ index 3acf9e3..ce9292f 100644
  		 (unsigned long)g_br_cnt[3], (unsigned long)g_br_cnt[4], (unsigned long)g_br_cnt[5]);
  	cli_println(line);
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index aa15fab..58d128c 100644
+index aa15fab2..58d128c3 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -820,7 +820,6 @@ static void hist_init(void)

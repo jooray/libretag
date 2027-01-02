@@ -1,17 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 26 Nov 2026 13:20:18 +0100
-Subject: [PATCH 46/67] tracker 0.9.8: field-test log. 48 B records (TX: kind,
- copy, header, path, length, region, est. airtime, battery, floods_24h, fix
- state and age, satellites, payload hash; RX: header, path length and hashes,
- SNR, RSSI, transport code, hash, match own copy / discover answer / advert
- with key; windows: wake-up, listen, check, discover open and close with
- durations and packet counts; GPS start, fix with position, timeout, stop;
- every event-log event, txdrop), buffered in RAM (32) and flushed at the end
- of each wake-up, before a reset and when full; Wio Tracker L1: /ext/fl0|1 on
- the QSPI flash (2 x 8192 records, mounted per flush, deep power-down after),
- elsewhere /lfs/libretag/fl0|1 (2 x 640); console fieldlog [dump [seq]|clear]
- (USB only)
+Subject: [PATCH 046/102] tracker 0.9.8: field-test log. 48 B records (TX:
+ kind, copy, header, path, length, region, est. airtime, battery, floods_24h,
+ fix state and age, satellites, payload hash; RX: header, path length and
+ hashes, SNR, RSSI, transport code, hash, match own copy / discover answer /
+ advert with key; windows: wake-up, listen, check, discover open and close
+ with durations and packet counts; GPS start, fix with position, timeout,
+ stop; every event-log event, txdrop), buffered in RAM (32) and flushed at the
+ end of each wake-up, before a reset and when full; Wio Tracker L1: /ext/fl0|1
+ on the QSPI flash (2 x 8192 records, mounted per flush, deep power-down
+ after), elsewhere /lfs/libretag/fl0|1 (2 x 640); console fieldlog [dump
+ [seq]|clear] (USB only)
 
 ---
  zephcore/CMakeLists.txt       |   1 +
@@ -24,10 +24,10 @@ Subject: [PATCH 46/67] tracker 0.9.8: field-test log. 48 B records (TX: kind,
  create mode 100644 zephcore/src/lt_fieldlog.h
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 3966ffa..72efbb1 100644
+index 12f79661..878576ed 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
-@@ -639,6 +639,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -704,6 +704,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
      src/main_tracker.cpp
      src/lt_platform_zephyr.c
      src/lt_diag.c
@@ -37,7 +37,7 @@ index 3966ffa..72efbb1 100644
      ${LIBRETAG_CORE_DIR}/lt_country_grid.c
 diff --git a/zephcore/src/lt_fieldlog.c b/zephcore/src/lt_fieldlog.c
 new file mode 100644
-index 0000000..97c34d5
+index 00000000..97c34d51
 --- /dev/null
 +++ b/zephcore/src/lt_fieldlog.c
 @@ -0,0 +1,267 @@
@@ -310,7 +310,7 @@ index 0000000..97c34d5
 +}
 diff --git a/zephcore/src/lt_fieldlog.h b/zephcore/src/lt_fieldlog.h
 new file mode 100644
-index 0000000..2cd3e75
+index 00000000..2cd3e75a
 --- /dev/null
 +++ b/zephcore/src/lt_fieldlog.h
 @@ -0,0 +1,57 @@
@@ -372,7 +372,7 @@ index 0000000..2cd3e75
 +}
 +#endif
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 7c83aca..6f10ada 100644
+index 7c83aca4..6f10adac 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -382,7 +382,7 @@ index 7c83aca..6f10ada 100644
 +#define LT_FW_VERSION "0.9.8"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 1a3096c..af76105 100644
+index 1a3096c5..af761053 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -88,6 +88,7 @@ extern "C" {

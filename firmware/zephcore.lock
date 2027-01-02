@@ -2,5 +2,5 @@
 # zephcore/west.yml at this commit, so this one line pins the whole firmware tree.
 # Change it only with `firmware/tools/zephcore.sh update <ref>`.
 url=https://github.com/liquidraver/ZephCore.git
-commit=da3513aa6d088b7b9fbe5e42e35cffdb289d0d50
-date=2026-11-01
+commit=c35dfe13b83ae2c943dded55d729d19f939f210e
+date=2026-12-29

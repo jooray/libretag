@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 4 Dec 2026 10:56:00 +0100
-Subject: [PATCH 60/67] nostr_bridge: compact pk-deduped anchor table, expiry
+Subject: [PATCH 060/102] nostr_bridge: compact pk-deduped anchor table, expiry
  eviction, RX backpressure
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 60/67] nostr_bridge: compact pk-deduped anchor table, expiry
  3 files changed, 177 insertions(+), 61 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index ae33472..6b775a7 100644
+index ae334724..6b775a76 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -29,6 +29,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -293,7 +293,7 @@ index ae33472..6b775a7 100644
  						break;
  					}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index dc54511..58ac803 100644
+index dc545118..58ac8031 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -61,18 +61,25 @@ class BridgeMesh : public Dispatcher {
@@ -342,7 +342,7 @@ index dc54511..58ac803 100644
  
  	/* Key locks & heard report paths */
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 0bc5322..a867e9b 100644
+index 0bc5322c..a867e9bf 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -143,7 +143,7 @@ static void send_subscriptions(struct relay_conn *c)

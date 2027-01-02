@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 17 Nov 2026 22:01:49 +0100
-Subject: [PATCH 30/67] tracker: commands over Bluetooth advertising (the
+Subject: [PATCH 030/102] tracker: commands over Bluetooth advertising (the
  presence and LOST scans take a command advert with the 4 B tag of this
  wake-up's check or k = 0xFFFF, opened like a mesh command and taken like one
  at a check; 2 s more scanning after an anchor answers; boards without GPS
@@ -12,7 +12,7 @@ Subject: [PATCH 30/67] tracker: commands over Bluetooth advertising (the
  1 file changed, 173 insertions(+), 7 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index fbffd0f..c8f5ae3 100644
+index fbffd0f8..c8f5ae35 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -119,9 +119,10 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 22:24:08 +0100
-Subject: [PATCH 20/67] tracker: report every n-th IDLE wake-up (report every
+Subject: [PATCH 020/102] tracker: report every n-th IDLE wake-up (report every
  <n>, SET_IDLE offset 8), listen-only wake-ups between reports (no GPS, no
  Bluetooth scan, no TX unless a command comes); check window scaled to the
  preset (lt_check_window_s), shown in status and quiet
@@ -11,7 +11,7 @@ Subject: [PATCH 20/67] tracker: report every n-th IDLE wake-up (report every
  1 file changed, 113 insertions(+), 23 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 1b9e995..c6bf0b3 100644
+index 1b9e9958..c6bf0b37 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -221,7 +221,8 @@ struct persisted {

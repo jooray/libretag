@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 2 Dec 2026 22:55:45 +0100
-Subject: [PATCH 54/67] Add standalone ESP32-S3 Nostr bridge role
+Subject: [PATCH 054/102] Add standalone ESP32-S3 Nostr bridge role
  (nostr_bridge)
 
 ---
@@ -26,7 +26,7 @@ Subject: [PATCH 54/67] Add standalone ESP32-S3 Nostr bridge role
  create mode 100644 zephcore/boards/common/nostr_bridge.conf
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 6e7665f..bd70ad6 100644
+index 6ee14adf..812662a8 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
 @@ -105,6 +105,8 @@ foreach(_c IN LISTS ZEPHCORE_USER_CONFS)
@@ -38,16 +38,16 @@ index 6e7665f..bd70ad6 100644
  elseif("kiss_modem" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_KISS_MODEM)
      set(ZEPHCORE_BUILD_ROLE kiss_modem)
  elseif("tracker" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_TRACKER)
-@@ -328,7 +330,7 @@ project(zephcore)
+@@ -337,7 +339,7 @@ project(zephcore)
  # wrong role (e.g. the ESP32 USB companion transport in a server build, which
  # strands the serial CLI). Pass the role via boards/common/<role>.conf.
  set(_kconfig_role companion)
--foreach(_r repeater room_server observer kiss_modem tracker)
-+foreach(_r repeater room_server observer nostr_bridge kiss_modem tracker)
+-foreach(_r repeater room_server sensor forwarder observer kiss_modem tracker)
++foreach(_r repeater room_server sensor forwarder observer nostr_bridge kiss_modem tracker)
      string(TOUPPER "${_r}" _R)
      if(CONFIG_ZEPHCORE_ROLE_${_R})
          set(_kconfig_role ${_r})
-@@ -613,6 +615,47 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+@@ -678,6 +680,47 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER OR CONFIG_Z
    else()
      target_compile_definitions(app PRIVATE ZEPHCORE_ROOM_SERVER=1)
    endif()
@@ -96,20 +96,20 @@ index 6e7665f..bd70ad6 100644
    message(STATUS "ZephCore Role: OBSERVER")
    target_sources(app PRIVATE
 diff --git a/zephcore/Kconfig b/zephcore/Kconfig
-index e7262c9..0350895 100644
+index 719c38f8..f379f8c7 100644
 --- a/zephcore/Kconfig
 +++ b/zephcore/Kconfig
 @@ -5,11 +5,11 @@
  # Kconfig.zephyr, because a choice takes its first matching default and the
  # driver's own ESP_WIFI_HEAP default is unconditional.
  choice ESP_WIFI_HEAP
--	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
-+	default ESP_WIFI_HEAP_SPIRAM if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && ESP_SPIRAM
+-	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
++	default ESP_WIFI_HEAP_SPIRAM if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_FAMILY_ESPRESSIF_SPIRAM
  endchoice
  
  config ESP32_WIFI_NET_ALLOC_SPIRAM
--	default y if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
-+	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && ESP_SPIRAM
+-	default y if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
++	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_FAMILY_ESPRESSIF_SPIRAM
  
  # WiFi companion on an ESP32-S3 without PSRAM: the WiFi heap is the system heap,
  # and Espressif's ADD_SIZE reservation (51 KB for WiFi alone) is sized for its
@@ -117,24 +117,24 @@ index e7262c9..0350895 100644
  # ~12 KB of DRAM, spent on contacts. S3 only: C3/C6 and the classic ESP32 run
  # different BLE controllers with different heap needs, not measured here.
  config HEAP_MEM_POOL_IGNORE_MIN
--	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
-+	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+-	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
++	default y if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
  
  config ESP32_WIFI_STATIC_RX_BUFFER_NUM
--	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
-+	default 6 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+-	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
++	default 6 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
  
  config ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM
--	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
-+	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
++	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
  
  config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
--	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
-+	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
++	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
  
  # Main thread stack. Measured 2026-09-24 (CONFIG_ZEPHCORE_MEM_STATS,
  # devdocs/tools/mem_load.py: fresh BLE pairing + bonded reconnects, protocol
-@@ -200,8 +200,24 @@ config ZEPHCORE_ROLE_TRACKER
+@@ -225,8 +225,24 @@ config ZEPHCORE_ROLE_TRACKER
  	  listens briefly for a command and goes back to sleep. No mesh
  	  identity, no adverts, no forwarding. Text CLI on USB CDC-ACM.
  
@@ -161,7 +161,7 @@ index e7262c9..0350895 100644
  config LIBRETAG_REPORT_INTERVAL_MIN
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
 new file mode 100644
-index 0000000..72d9fd6
+index 00000000..72d9fd6e
 --- /dev/null
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -0,0 +1,826 @@
@@ -993,7 +993,7 @@ index 0000000..72d9fd6
 +} /* namespace mesh */
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
 new file mode 100644
-index 0000000..d59dd7c
+index 00000000..d59dd7c5
 --- /dev/null
 +++ b/zephcore/app/BridgeMesh.h
 @@ -0,0 +1,191 @@
@@ -1190,7 +1190,7 @@ index 0000000..d59dd7c
 +} /* namespace mesh */
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
 new file mode 100644
-index 0000000..e5f45a8
+index 00000000..e5f45a8f
 --- /dev/null
 +++ b/zephcore/app/NostrPool.cpp
 @@ -0,0 +1,539 @@
@@ -1735,7 +1735,7 @@ index 0000000..e5f45a8
 +}
 diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
 new file mode 100644
-index 0000000..3b3a2dd
+index 00000000..3b3a2dd1
 --- /dev/null
 +++ b/zephcore/app/NostrPool.h
 @@ -0,0 +1,65 @@
@@ -1806,7 +1806,7 @@ index 0000000..3b3a2dd
 +#endif
 diff --git a/zephcore/app/bridge_config.cpp b/zephcore/app/bridge_config.cpp
 new file mode 100644
-index 0000000..600a6f2
+index 00000000..600a6f23
 --- /dev/null
 +++ b/zephcore/app/bridge_config.cpp
 @@ -0,0 +1,177 @@
@@ -1989,7 +1989,7 @@ index 0000000..600a6f2
 +}
 diff --git a/zephcore/app/bridge_config.h b/zephcore/app/bridge_config.h
 new file mode 100644
-index 0000000..281f254
+index 00000000..281f254b
 --- /dev/null
 +++ b/zephcore/app/bridge_config.h
 @@ -0,0 +1,73 @@
@@ -2068,7 +2068,7 @@ index 0000000..281f254
 +#endif
 diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
 new file mode 100644
-index 0000000..8d3ffa9
+index 00000000..8d3ffa99
 --- /dev/null
 +++ b/zephcore/app/main_bridge.cpp
 @@ -0,0 +1,669 @@
@@ -2743,7 +2743,7 @@ index 0000000..8d3ffa9
 +}
 diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
 new file mode 100644
-index 0000000..d1e04d5
+index 00000000..d1e04d53
 --- /dev/null
 +++ b/zephcore/boards/common/nostr_bridge.conf
 @@ -0,0 +1,78 @@

@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 8 Dec 2026 08:33:25 +0100
-Subject: [PATCH] LT3: predict re-anchoring by the app's KEEP_ANCHOR rule;
- stale advert type comments and console strings
+Subject: [PATCH 074/102] LT3: predict re-anchoring by the app's KEEP_ANCHOR
+ rule; stale advert type comments and console strings
 
 ---
  zephcore/src/main_tracker.cpp | 34 +++++++++++++++++++++-------------
  1 file changed, 21 insertions(+), 13 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 00713a6..aa15fab 100644
+index 00713a6c..aa15fab2 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -554,12 +554,12 @@ static int64_t blecmd_arm_ms;

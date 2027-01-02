@@ -16,14 +16,14 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "app.nostrmesh"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.nostrmesh"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 17
-        versionName = "0.8.1"
+        targetSdk = 36
+        versionCode = 18
+        versionName = "0.8.2"
     }
 
     signingConfigs {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 28 Nov 2026 20:11:38 +0100
-Subject: [PATCH 52/67] tracker 0.10.3: the field log records the scope each
+Subject: [PATCH 052/102] tracker 0.10.3: the field log records the scope each
  packet went out in (the flood level's, none for zero-hop and routed copies),
  not the network's region
 
@@ -10,7 +10,7 @@ Subject: [PATCH 52/67] tracker 0.10.3: the field log records the scope each
  1 file changed, 22 insertions(+), 6 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 1cfcaff..04d5862 100644
+index 1cfcaffc..04d5862e 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -197,7 +197,7 @@ enum { FLW_WAKE = 1, FLW_LISTEN = 2, FLW_CHECK = 3, FLW_DISCOVER = 4 };

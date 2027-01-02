@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 9 Dec 2026 23:35:17 +0100
-Subject: [PATCH] tracker: fix ladder persistence on reboot, late routed ACK
- level, flood_lvl order, and network-switch path drop
+Subject: [PATCH 079/102] tracker: fix ladder persistence on reboot, late
+ routed ACK level, flood_lvl order, and network-switch path drop
 
 ---
  zephcore/src/main_tracker.cpp | 46 +++++++++++++++++++++++++++++------
  1 file changed, 39 insertions(+), 7 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index dfcd35b..b41881e 100644
+index dfcd35bd..b41881e6 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -455,6 +455,7 @@ static struct {

@@ -142,7 +142,7 @@ T = {
     "foot_support": "Apoya el proyecto",
 
     "own_h": "Tu propio nodo: MeshCore Hub",
-    "own_p": "LibreTag puede usar tu propia radio MeshCore companion. Entonces la app oye los informes del localizador directamente y envía los comandos desde tu nodo. Para eso necesita la <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, que permite que otras apps del teléfono compartan la radio. El MeshCore Open oficial aún no la tiene. MeshCore Hub es MeshCore Open con este único cambio pequeño: la misma app, compilada a partir de <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">un pull request a MeshCore Open</a>, con nombre e icono propios. Cuando el cambio se integre, la app oficial hará lo mismo.",
+    "own_p": "LibreTag puede usar tu propia radio MeshCore companion. Entonces la app oye los informes del localizador directamente y envía los comandos desde tu nodo. Para eso necesita la <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, que permite que otras apps del teléfono compartan la radio. El MeshCore Open oficial aún no la tiene. <a href=\"https://cypherpunk.today/meshcorehub/es/\" rel=\"noopener\">MeshCore Hub</a> es MeshCore Open con este único cambio pequeño: la misma app, compilada a partir de <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">un pull request a MeshCore Open</a>, con nombre e icono propios. Cuando el cambio se integre, la app oficial hará lo mismo.",
     "own_steps": "<li>Instala MeshCore Hub desde <a href=\"https://zapstore.dev/apps/today.cypherpunk.meshcorehub\" " + A + ">Zapstore</a>, que lo mantiene actualizado, o como APK desde <a href=\"https://github.com/jooray/meshcore-open/releases/latest\" " + A + ">GitHub</a>. El SHA-256 de su certificado de firma es <code class=\"fp\">" + CERT + "</code></li>"
                      "<li>Se instala junto al MeshCore Open oficial. Solo uno de los dos puede estar conectado a tu radio a la vez, así que desconecta el otro. Los canales y los contactos viven en el nodo y se quedan ahí.</li>"
                      "<li>En MeshCore Hub, conéctate a tu nodo companion y en Ajustes activa <i>Mantener la conexión en segundo plano</i>. La Local API está activada desde el principio.</li>"
@@ -171,7 +171,7 @@ B = {
     "b_cta_phone": "Montarlo en un teléfono",
     "b_cta_pc": "Montarlo en un ordenador",
     "b_cta_esp": "ESP32-S3 independiente",
-    "b_status": "Versiones actuales: app Nostr bridge 0.8.1 y puente Python 0.9.1 (ambos en versión preliminar), y firmware experimental 0.18.0 para placas Heltec independientes. La app LibreTag es un puente desde la versión 0.15.0.",
+    "b_status": "Versiones actuales: app Nostr bridge 0.8.2 y puente Python 0.9.2 (ambos en versión preliminar), y firmware experimental 0.20.0 para placas Heltec independientes. La app LibreTag es un puente desde la versión 0.15.0.",
 
     "b_what_h": "Qué hace un puente",
     "b_what_p": "Está entre la malla LoRa de MeshCore y los relays de Nostr en internet, y pasa el tráfico en los dos sentidos.",

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 3 Dec 2026 09:59:25 +0100
-Subject: [PATCH 56/67] tracker 0.10.5: Slovak macro-region cascade (kraj ->
+Subject: [PATCH 056/102] tracker 0.10.5: Slovak macro-region cascade (kraj ->
  sk-zapad/sk-stred/sk-vychod -> sk -> unscoped)
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 56/67] tracker 0.10.5: Slovak macro-region cascade (kraj ->
  2 files changed, 23 insertions(+), 9 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 1a5c4a9..c0584c7 100644
+index 1a5c4a9a..c0584c7b 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -20,7 +20,7 @@ index 1a5c4a9..c0584c7 100644
 +#define LT_FW_VERSION "0.10.5"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 04d5862..d27a4f2 100644
+index 04d5862e..d27a4f2a 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -2666,29 +2666,37 @@ static lt_link_in_t link_in(bool has_fix, int32_t lat_e7, int32_t lon_e7, bool i

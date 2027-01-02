@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sun, 22 Nov 2026 11:54:17 +0100
-Subject: [PATCH 41/67] tracker 0.9.5: console wake advert from the owner's
+Subject: [PATCH 041/102] tracker 0.9.5: console wake advert from the owner's
  phone (company 0xFFFF, type 0x26, salt, HMAC(usb_key, LT2-bcon-wake ||
  salt)[0:6]): every presence, LOST and command scan also looks for it, a salt
  not taken in this boot and one HMAC, then the console window opens for 180 s
@@ -16,7 +16,7 @@ Subject: [PATCH 41/67] tracker 0.9.5: console wake advert from the owner's
  2 files changed, 115 insertions(+), 5 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 82bc018..a9ac947 100644
+index 82bc0184..a9ac9471 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -26,7 +26,7 @@ index 82bc018..a9ac947 100644
 +#define LT_FW_VERSION "0.9.5"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 181ee97..09ffe41 100644
+index 181ee977..09ffe411 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -372,6 +372,27 @@ static int64_t blecmd_arm_ms;

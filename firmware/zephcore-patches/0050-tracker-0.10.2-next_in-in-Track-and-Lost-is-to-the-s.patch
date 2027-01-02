@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 27 Nov 2026 20:44:27 +0100
-Subject: [PATCH 50/67] tracker 0.10.2: next_in in Track and Lost is to the
+Subject: [PATCH 050/102] tracker 0.10.2: next_in in Track and Lost is to the
  start of the next wake-up again (PROTOCOL.md byte 31), without this wake-up's
  GPS search, which does not predict the next one
 
@@ -11,7 +11,7 @@ Subject: [PATCH 50/67] tracker 0.10.2: next_in in Track and Lost is to the
  2 files changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index b6da848..20b687a 100644
+index b6da8488..20b687af 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -21,7 +21,7 @@ index b6da848..20b687a 100644
 +#define LT_FW_VERSION "0.10.2"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index f3aed48..43b4b4f 100644
+index f3aed48c..43b4b4f5 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -2932,13 +2932,15 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)

@@ -43,13 +43,23 @@ cd firmware/zephcore && source ../.venv/bin/activate && export ZEPHYR_SDK_INSTAL
 west build -p always -b wio_tracker_l1 zephcore -d build-tracker -- -DEXTRA_CONF_FILE="boards/common/tracker.conf"
 # the same for the other rows; the .uf2/.hex/.bin are in <dir>/zephyr/
 uv run --project ../../host python ../../host/tools/dfu.py pack build-tracker/zephyr/zephyr.hex -o ../../dist/libretag-tracker-wio_tracker_l1-dfu.zip
-uv run --project ../../host python ../../host/tools/dfu.py pack build-x1/zephyr/zephyr.hex -o ../../dist/libretag-tracker-meshtracker_x1-dfu.zip
+uv run --project ../../host python ../../host/tools/dfu.py pack --board meshtracker_x1 build-x1/zephyr/zephyr.hex -o ../../dist/libretag-tracker-meshtracker_x1-dfu.zip
 uv run --project ../../host python ../../host/tools/dfu.py pack --board thinknode_m3 build-m3/zephyr/zephyr.hex -o ../../dist/libretag-tracker-thinknode_m3-dfu.zip
 ```
 
 A board on which the new firmware has not run yet keeps its last released image: leave its file in `dist/` as it is and, for a Heltec image, write its version to `dist/VERSION_TRACKER_<board>`. The app offers each board its own version.
 
 Copy the tracker images to `dist/libretag-tracker-<board>.{uf2,bin}` and the DFU zips as above **before** building the Android release: Gradle bundles them into the app (Service, Update firmware). The ESP32-S3 builds need the Espressif toolchain from the Zephyr SDK and `west blobs fetch hal_espressif` (section "ESP32-S3 without GPS" below). Size limits: the nRF52840 application area ends where the Adafruit bootloader starts (the linker fails if an image does not fit); on the Heltec bridge, free DRAM is the tight resource, so read the `dram0_0_seg` line of the build output and keep a few KB free.
+
+## 0.13.0: base ZephCore 1.19.2
+
+- The base moves from ZephCore `da3513aa6d08` to `1.19.2-zephcore` (`c35dfe13b83a`, 138 commits; Zephyr `96283452d1fb`). Every board of the release matrix is on it. Storage and LittleFS partitions are where they were, so a tag keeps its keys, settings, zones and history and a bridge its key.
+- ZephCore moved the SX126x, LR11xx and LR20xx drivers onto Zephyr's shared operation handling (`lora_radio.c`). There a radio rests in standby between operations, because no ZephCore build enables device runtime PM: for a Wio Tracker L1 or a Heltec V3 that would be about 0.6 mA between reports instead of about 1 µA (SX1262 datasheet). `recv_async(NULL)` therefore has an optional chip part, `rx_off`, which puts all three chips to sleep as before; patches 0084, 0094 and 0097 are rewritten for it and the last patch of the series adds the SX126x. `lt_core/test/radio_off_sim.c` runs the real code of the three drivers.
+- The bridge keeps its own retry of a frame the radio did not send; ZephCore now re-queues such a frame once by itself, which would have sent a command without the checks before a send.
+- Free DRAM of the Heltec V3 bridge: 6116 B (0.12.0: 9356 B); V4.3: 11244 B.
+- ZephCore's new sensor role uses the USB product id `0007` too. Tools must tell a tag by its product name, not by the id alone.
+- SX126x: the scan before a send is now 4 symbols (the old register value meant 16).
+- To watch on hardware: current between reports on the Wio Tracker L1, X1 and M3; free heap of a V3 and a V4.3 bridge over a day.
 
 ## 0.12.1: unpair erases first, logs keep the newest records
 

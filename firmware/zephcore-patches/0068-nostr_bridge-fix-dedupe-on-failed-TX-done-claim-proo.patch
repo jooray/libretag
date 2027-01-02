@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 7 Dec 2026 01:18:00 +0100
-Subject: [PATCH] nostr_bridge: fix dedupe on failed TX, done-claim proof,
- fallback cancel, direct RX, and expiry cap
+Subject: [PATCH 068/102] nostr_bridge: fix dedupe on failed TX, done-claim
+ proof, fallback cancel, direct RX, and expiry cap
 
 ---
  zephcore/app/BridgeMesh.cpp | 205 ++++++++++++++++++++++++++++++------
@@ -10,7 +10,7 @@ Subject: [PATCH] nostr_bridge: fix dedupe on failed TX, done-claim proof,
  2 files changed, 209 insertions(+), 40 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index cbcff47..e1e2ae9 100644
+index cbcff472..e1e2ae9d 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -52,7 +52,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -379,7 +379,7 @@ index cbcff47..e1e2ae9 100644
  				publishAckNote(_pack[i].y, _pack[i].ev_id, true, _pack[i].via_x);
  			}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 58ac803..1b89152 100644
+index 58ac8031..1b891528 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -93,7 +93,7 @@ class BridgeMesh : public Dispatcher {

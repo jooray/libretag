@@ -41,7 +41,8 @@ setup)
 	git -C "$WS" checkout -q -b libretag "$base"
 	git -C "$WS" config user.name "$PATCH_NAME"
 	git -C "$WS" config user.email "$PATCH_EMAIL"
-	git -C "$WS" am -q --3way "$PATCHES"/*.patch
+	# the series patches .patch files: a user's apply.whitespace=fix would damage their context lines
+	git -C "$WS" -c apply.whitespace=nowarn am -q --3way "$PATCHES"/*.patch
 	(cd "$WS" && west init -l zephcore >/dev/null 2>&1 || true; west update)
 	echo "ready: $WS on libretag ($(git -C "$WS" rev-list --count "$base"..libretag) commits on $base)"
 	;;

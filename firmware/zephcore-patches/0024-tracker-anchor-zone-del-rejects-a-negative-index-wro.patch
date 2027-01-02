@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 23:36:31 +0100
-Subject: [PATCH 24/67] tracker: anchor/zone del rejects a negative index
+Subject: [PATCH 024/102] tracker: anchor/zone del rejects a negative index
  (wrote before the array); print_anchor clamps len so a damaged state cannot
  underflow or overrun the hex buffer; zone and anchor counts clamped at load
 
@@ -10,7 +10,7 @@ Subject: [PATCH 24/67] tracker: anchor/zone del rejects a negative index
  1 file changed, 8 insertions(+), 4 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index cc2e155..5decd60 100644
+index cc2e155c..5decd607 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -715,6 +715,9 @@ static void load_cfg(void)

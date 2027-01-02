@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 10:04:50 +0100
-Subject: [PATCH 08/67] bletest: BLE survey (blesurvey, richer blescan, own
+Subject: [PATCH 008/102] bletest: BLE survey (blesurvey, richer blescan, own
  timer) for passive owner-presence experiment
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 08/67] bletest: BLE survey (blesurvey, richer blescan, own
  1 file changed, 446 insertions(+), 33 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 28f1941..8e6421e 100644
+index 28f1941d..8e6421e2 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -97,9 +97,10 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)

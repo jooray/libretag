@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 9 Dec 2026 19:17:24 +0100
-Subject: [PATCH] LibreTag 0.11.1: the scope ladder waits for an ACK or a
- command (12 s), a heard repeat only stops the R29 extra flood
+Subject: [PATCH 076/102] LibreTag 0.11.1: the scope ladder waits for an ACK or
+ a command (12 s), a heard repeat only stops the R29 extra flood
 
 ---
  zephcore/src/main_tracker.cpp | 15 ++++++---------
  1 file changed, 6 insertions(+), 9 deletions(-)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 58d128c..88bda9d 100644
+index 58d128c3..88bda9d2 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -3180,7 +3180,8 @@ static void report_decide(void)

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 21 Dec 2026 01:45:36 +0100
-Subject: [PATCH] LibreTag bridge: mbedTLS heap by PSRAM (96 KB with, 80 KB
- without); a pristine Heltec V3 build links again
+Subject: [PATCH 093/102] LibreTag bridge: mbedTLS heap by PSRAM (96 KB with,
+ 80 KB without); a pristine Heltec V3 build links again
 
 Every V3 bridge release through 0.17.6 ran with an 80 KB mbedTLS heap that came
 from hidden build-dir state, while nostr_bridge.conf said 96 KB; a clean build
@@ -14,12 +14,12 @@ the V3 links at 389752 B of 399108 B (9356 B free), the V4.3 keeps 96 KB.
  2 files changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/zephcore/Kconfig b/zephcore/Kconfig
-index d0404d6..f5c737a 100644
+index 67803f40..a45570f9 100644
 --- a/zephcore/Kconfig
 +++ b/zephcore/Kconfig
 @@ -32,6 +32,15 @@ config ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM
  config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
- 	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+ 	default 16 if (ZEPHCORE_COMPANION_WIFI || ZEPHCORE_ROLE_NOSTR_BRIDGE) && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
  
 +# mbedTLS heap of the Nostr bridge: a static .bss array in internal DRAM
 +# (TLS_MAX_CONTEXTS=4, 16 KB IN records). 80 KB on a board without PSRAM
@@ -34,7 +34,7 @@ index d0404d6..f5c737a 100644
  # devdocs/tools/mem_load.py: fresh BLE pairing + bonded reconnects, protocol
  # golden over BLE and TCP, 8 KB sign, key export/import, flood advert, 120
 diff --git a/zephcore/boards/common/nostr_bridge.conf b/zephcore/boards/common/nostr_bridge.conf
-index bffb6e8..24092dc 100644
+index bffb6e87..24092dcd 100644
 --- a/zephcore/boards/common/nostr_bridge.conf
 +++ b/zephcore/boards/common/nostr_bridge.conf
 @@ -50,7 +50,7 @@ CONFIG_WEBSOCKET_MAX_CONTEXTS=4

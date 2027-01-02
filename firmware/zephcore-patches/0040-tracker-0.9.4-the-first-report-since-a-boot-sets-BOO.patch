@@ -1,10 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 20 Nov 2026 07:45:05 +0100
-Subject: [PATCH 40/67] tracker 0.9.4: the first report since a boot sets BOOT
- (byte 2 bit 2), also in its history record; without a fix byte 14 carries the
- reset cause (last_reset= word) and the resets in a row at boot (lt_boot_info)
- instead of the accuracy
+Subject: [PATCH 040/102] tracker 0.9.4: the first report since a boot sets
+ BOOT (byte 2 bit 2), also in its history record; without a fix byte 14
+ carries the reset cause (last_reset= word) and the resets in a row at boot
+ (lt_boot_info) instead of the accuracy
 
 ---
  zephcore/src/lt_version.h     | 2 +-
@@ -12,7 +12,7 @@ Subject: [PATCH 40/67] tracker 0.9.4: the first report since a boot sets BOOT
  2 files changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 8bf7756..82bc018 100644
+index 8bf7756c..82bc0184 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -22,7 +22,7 @@ index 8bf7756..82bc018 100644
 +#define LT_FW_VERSION "0.9.4"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index a559bfd..181ee97 100644
+index a559bfd6..181ee977 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -894,6 +894,10 @@ static lt_lost_state_t lost_st;    /* 0.7.6: LOST slow-down while the fixes stay

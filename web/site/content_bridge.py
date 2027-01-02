@@ -141,7 +141,7 @@ B["en"] = {
     "b_cta_phone": "Set up on a phone",
     "b_cta_pc": "Set up on a computer",
     "b_cta_esp": "Standalone ESP32-S3",
-    "b_status": "Current versions: Nostr bridge app 0.8.1 and Python bridge 0.9.1 (both previews), and experimental firmware 0.18.0 for standalone Heltec boards. The LibreTag app has been a bridge since version 0.15.0.",
+    "b_status": "Current versions: Nostr bridge app 0.8.2 and Python bridge 0.9.2 (both previews), and experimental firmware 0.20.0 for standalone Heltec boards. The LibreTag app has been a bridge since version 0.15.0.",
 
     "b_what_h": "What a bridge does",
     "b_what_p": "It sits between the MeshCore LoRa mesh and the Nostr relays on the internet, and it passes traffic both ways.",
@@ -261,7 +261,7 @@ B["sk"] = {
     "b_cta_phone": "Nastaviť na telefóne",
     "b_cta_pc": "Nastaviť na počítači",
     "b_cta_esp": "Samostatné ESP32-S3",
-    "b_status": "Aktuálne verzie: aplikácia Nostr most 0.8.1 a most v Pythone 0.9.1 (obe zatiaľ ukážkové) a experimentálny firmvér 0.18.0 pre samostatné dosky Heltec. Aplikácia LibreTag je mostom od verzie 0.15.0.",
+    "b_status": "Aktuálne verzie: aplikácia Nostr most 0.8.2 a most v Pythone 0.9.2 (obe zatiaľ ukážkové) a experimentálny firmvér 0.20.0 pre samostatné dosky Heltec. Aplikácia LibreTag je mostom od verzie 0.15.0.",
 
     "b_what_h": "Čo most robí",
     "b_what_p": "Stojí medzi LoRa mesh sieťou MeshCore a relayami Nostru na internete a správy prenáša oboma smermi.",

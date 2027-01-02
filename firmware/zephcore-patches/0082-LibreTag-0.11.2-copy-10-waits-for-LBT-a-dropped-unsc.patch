@@ -1,15 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Thu, 10 Dec 2026 07:17:41 +0100
-Subject: [PATCH] LibreTag 0.11.2: copy 10 waits for LBT, a dropped unscoped
- copy 10 gives the daily allowance back
+Subject: [PATCH 082/102] LibreTag 0.11.2: copy 10 waits for LBT, a dropped
+ unscoped copy 10 gives the daily allowance back
 
 ---
  zephcore/src/main_tracker.cpp | 17 +++++++++++++++++
  1 file changed, 17 insertions(+)
 
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index e743431..9fdb47a 100644
+index e743431f..9fdb47a2 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -468,6 +468,8 @@ static struct {

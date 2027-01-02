@@ -1,11 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Wed, 18 Nov 2026 22:49:16 +0100
-Subject: [PATCH 38/67] tracker 0.9.2: BLE_CONSOLE command (opcode 0x06) opens
- the Bluetooth console window at the wake-up that takes it (mesh window, check
- or command advert), as after a boot: paired, above the transmit floor; the
- boot switch and the reset count do not apply; argument in 10 s (0 = 180 s,
- 30..600 s); acknowledged in the next report
+Subject: [PATCH 038/102] tracker 0.9.2: BLE_CONSOLE command (opcode 0x06)
+ opens the Bluetooth console window at the wake-up that takes it (mesh window,
+ check or command advert), as after a boot: paired, above the transmit floor;
+ the boot switch and the reset count do not apply; argument in 10 s (0 = 180
+ s, 30..600 s); acknowledged in the next report
 
 ---
  zephcore/src/lt_version.h     |  2 +-
@@ -13,7 +13,7 @@ Subject: [PATCH 38/67] tracker 0.9.2: BLE_CONSOLE command (opcode 0x06) opens
  2 files changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 5667091..20dec55 100644
+index 56670914..20dec552 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -23,7 +23,7 @@ index 5667091..20dec55 100644
 +#define LT_FW_VERSION "0.9.2"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 3477707..dd3811a 100644
+index 3477707b..dd3811a9 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -453,6 +453,7 @@ static bool bcon_on;  /* the console window is open (advertising, or a connectio

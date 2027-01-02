@@ -142,7 +142,7 @@ T = {
     "foot_support": "Podpořit projekt",
 
     "own_h": "Vlastní uzel: MeshCore Hub",
-    "own_p": "LibreTag umí používat tvoje vlastní rádio MeshCore (companion). Aplikace pak slyší hlášení lokátoru přímo a&nbsp;příkazy posílá z&nbsp;tvého uzlu. K tomu potřebuje <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, díky kterému mohou rádio sdílet i další aplikace v&nbsp;telefonu. Oficiální MeshCore Open ho zatím nemá. MeshCore Hub je MeshCore Open s&nbsp;touto jednou malou změnou: stejná aplikace, sestavená z <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">pull requestu do MeshCore Open</a>, jen pod vlastním názvem a&nbsp;ikonou. Až změnu převezmou, bude to umět i oficiální aplikace.",
+    "own_p": "LibreTag umí používat tvoje vlastní rádio MeshCore (companion). Aplikace pak slyší hlášení lokátoru přímo a&nbsp;příkazy posílá z&nbsp;tvého uzlu. K tomu potřebuje <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, díky kterému mohou rádio sdílet i další aplikace v&nbsp;telefonu. Oficiální MeshCore Open ho zatím nemá. <a href=\"https://cypherpunk.today/meshcorehub/cs/\" rel=\"noopener\">MeshCore Hub</a> je MeshCore Open s&nbsp;touto jednou malou změnou: stejná aplikace, sestavená z <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">pull requestu do MeshCore Open</a>, jen pod vlastním názvem a&nbsp;ikonou. Až změnu převezmou, bude to umět i oficiální aplikace.",
     "own_steps": "<li>Nainstaluj MeshCore Hub ze <a href=\"https://zapstore.dev/apps/today.cypherpunk.meshcorehub\" " + A + ">Zapstore</a>, který ho také aktualizuje, nebo jako APK (<a href=\"https://github.com/jooray/meshcore-open/releases/latest\" " + A + ">GitHub</a>). SHA-256 jeho podpisového certifikátu je <code class=\"fp\">" + CERT + "</code></li>"
                      "<li>Nainstaluje se vedle oficiálního MeshCore Open. K tvému rádiu může být najednou připojený jen jeden z&nbsp;nich, takže ten druhý odpoj. Kanály a&nbsp;kontakty jsou uložené v&nbsp;uzlu a&nbsp;tam také zůstanou.</li>"
                      "<li>V MeshCore Hub se připoj ke svému uzlu a&nbsp;v&nbsp;nastavení zapni <i>Zůstat připojen na pozadí</i>. Local API je zapnuté od začátku.</li>"
@@ -171,7 +171,7 @@ B = {
     "b_cta_phone": "Nastavit na telefonu",
     "b_cta_pc": "Nastavit na počítači",
     "b_cta_esp": "Samostatné ESP32-S3",
-    "b_status": "Aktuální verze: aplikace Nostr most 0.8.1 a&nbsp;most v&nbsp;Pythonu 0.9.1 (obě zatím ukázkové) a&nbsp;experimentální firmware 0.18.0 pro samostatné desky Heltec. Aplikace LibreTag je mostem od verze 0.15.0.",
+    "b_status": "Aktuální verze: aplikace Nostr most 0.8.2 a&nbsp;most v&nbsp;Pythonu 0.9.2 (obě zatím ukázkové) a&nbsp;experimentální firmware 0.20.0 pro samostatné desky Heltec. Aplikace LibreTag je mostem od verze 0.15.0.",
 
     "b_what_h": "Co most dělá",
     "b_what_p": "Stojí mezi LoRa mesh sítí MeshCore a&nbsp;relayi Nostr na internetu a&nbsp;přenáší provoz oběma směry.",

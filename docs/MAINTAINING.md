@@ -28,7 +28,7 @@ python3 tools/check_vectors.py
 (cd pwa && npm test)
 ```
 
-Gradle 8.5 needs JDK 17 or 21 (`JAVA_HOME`); newer JDKs fail. `KeyBackupTest.vectorFileMatches` (Android) has a wall-clock limit and can fail on a machine that is busy building firmware; re-run it on an idle machine before treating a failure as real.
+Gradle 8.14 with the Android Gradle plugin 8.13 needs JDK 17 or 21 (`JAVA_HOME`); the newest JDKs fail. `KeyBackupTest.vectorFileMatches` (Android) has a wall-clock limit and can fail on a machine that is busy building firmware; re-run it on an idle machine before treating a failure as real.
 
 The formal models are re-run for protocol changes, not for every release: `formal/tla/README.md` has the TLC runs, and `cd formal/lean && lake build` checks the proofs (`formal/README.md`). After a change of `docs/vectors/command-order-v1.json`, `docs/vectors/quiet-mesh-v1.json` or `host/tests/vectors/mailbox-v2.json` the generated Lean modules must be current first; each command exits with 1 when its module is not:
 

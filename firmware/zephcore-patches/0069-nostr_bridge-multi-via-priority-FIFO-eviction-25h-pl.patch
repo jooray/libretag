@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 7 Dec 2026 13:53:39 +0100
-Subject: [PATCH 69/70] nostr_bridge: multi-via, priority FIFO eviction, 25h
+Subject: [PATCH 069/102] nostr_bridge: multi-via, priority FIFO eviction, 25h
  plausibility, ACK-first order, multi-e delete
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 69/70] nostr_bridge: multi-via, priority FIFO eviction, 25h
  2 files changed, 177 insertions(+), 91 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index e1e2ae9..fa7107c 100644
+index e1e2ae9d..fa7107c6 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -52,7 +52,7 @@ BridgeMesh::BridgeMesh(Radio &radio, MillisecondClock &ms, RTCClock &rtc)
@@ -423,7 +423,7 @@ index e1e2ae9..fa7107c 100644
  				}
  			}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 1b89152..9b59221 100644
+index 1b891528..9b592214 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -58,7 +58,7 @@ class BridgeMesh : public Dispatcher {

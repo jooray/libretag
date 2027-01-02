@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 5 Dec 2026 13:00:54 +0100
-Subject: [PATCH 64/67] nostr_bridge: console `diag` (last 12 ACK-path events)
- and a dropped-event counter
+Subject: [PATCH 064/102] nostr_bridge: console `diag` (last 12 ACK-path
+ events) and a dropped-event counter
 
 This build has no log backend, so LOG_* says nothing on the console.
 `diag` prints a small RAM ring: each LibreTag report heard (x, route,
@@ -22,7 +22,7 @@ Claude-Session: https://claude.ai/code/session_01GqsxQqHtsHYMcqdPPLz4Vu
  4 files changed, 72 insertions(+), 5 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index 6b775a7..f9d4c0d 100644
+index 6b775a76..f9d4c0d6 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -8,6 +8,7 @@
@@ -139,7 +139,7 @@ index 6b775a7..f9d4c0d 100644
  	if (!e.has_at && now > 0) {
  		for (size_t i = 0; i < LOCK_CAP; i++) {
 diff --git a/zephcore/app/NostrPool.cpp b/zephcore/app/NostrPool.cpp
-index 5bb9e6c..3fae9ea 100644
+index 5bb9e6cd..3fae9ea8 100644
 --- a/zephcore/app/NostrPool.cpp
 +++ b/zephcore/app/NostrPool.cpp
 @@ -132,6 +132,8 @@ static bool parse_ws_url(const char *url, bool *is_tls, char *host, size_t host_
@@ -177,7 +177,7 @@ index 5bb9e6c..3fae9ea 100644
  					c->next_try_ms = now + 2000;
  					up--;
 diff --git a/zephcore/app/NostrPool.h b/zephcore/app/NostrPool.h
-index 3b3a2dd..b0112e9 100644
+index 3b3a2dd1..b0112e9f 100644
 --- a/zephcore/app/NostrPool.h
 +++ b/zephcore/app/NostrPool.h
 @@ -37,6 +37,7 @@ struct nostr_pool_stats {
@@ -189,7 +189,7 @@ index 3b3a2dd..b0112e9 100644
  	uint8_t relays_total;
  };
 diff --git a/zephcore/app/main_bridge.cpp b/zephcore/app/main_bridge.cpp
-index 8d3ffa9..9628804 100644
+index 8d3ffa99..96288043 100644
 --- a/zephcore/app/main_bridge.cpp
 +++ b/zephcore/app/main_bridge.cpp
 @@ -287,9 +287,10 @@ static void cmd_stats(void)

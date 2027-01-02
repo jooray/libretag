@@ -141,7 +141,7 @@ T = {
     "foot_support": "Das Projekt unterstützen",
 
     "own_h": "Dein eigener Knoten: MeshCore Hub",
-    "own_p": "LibreTag kann dein eigenes MeshCore-Companion-Funkgerät nutzen. Die App hört dann die Meldungen des Trackers direkt und sendet Befehle von deinem Knoten. Dafür braucht sie die <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, über die andere Apps auf dem Handy das Funkgerät mitnutzen können. Das offizielle MeshCore Open hat sie noch nicht. MeshCore Hub ist MeshCore Open mit dieser einen kleinen Änderung: dieselbe App, gebaut aus <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">einem Pull Request an MeshCore Open</a>, unter eigenem Namen und Icon. Sobald die Änderung übernommen ist, kann die offizielle App dasselbe.",
+    "own_p": "LibreTag kann dein eigenes MeshCore-Companion-Funkgerät nutzen. Die App hört dann die Meldungen des Trackers direkt und sendet Befehle von deinem Knoten. Dafür braucht sie die <a href=\"https://github.com/jooray/meshcore-local-api\" rel=\"noopener\" target=\"_blank\">Local API</a>, über die andere Apps auf dem Handy das Funkgerät mitnutzen können. Das offizielle MeshCore Open hat sie noch nicht. <a href=\"https://cypherpunk.today/meshcorehub/de/\" rel=\"noopener\">MeshCore Hub</a> ist MeshCore Open mit dieser einen kleinen Änderung: dieselbe App, gebaut aus <a href=\"https://github.com/zjs81/meshcore-open/pull/628\" rel=\"noopener\" target=\"_blank\">einem Pull Request an MeshCore Open</a>, unter eigenem Namen und Icon. Sobald die Änderung übernommen ist, kann die offizielle App dasselbe.",
     "own_steps": "<li>Installiere MeshCore Hub von <a href=\"https://zapstore.dev/apps/today.cypherpunk.meshcorehub\" " + A + ">Zapstore</a>, das es aktuell hält, oder als APK von <a href=\"https://github.com/jooray/meshcore-open/releases/latest\" " + A + ">GitHub</a>. Das SHA-256 seines Signaturzertifikats ist <code class=\"fp\">" + CERT + "</code></li>"
                      "<li>Es wird neben dem offiziellen MeshCore Open installiert. Nur eines von beiden kann zur selben Zeit mit deinem Funkgerät verbunden sein, trenne also das andere. Kanäle und Kontakte liegen auf dem Knoten und bleiben dort.</li>"
                      "<li>Verbinde dich in MeshCore Hub mit deinem Companion-Knoten und schalte in den Einstellungen <i>Im Hintergrund verbunden bleiben</i> ein. Die Local API ist von Anfang an an.</li>"
@@ -170,7 +170,7 @@ B = {
     "b_cta_phone": "Auf einem Handy einrichten",
     "b_cta_pc": "Auf einem Computer einrichten",
     "b_cta_esp": "Eigenständiger ESP32-S3",
-    "b_status": "Aktuelle Versionen: Nostr-Brücken-App 0.8.1 und Python-Brücke 0.9.1 (beide Vorschau) sowie die experimentelle Firmware 0.18.0 für eigenständige Heltec-Platinen. Die LibreTag-App ist seit Version 0.15.0 eine Brücke.",
+    "b_status": "Aktuelle Versionen: Nostr-Brücken-App 0.8.2 und Python-Brücke 0.9.2 (beide Vorschau) sowie die experimentelle Firmware 0.20.0 für eigenständige Heltec-Platinen. Die LibreTag-App ist seit Version 0.15.0 eine Brücke.",
 
     "b_what_h": "Was eine Brücke tut",
     "b_what_p": "Sie sitzt zwischen dem MeshCore-LoRa-Mesh und den Nostr-Relays im Internet und reicht den Verkehr in beide Richtungen weiter.",

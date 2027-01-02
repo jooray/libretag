@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 00:07:53 +0100
-Subject: [PATCH 01/67] LibreTag tracker role
+Subject: [PATCH 001/102] LibreTag tracker role
 
 Tracker main loop (src/main_tracker.cpp), platform hooks for lt_core, tracker.conf,
 USB PID 0x0007 "LibreTag Tracker", GPS manager gps_stop_acquiring(), LoRa radio
@@ -24,7 +24,7 @@ override and RX helpers. See the LibreTag repository, SPEC.md and PROTOCOL.md.
  create mode 100644 zephcore/src/main_tracker.cpp
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 3521371..a0281e9 100644
+index d7bf3bda..fb11dd7c 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
 @@ -107,6 +107,8 @@ if("observer" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_OBSERVER)
@@ -35,17 +35,17 @@ index 3521371..a0281e9 100644
 +    set(ZEPHCORE_BUILD_ROLE tracker)
  elseif("room_server" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
      set(ZEPHCORE_BUILD_ROLE room_server)
- elseif("repeater" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_REPEATER)
-@@ -315,7 +317,7 @@ project(zephcore)
+ elseif("sensor" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_SENSOR)
+@@ -324,7 +326,7 @@ project(zephcore)
  # wrong role (e.g. the ESP32 USB companion transport in a server build, which
  # strands the serial CLI). Pass the role via boards/common/<role>.conf.
  set(_kconfig_role companion)
--foreach(_r repeater room_server observer kiss_modem)
-+foreach(_r repeater room_server observer kiss_modem tracker)
+-foreach(_r repeater room_server sensor forwarder observer kiss_modem)
++foreach(_r repeater room_server sensor forwarder observer kiss_modem tracker)
      string(TOUPPER "${_r}" _R)
      if(CONFIG_ZEPHCORE_ROLE_${_R})
          set(_kconfig_role ${_r})
-@@ -617,6 +619,42 @@ elseif(CONFIG_ZEPHCORE_ROLE_OBSERVER)
+@@ -682,6 +684,42 @@ elseif(CONFIG_ZEPHCORE_ROLE_OBSERVER)
      ${CMAKE_CURRENT_SOURCE_DIR}/app
    )
    target_compile_definitions(app PRIVATE ZEPHCORE_OBSERVER=1)
@@ -89,10 +89,10 @@ index 3521371..a0281e9 100644
    message(STATUS "ZephCore Role: KISS MODEM")
    target_sources(app PRIVATE
 diff --git a/zephcore/Kconfig b/zephcore/Kconfig
-index 10905c0..9179706 100644
+index 21f59a3c..43e9b1f5 100644
 --- a/zephcore/Kconfig
 +++ b/zephcore/Kconfig
-@@ -192,8 +192,53 @@ config ZEPHCORE_ROLE_KISS_MODEM
+@@ -217,8 +217,53 @@ config ZEPHCORE_ROLE_KISS_MODEM
  	  the chosen `zephcore,kiss-uart` node, else USB CDC-ACM, else the
  	  console.
  
@@ -147,12 +147,12 @@ index 10905c0..9179706 100644
  	bool "Enable USB CDC companion transport"
  	depends on USB_DEVICE_STACK_NEXT
 diff --git a/zephcore/adapters/gps/ZephyrGPSManager.cpp b/zephcore/adapters/gps/ZephyrGPSManager.cpp
-index 3684f66..3ef8776 100644
+index 54562491..53dd0166 100644
 --- a/zephcore/adapters/gps/ZephyrGPSManager.cpp
 +++ b/zephcore/adapters/gps/ZephyrGPSManager.cpp
-@@ -1109,6 +1109,16 @@ void gps_request_fresh_fix(void)
- #endif
- }
+@@ -1415,6 +1415,16 @@ void gps_guard_format_status(char *out, size_t out_size) { snprintf(out, out_siz
+ int gps_guard_accept(void) { return -ENOENT; }
+ #endif /* CONFIG_ZEPHCORE_GPS_GUARD */
  
 +void gps_stop_acquiring(void)
 +{
@@ -168,10 +168,10 @@ index 3684f66..3ef8776 100644
  {
  	memset(info, 0, sizeof(*info));
 diff --git a/zephcore/adapters/gps/ZephyrGPSManager.h b/zephcore/adapters/gps/ZephyrGPSManager.h
-index 070ce17..3d8f5e2 100644
+index 3cf46583..05485817 100644
 --- a/zephcore/adapters/gps/ZephyrGPSManager.h
 +++ b/zephcore/adapters/gps/ZephyrGPSManager.h
-@@ -114,6 +114,11 @@ bool gps_get_last_known_position(struct gps_position *pos);
+@@ -139,6 +139,11 @@ bool gps_get_last_known_position(struct gps_position *pos);
   * Does nothing if GPS is disabled or already acquiring. */
  void gps_request_fresh_fix(void);
  
@@ -184,11 +184,11 @@ index 070ce17..3d8f5e2 100644
  void gps_get_state_info(struct gps_state_info *info);
  
 diff --git a/zephcore/adapters/radio/LoRaRadio.h b/zephcore/adapters/radio/LoRaRadio.h
-index 26b95f2..7f52976 100644
+index 41e8f5ee..52d033d5 100644
 --- a/zephcore/adapters/radio/LoRaRadio.h
 +++ b/zephcore/adapters/radio/LoRaRadio.h
 @@ -39,6 +39,9 @@ public:
- 	/* Radio interface (all implemented in base) */
+ 	/* Radio interface */
  	void begin() override;
  	void reconfigure();
 +	/* LibreTag tracker: leave RX; the chip goes to (warm-start) sleep.
@@ -198,11 +198,11 @@ index 26b95f2..7f52976 100644
  	/* Temporary radio override: freq/bw/sf/cr without touching _prefs
  	 * (tempradio, and the `set radio` freeze until reboot). visiting_new_preset:
 diff --git a/zephcore/adapters/usb/ZephyrUSBCDC.cpp b/zephcore/adapters/usb/ZephyrUSBCDC.cpp
-index 9dc36ce..cc8c940 100644
+index 553b88b6..a09f3b7a 100644
 --- a/zephcore/adapters/usb/ZephyrUSBCDC.cpp
 +++ b/zephcore/adapters/usb/ZephyrUSBCDC.cpp
-@@ -38,6 +38,9 @@ LOG_MODULE_REGISTER(zephcore_usbd, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
- #if defined(ZEPHCORE_REPEATER)
+@@ -41,6 +41,9 @@ LOG_MODULE_REGISTER(zephcore_usbd, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
+ #elif defined(ZEPHCORE_REPEATER)
  #define ZEPHCORE_USB_PID         0x0004
  #define ZEPHCORE_USB_PRODUCT     "ZephCore Repeater"
 +#elif defined(ZEPHCORE_TRACKER)
@@ -213,7 +213,7 @@ index 9dc36ce..cc8c940 100644
  #define ZEPHCORE_USB_PRODUCT     "ZephCore Observer"
 diff --git a/zephcore/boards/common/tracker.conf b/zephcore/boards/common/tracker.conf
 new file mode 100644
-index 0000000..43827ba
+index 00000000..43827ba1
 --- /dev/null
 +++ b/zephcore/boards/common/tracker.conf
 @@ -0,0 +1,18 @@
@@ -237,7 +237,7 @@ index 0000000..43827ba
 +CONFIG_SHELL=n
 diff --git a/zephcore/src/lt_platform_zephyr.c b/zephcore/src/lt_platform_zephyr.c
 new file mode 100644
-index 0000000..e5da116
+index 00000000..e5da1162
 --- /dev/null
 +++ b/zephcore/src/lt_platform_zephyr.c
 @@ -0,0 +1,93 @@
@@ -336,7 +336,7 @@ index 0000000..e5da116
 +}
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
 new file mode 100644
-index 0000000..49f03dd
+index 00000000..49f03dd2
 --- /dev/null
 +++ b/zephcore/src/lt_version.h
 @@ -0,0 +1,4 @@
@@ -346,7 +346,7 @@ index 0000000..49f03dd
 +#define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
 new file mode 100644
-index 0000000..7c17346
+index 00000000..7c17346b
 --- /dev/null
 +++ b/zephcore/src/main_tracker.cpp
 @@ -0,0 +1,2073 @@

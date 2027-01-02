@@ -1,9 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 15 Dec 2026 12:32:33 +0100
-Subject: [PATCH] LibreTag 0.11.4: a command of a group already sent waits 8 s
- for the owner's deletion; a repeat in the window of a report that carried
- CMD_ACK sends no new report
+Subject: [PATCH 083/102] LibreTag 0.11.4: a command of a group already sent
+ waits 8 s for the owner's deletion; a repeat in the window of a report that
+ carried CMD_ACK sends no new report
 
 ---
  zephcore/app/BridgeMesh.cpp   | 36 ++++++++++++++++++++++++++++++-----
@@ -12,7 +12,7 @@ Subject: [PATCH] LibreTag 0.11.4: a command of a group already sent waits 8 s
  3 files changed, 42 insertions(+), 6 deletions(-)
 
 diff --git a/zephcore/app/BridgeMesh.cpp b/zephcore/app/BridgeMesh.cpp
-index dd6b9e0..d53c9a4 100644
+index dd6b9e0a..d53c9a49 100644
 --- a/zephcore/app/BridgeMesh.cpp
 +++ b/zephcore/app/BridgeMesh.cpp
 @@ -19,7 +19,7 @@
@@ -93,7 +93,7 @@ index dd6b9e0..d53c9a4 100644
  			break;
  		}
 diff --git a/zephcore/app/BridgeMesh.h b/zephcore/app/BridgeMesh.h
-index 2686ba4..ab8d0c1 100644
+index 2686ba4b..ab8d0c1b 100644
 --- a/zephcore/app/BridgeMesh.h
 +++ b/zephcore/app/BridgeMesh.h
 @@ -86,7 +86,8 @@ class BridgeMesh : public Dispatcher {
@@ -123,7 +123,7 @@ index 2686ba4..ab8d0c1 100644
  
  	void handleLibreTagRx(Packet *pkt, const uint8_t *inner, size_t inner_len, uint16_t dtype);
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 9fdb47a..d990844 100644
+index 9fdb47a2..d990844e 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -4081,6 +4081,13 @@ static void take_command(const lt_command_t *c, bool direct, bool retry, uint16_

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Tue, 17 Nov 2026 22:53:59 +0100
-Subject: [PATCH 33/67] tracker 0.7.8: a reboot inside a Wi-Fi zone reports
+Subject: [PATCH 033/102] tracker 0.7.8: a reboot inside a Wi-Fi zone reports
  quiet (last zone kept in the state, matched with the stay threshold; Wi-Fi
  scan before the Bluetooth presence scan, an empty scan repeated once);
  version/selftest print the self-test (nostr, GPS probe, Wi-Fi scans, owner
@@ -15,7 +15,7 @@ Subject: [PATCH 33/67] tracker 0.7.8: a reboot inside a Wi-Fi zone reports
  2 files changed, 118 insertions(+), 16 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index bef9bd7..f318f9e 100644
+index bef9bd70..f318f9ea 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -25,7 +25,7 @@ index bef9bd7..f318f9e 100644
 +#define LT_FW_VERSION "0.7.8"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 90cfd98..fb51cab 100644
+index 90cfd987..fb51cabf 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -241,7 +241,8 @@ struct persisted {

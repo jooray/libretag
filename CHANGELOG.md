@@ -2,6 +2,24 @@
 
 LibreTag has four parts with their own version numbers. The first public release is a preview of all of them at once. The development history before it is not public; the main steps are summarised below. Details per version: `firmware/README.md` for the firmware, `docs/release-notes/` for each component.
 
+## 0.20.0 (2027-01-02): tracker firmware 0.13.0 on ZephCore 1.19.2
+
+| Part | Version |
+|---|---|
+| Android app (with the in-app bridge) | 0.20.0 (bundles tracker firmware 0.13.0) |
+| Tracker firmware | 0.13.0 on all boards |
+| Standalone Heltec bridge | 0.20.0 (before: 0.18.0) |
+| Nostr bridge app for Android | 0.8.2 |
+| Python host and bridge | 0.9.2 |
+| Web app | 0.8.2, unchanged |
+
+- **Firmware base.** ZephCore 1.19.2 (138 commits, Zephyr `96283452d1fb`). No change of the protocol, the keys or the storage layout. The radio drivers upstream rest in standby; the `rx_off` patches put SX126x, LR11xx and LR20xx to sleep as before. Details: `firmware/README.md`.
+- **Standalone Heltec bridge.** The first image with patch 0098: the command fixes of 0.19.0. A frame the radio did not send is retried by the bridge only, with its checks. Free DRAM of the V3 is 6116 B (0.18.0: 9356 B).
+- **Android.** Both apps: compileSdk and targetSdk 36, AGP 8.13.2, Gradle 8.14.6.
+- **Python console.** Opening the port no longer resets an ESP32 board (pull request #1 by mazhead).
+
+Release notes: `docs/release-notes/app-0.20.0.md`.
+
 ## 0.19.1 (2026-12-24): tracker firmware 0.12.1
 
 | Part | Version |

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Sat, 28 Nov 2026 16:13:54 +0100
-Subject: [PATCH 51/67] tracker 0.10.3: the narrowest automatic flood level is
- the region (kraj) at the last fix, from the lt_core raster with 500 m
+Subject: [PATCH 051/102] tracker 0.10.3: the narrowest automatic flood level
+ is the region (kraj) at the last fix, from the lt_core raster with 500 m
  hysteresis; the baked sk-ba 25 km row is gone; area list prints REGION
 
 ---
@@ -12,10 +12,10 @@ Subject: [PATCH 51/67] tracker 0.10.3: the narrowest automatic flood level is
  3 files changed, 30 insertions(+), 32 deletions(-)
 
 diff --git a/zephcore/CMakeLists.txt b/zephcore/CMakeLists.txt
-index 4fc39d6..6e7665f 100644
+index 1d964671..6ee14adf 100644
 --- a/zephcore/CMakeLists.txt
 +++ b/zephcore/CMakeLists.txt
-@@ -644,6 +644,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
+@@ -709,6 +709,7 @@ elseif(CONFIG_ZEPHCORE_ROLE_TRACKER)
      ${LIBRETAG_CORE_DIR}/lt_link.c
      ${LIBRETAG_CORE_DIR}/lt_region.c
      ${LIBRETAG_CORE_DIR}/lt_country_grid.c
@@ -24,7 +24,7 @@ index 4fc39d6..6e7665f 100644
      adapters/transport/ZephyrUartStream.cpp
    )
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 20b687a..31a8ed5 100644
+index 20b687af..31a8ed56 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -34,7 +34,7 @@ index 20b687a..31a8ed5 100644
 +#define LT_FW_VERSION "0.10.3"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index 43b4b4f..1cfcaff 100644
+index 43b4b4f5..1cfcaffc 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -2649,32 +2649,38 @@ static lt_link_in_t link_in(bool has_fix, int32_t lat_e7, int32_t lon_e7, bool i

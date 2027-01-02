@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Mon, 16 Nov 2026 20:44:43 +0100
-Subject: [PATCH 15/67] tracker 0.7.0
+Subject: [PATCH 015/102] tracker 0.7.0
 
 ---
  zephcore/src/lt_version.h | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 338c4ce..e406b16 100644
+index 338c4cea..e406b164 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@

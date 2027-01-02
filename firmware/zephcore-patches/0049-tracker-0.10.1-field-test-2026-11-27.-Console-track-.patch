@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 27 Nov 2026 17:33:02 +0100
-Subject: [PATCH 49/67] tracker 0.10.1: field test 2026-11-27. Console track
+Subject: [PATCH 049/102] tracker 0.10.1: field test 2026-11-27. Console track
  reports at once; a Track or Lost that ran out ends before the report is built
  (the report says IDLE with the IDLE next_in); the TRACK/LOST interval runs
  wake-up to wake-up
@@ -12,7 +12,7 @@ Subject: [PATCH 49/67] tracker 0.10.1: field test 2026-11-27. Console track
  2 files changed, 25 insertions(+), 2 deletions(-)
 
 diff --git a/zephcore/src/lt_version.h b/zephcore/src/lt_version.h
-index 67d4bd6..b6da848 100644
+index 67d4bd67..b6da8488 100644
 --- a/zephcore/src/lt_version.h
 +++ b/zephcore/src/lt_version.h
 @@ -1,4 +1,4 @@
@@ -22,7 +22,7 @@ index 67d4bd6..b6da848 100644
 +#define LT_FW_VERSION "0.10.1"
  #define LT_ZEPHCORE_BASE "da3513aa6d08"
 diff --git a/zephcore/src/main_tracker.cpp b/zephcore/src/main_tracker.cpp
-index aca5572..f3aed48 100644
+index aca5572b..f3aed48c 100644
 --- a/zephcore/src/main_tracker.cpp
 +++ b/zephcore/src/main_tracker.cpp
 @@ -2785,6 +2785,14 @@ static void send_report(bool with_fix, const lt_wake_out_t *d, bool answer)

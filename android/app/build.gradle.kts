@@ -60,14 +60,14 @@ val bundleDfuFirmware = tasks.register<Sync>("bundleDfuFirmware") {
 
 android {
     namespace = "app.libretag"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.libretag"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 74
-        versionName = "0.19.1"
+        targetSdk = 36
+        versionCode = 75
+        versionName = "0.20.0"
         // the newest tracker firmware this app knows about (Service: "up to date" / "x.y.z available")
         buildConfigField("String", "FIRMWARE_DFU_PACKAGES", "\"$dfuPackages\"")
         buildConfigField("String", "FIRMWARE_ESP_IMAGES", "\"$espPackages\"")

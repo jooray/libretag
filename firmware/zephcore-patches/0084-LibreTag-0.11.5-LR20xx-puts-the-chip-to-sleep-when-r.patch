@@ -1,40 +1,80 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LibreTag <dev@libretag.invalid>
 Date: Fri, 18 Dec 2026 12:12:13 +0100
-Subject: [PATCH] LibreTag 0.11.5: LR20xx puts the chip to sleep when reception
- is cancelled (X1 stayed in Rx between reports)
+Subject: [PATCH 084/102] LibreTag 0.11.5: LR20xx puts the chip to sleep when
+ reception is cancelled (X1 stayed in Rx between reports)
 
 ---
  .../drivers/lora/lr20xx/lr20xx_lora.c         | 19 +++++++++++++++++++
- 1 file changed, 19 insertions(+)
+ .../lora/native/common/lora_radio_zc.c        |  4 ++++
+ .../lora/native/common/lora_radio_zc.h        |  5 +++++
+ 3 files changed, 28 insertions(+)
 
 diff --git a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
-index 6c7f76b..09ab3c6 100644
+index d44d6f3b..1d652a1d 100644
 --- a/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
 +++ b/zephcore/patches/zephyr-new/drivers/lora/lr20xx/lr20xx_lora.c
-@@ -2360,6 +2360,25 @@ static int lr20xx_lora_recv_async(const struct device *dev,
- 		data->async_rx_cb = NULL;
- 		data->async_rx_user_data = NULL;
- 		data->in_rx_mode = false;
-+		/* Stop the receiver and put the chip to sleep, as sx126x does on
-+		 * cancel. Clearing the callback alone left the LR2021 in continuous
-+		 * Rx (5.7 mA by DS, more with boost) whenever the caller meant
-+		 * "radio off": a MeshTracker X1 in Idle emptied its 1100 mAh in
-+		 * about three days. Warm sleep with retention (~0.6 uA) keeps the
-+		 * modem config and the PRAM image; the HAL wakes the chip with an
-+		 * NSS pulse before the next command (lr20xx_start_rx, a transmit,
-+		 * a CAD), all of which begin from standby. */
-+		if (data->configured && !data->tx_active) {
-+			void *ctx = &data->hal_ctx;
-+			lr20xx_system_sleep_cfg_t sleep_cfg = {
-+				.is_clk_32k_enabled       = false,
-+				.is_ram_retention_enabled = true,
-+			};
+@@ -1345,6 +1345,24 @@ static void lr20xx_idle(const struct device *dev)
+ 	ARG_UNUSED(dev);
+ }
+ 
++/* Reception cancelled: warm sleep, as the sx126x rests. idle() leaves the
++ * LR2021 in standby, which empties a tag's battery between reports (LibreTag
++ * 0.11.5). Retention (~0.6 uA) keeps the modem config and the PRAM image; the
++ * HAL wakes the chip with an NSS pulse before the next command, and it comes up
++ * in the standby every operation starts from. Lock held, nothing in flight. */
++static void lr20xx_zc_rx_off(const struct device *dev)
++{
++	struct lr20xx_data *data = dev->data;
++	void *ctx = &data->hal_ctx;
++	lr20xx_system_sleep_cfg_t sleep_cfg = {
++		.is_clk_32k_enabled       = false,
++		.is_ram_retention_enabled = true,
++	};
 +
-+			lr20xx_system_set_standby_mode(ctx,
-+						       LR20XX_SYSTEM_STANDBY_MODE_RC);
-+			lr20xx_system_set_sleep_mode(ctx, &sleep_cfg, 0);
++	lr20xx_system_set_standby_mode(ctx, LR20XX_SYSTEM_STANDBY_MODE_RC);
++	lr20xx_system_set_sleep_mode(ctx, &sleep_cfg, 0);
++}
++
+ /* Standby ends any operation. Out of a duty cycle, also clear the CMD_PERR the
+  * HAL's clockless wake frame provokes: left set it holds DIO1 high. */
+ static int lr20xx_stop(const struct device *dev, enum lora_radio_op op)
+@@ -2385,6 +2403,7 @@ static const struct lora_radio_zc_ops lr20xx_zc_ops = {
+ 	.cad_tx_start = lr20xx_cad_tx_start,
+ 	.cad_stop = lr20xx_zc_cad_stop,
+ 	.cad_rx_arm = lr20xx_zc_cad_rx_arm,
++	.rx_off = lr20xx_zc_rx_off,
+ 	.cad_base_peak = lr20xx_cad_base_peak,
+ 	.cad_peak_min = lr20xx_cad_peak_min,
+ 	.cad_peak_max = lr20xx_cad_peak_max,
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c b/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+index 4fed6b98..805a682e 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
++++ b/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+@@ -740,6 +740,10 @@ int lora_radio_zc_recv_async(const struct device *dev, lora_recv_cb cb, void *us
+ 
+ 	if (cb == NULL) {
+ 		zc_rx_cancel(dev);
++		if (common->op == LORA_RADIO_OP_NONE && common->configured &&
++		    LORA_RADIO_ZC(dev)->ops->rx_off != NULL) {
++			LORA_RADIO_ZC(dev)->ops->rx_off(dev);
 +		}
- 		k_mutex_unlock(&data->spi_mutex);
- 		return 0;
- 	}
+ 	} else if (op_is_rx(common->op) && common->waiter == NULL) {
+ 		common->rx_cb = cb;
+ 		common->rx_cb_user_data = user_data;
+diff --git a/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h b/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h
+index 306dfdc0..72b6f431 100644
+--- a/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h
++++ b/zephcore/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h
+@@ -75,6 +75,11 @@ struct lora_radio_zc_ops {
+ 	uint8_t (*cad_peak_min)(void);
+ 	uint8_t (*cad_peak_max)(void);
+ 
++	/* Optional. LibreTag: the caller cancelled the reception and wants the
++	 * radio off; nothing is in flight. A chip whose idle() rests in standby
++	 * goes to sleep here. Not called after a transmit or a CAD. */
++	void (*rx_off)(const struct device *dev);
++
+ 	/* Blocking-CAD wait, the PREAMBLE_DETECTED grace and the payload bound */
+ 	uint32_t (*cad_timeout_ms)(const struct device *dev);
+ 	uint32_t (*preamble_grace_ms)(const struct device *dev);
